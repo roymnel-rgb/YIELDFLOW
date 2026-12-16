@@ -24,7 +24,7 @@ yieldflow = "yieldflow.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-yieldflow = ["research/seeds.toml"]
+yieldflow = ["research/seeds.toml", "storeworker/*.js", "storeworker/schema.sql", "storeworker/package.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -33,11 +33,11 @@ Wikipedia page-view research writes evidence-backed briefs, up to 3 products a w
 ## Phase 4a: Market research engine ✅ live-tested (2026-12-16)
 Discovery, deduplication, evidence from 4 permitted free sources (with URLs, timestamps and confidence), a transparent 0–100 score, rejection rules, a dashboard and auto-advance. Details and limitations are in `docs/RESEARCH.md`.
 
-## Phase 3: Sales ledger and profit monitoring (next)
-- A Cloudflare Pages Function webhook receiver for Payhip `paid` and `refunded` events, stored in Workers KV.
-- A laptop sync into a `sales` table. Reconciliation against Payhip's CSV export.
-- A local dashboard (read-only, plus pause and resume) showing gross, fees and net per product, from real events only.
-- Owner action: a Payhip API key in `secrets.toml` (to be added to the checklist when Phase 3 starts).
+## Phase 3: Own store, PayPal payments, delivery and sales ledger ✅ built, runtime-tested locally (2026-12-16)
+The owner asked for automatic publishing with PayPal and no subscriptions. Payhip's API can't create products, so YieldFlow now runs its own store on Cloudflare's free plan with PayPal Checkout. Payhip is kept for EU/UK buyers. Covered: verified server-side capture, verified and de-duplicated webhooks, expiring and limited downloads, refund and dispute handling, a D1 ledger, laptop publishing, price sync and `yieldflow sales`. Investigation, design and limitations are in `docs/PAYMENTS.md`.
+- **Next (needs the owner's accounts, `SETUP_CHECKLIST.md` steps 2, 3 and 5):** `yieldflow store setup`, then a real PayPal sandbox purchase through the browser. Fix whatever that shows, then mark capabilities 8–10 "Working".
+- Going live is the owner's decision (`SETUP_CHECKLIST.md` step 7), after the tax check (step 4).
+- Later: a local sales dashboard page, and reconciliation against PayPal's transaction report.
 
 ## Phase 4b: Research improvements
 - Google Trends adapter if the owner is granted alpha access.

@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import config, control, deploy, pipeline
+from . import config, control, deploy, pipeline, store, store_setup
 from .research import dashboard as research_dashboard
 from .research.engine import check_sources, run_research
 from .db import connect, log_event
@@ -44,7 +44,10 @@ def cmd_status(args):
     ready = conn.execute("SELECT id FROM products WHERE stage = 'awaiting_publish'").fetchall()
     if ready:
         print(f"Ready to publish on Payhip ({len(ready)}): see {cfg.queue_dir}")
-    print(f"Own website: {'configured' if deploy.configured(cfg) else 'not set up (optional; your Payhip store page works without it)'}")
+    if store.ready(cfg):
+        print(f"Own store: {cfg.store_url} ({'LIVE payments' if cfg.paypal_env == 'live' else 'PayPal sandbox, test money only'}); details: yieldflow store status")
+    else:
+        print("Own store: not set up yet (see SETUP_CHECKLIST.md; `yieldflow store status` lists what is missing)")
 
 
 def cmd_list(args):
@@ -91,6 +94,18 @@ def cmd_run(args):
                 research = {"error": str(exc)}
             summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
             summary["research"] = research
+            if store.ready(cfg) and not summary["paused"]:
+                # Own store: push price changes, publish new products if the owner
+                # turned on auto_publish, and copy the sales ledger.
+                try:
+                    client = store.StoreClient.from_config(cfg)
+                    summary["store"] = store.sync_products(conn, cfg, client, include_pending=cfg.auto_publish)
+                    summary["sales_synced"] = store.sync_sales(conn, client)
+                    pipeline.rebuild_site(conn, cfg)
+                except Exception as exc:  # the store keeps selling regardless
+                    summary["store"] = f"failed: {exc}"
+                    with conn:
+                        log_event(conn, None, "store_sync_failed", str(exc)[:500])
             try:
                 research_dashboard.build(conn, cfg)
             except Exception:
@@ -195,6 +210,57 @@ def cmd_dashboard(args):
         subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def cmd_store(args):
+    cfg, conn = _ctx()
+    action = args.action
+    try:
+        if action == "status":
+            missing = store_setup.missing_requirements(cfg)
+            print(f"Store address: {cfg.store_url or '(not chosen yet)'}")
+            print(f"Payments: {'LIVE (real money)' if cfg.paypal_env == 'live' else 'PayPal sandbox (test money only)'}")
+            print(f"Auto-publish new products: {'on' if cfg.auto_publish else 'off'}")
+            if missing:
+                print("Still needed from you:\n- " + "\n- ".join(missing))
+            elif not store.ready(cfg):
+                print("Everything is in place. Run `yieldflow store setup`.")
+            else:
+                print("Store reachable: " + json.dumps(store.StoreClient.from_config(cfg).health()))
+            return
+        if action == "setup":
+            pipeline.rebuild_site(conn, cfg)
+            print(store_setup.setup(cfg))
+            return
+        if action == "deploy":
+            pipeline.rebuild_site(conn, cfg)
+            print(store_setup.deploy(cfg))
+            return
+        client = store.StoreClient.from_config(cfg)
+        if action == "publish":
+            if not args.ids:
+                sys.exit("Give one or more product ids (see `yieldflow list`).")
+            for pid in args.ids:
+                print(f"{pid}: {store.push_product(conn, cfg, pid, client)}")
+        elif action == "sync":
+            print(json.dumps(store.sync_products(conn, cfg, client, include_pending=False), indent=2))
+        pipeline.rebuild_site(conn, cfg)
+        print(deploy.deploy(cfg))
+    except (store.StoreError, store_setup.SetupError, KeyError, ValueError) as exc:
+        sys.exit(str(exc))
+
+
+def cmd_sales(args):
+    cfg, conn = _ctx()
+    if args.sync:
+        try:
+            n = store.sync_sales(conn, store.StoreClient.from_config(cfg))
+            print(f"Synced {n} transactions from your store.")
+        except store.StoreError as exc:
+            print(f"Could not sync: {exc}")
+    print(store.format_report(store.report(conn, "live")))
+    if args.test:
+        print(store.format_report(store.report(conn, "sandbox")))
+
+
 def cmd_deploy(args):
     cfg, conn = _ctx()
     pipeline.rebuild_site(conn, cfg)
@@ -244,6 +310,14 @@ def main(argv=None):
     s = sub.add_parser("dashboard", help="write the plain-English opportunity dashboard")
     s.add_argument("--open", action="store_true", help="open it in your browser")
     s.set_defaults(func=cmd_dashboard)
+    s = sub.add_parser("store", help="your own PayPal store: status | setup | deploy | publish ID... | sync")
+    s.add_argument("action", choices=["status", "setup", "deploy", "publish", "sync"])
+    s.add_argument("ids", nargs="*")
+    s.set_defaults(func=cmd_store)
+    s = sub.add_parser("sales", help="sales, fees, refunds and disputes from real transactions")
+    s.add_argument("--sync", action="store_true", help="fetch the latest transactions from your store first")
+    s.add_argument("--test", action="store_true", help="also show PayPal sandbox (test money) transactions")
+    s.set_defaults(func=cmd_sales)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

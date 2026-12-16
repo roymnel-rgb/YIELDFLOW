@@ -1,38 +1,80 @@
 # Your setup checklist
 
-This is everything that needs you. YieldFlow handles the rest. It's all free. Never paste passwords or keys into GitHub or chat.
+This is everything that needs you. YieldFlow handles the rest. It's all free: nothing here needs a card or a subscription. **Never paste passwords, secrets or keys into GitHub or chat.** They only go into one file on your laptop, `~/yieldflow-data/secrets.toml`.
 
-## To start selling (about 30 minutes, done once)
+## To start selling (about 45 minutes, done once)
 
-1. **Payhip.** Sign in to Payhip and stay on the **Free Forever** plan. Don't start a paid trial. In **Settings → Payment**, connect your PayPal Business account. Don't connect Stripe.
-2. **Install YieldFlow on your laptop.** Open a terminal and paste:
+1. **Payhip (you already have it).** Stay on the **Free Forever** plan and don't start a paid trial. In **Settings → Payment**, connect your PayPal Business account, and don't connect Stripe. Payhip now handles your EU and UK buyers, because it collects their VAT.
+   - Optional, so Payhip sales show up in your YieldFlow sales report: in Payhip, go to **Settings → Developer**, copy your **API key** and paste it into `secrets.toml` (see the example below). After step 5, set the Payhip **webhook URL** to `https://YOUR-STORE.pages.dev/api/webhooks/payhip`.
+
+2. **Let YieldFlow take PayPal test payments.** This uses PayPal's official developer site. You sign in on PayPal's own page, and YieldFlow never sees your PayPal or bank password.
+   1. Go to **developer.paypal.com** and log in with your PayPal Business login.
+   2. Open **Apps & Credentials** and make sure the switch at the top says **Sandbox**.
+   3. Click **Create App**, name it `YieldFlow`, and choose **Merchant**.
+   4. Copy the **Client ID** and the **Secret** into `secrets.toml` as `sandbox_client_id` and `sandbox_client_secret`.
+   5. Under **Testing Tools → Sandbox Accounts**, note the email and password of the **Personal** test account. You'll use it in step 5 to make a pretend purchase. It's test money only.
+
+3. **Free Cloudflare account for your store** (keeps it open 24/7 while your laptop is off).
+   1. Sign up at **dash.cloudflare.com**. Don't add a card, and don't buy a domain.
+   2. Go to **My Profile → API Tokens → Create Token → Create Custom Token**. Give it these permissions, all set to **Account** and **Edit**: **Cloudflare Pages**, **D1** and **Workers KV Storage**. Create it and copy the token.
+   3. Copy your **Account ID**. It's on the right-hand side of your Cloudflare home page.
+   4. Put both in `secrets.toml`. Then choose your store's address: in `~/yieldflow-data/config.toml`, under `[site]`, set `pages_project = "yourname-printables"`. Your store will be `https://yourname-printables.pages.dev`.
+   5. Install Node.js once, so Cloudflare's official tool can run: `sudo apt install nodejs npm`
+
+4. **Check taxes once with an accountant, before real sales.** PayPal doesn't collect tax. Payhip collects and pays **EU and UK VAT**, which is why YieldFlow sends those buyers to Payhip automatically. Any other sales tax is yours to handle, such as US state sales tax or Canadian or Australian GST, and so is income tax on your profits. If your accountant says to route other countries to Payhip too, add them to `route_to_payhip_countries` in `config.toml`.
+
+5. **Install YieldFlow, then create your store.** Open a terminal and paste:
    ```bash
    git clone https://github.com/roymnel-rgb/yieldflow.git ~/Documents/YIELDFLOW
    cd ~/Documents/YIELDFLOW && ./deploy/install-laptop.sh
+   yieldflow store status     # lists anything still missing, in plain English
+   yieldflow store setup      # creates the store, database and PayPal webhook, then deploys
    ```
-   This installs YieldFlow, downloads the free AI model, and sets YieldFlow to run by itself whenever the laptop is on. If it says Ollama is missing, install Ollama from ollama.com first and run the command again.
-3. **Prices are automatic.** YieldFlow prices each product just below comparable products when it knows their prices. It never goes under $2.99 or over $9.99. When it doesn't know them, it uses $3.99. You can always change a price with `yieldflow reprice <product> 4.49`.
-4. **Check taxes once with an accountant.** Payhip collects and pays **EU and UK VAT** for you. Any other sales tax is yours to handle, such as US state sales tax or Canadian or Australian GST, and so is income tax on your profits. Please confirm what applies to you before your first sale.
+   If you already installed YieldFlow, run `git pull` and `./deploy/install-laptop.sh` first. Then try a pretend purchase on your store using the PayPal **Personal** test account from step 2. The store shows a yellow "Test store" banner until you go live, and search engines are told not to list it.
 
-## Every week (about 2 minutes per product)
+### Example `~/yieldflow-data/secrets.toml`
 
-5. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them, and puts each one in `~/yieldflow-data/listing-queue/`. Type `yieldflow status` to see what's ready.
-6. For each product, open its `PUBLISH-ON-PAYHIP.md` and follow the steps. You'll upload 2 files, paste the title and description, set the price and add the cover image. Then type the line it gives you, which tells YieldFlow the product is live:
-   ```bash
-   yieldflow mark-published <product> https://payhip.com/b/XXXX
-   ```
-   Payhip can't accept products automatically, so this is the one manual step.
-   - Optional, about 30 seconds: the instructions include links to similar products on Etsy and Gumroad. If you see 3 or more comparable prices, type them in (for example `yieldflow comps <product> 4.99 3.50 6.00`). YieldFlow will price yours just below them. This is the only way it can learn competitor prices without breaking those sites' rules.
+```toml
+# Local secrets. Never commit or share this file.
+[paypal]
+sandbox_client_id = "paste here"
+sandbox_client_secret = "paste here"
+# live_client_id = ""        # only for going live (step 7)
+# live_client_secret = ""
+
+[cloudflare]
+api_token = "paste here"
+account_id = "paste here"
+
+[payhip]
+api_key = "paste here"       # optional (step 1)
+
+# [store] admin_token is added automatically by `yieldflow store setup`.
+```
+
+## Every week (a few minutes)
+
+6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Type `yieldflow status` to see what's ready.
+   - **Your own store:** `yieldflow store publish <product>` puts a product on sale there and uploads it automatically. To let YieldFlow do this without asking, set `auto_publish = true` under `[site]` in `config.toml`.
+   - **Payhip** (for EU and UK buyers and Payhip's marketplace): open the product's `PUBLISH-ON-PAYHIP.md` in `~/yieldflow-data/listing-queue/` and follow its steps. Then run the `yieldflow mark-published <product> https://payhip.com/b/XXXX` line it gives you. Payhip can't accept products automatically, so this is the one manual step.
+   - Optional, about 30 seconds: the instructions include links to similar products on Etsy and Gumroad. If you see 3 or more comparable prices, type them in (for example `yieldflow comps <product> 4.99 3.50 6.00`). YieldFlow will price yours just below them and update your store's price on the next run.
+   - `yieldflow sales --sync` shows sales, PayPal's actual fees, refunds and anything that needs your attention, such as disputes. Test purchases are shown separately with `--test` and never count as earnings.
+
+## Going live (only when you decide, after steps 4 and 5)
+
+7. **Switch to real payments.** Until you do this, no real money can be taken.
+   1. On **developer.paypal.com → Apps & Credentials**, flip the switch to **Live**, create an app called `YieldFlow`, and copy its Client ID and Secret into `secrets.toml` as `live_client_id` and `live_client_secret`.
+   2. In `config.toml` under `[payments]`, set `mode = "live"` **and** `go_live = true`. Both are needed on purpose.
+   3. Run `yieldflow store setup` again. The test banner disappears and the store takes real PayPal payments.
+   - PayPal's US fee is about **3.49% + $0.49 per sale**, with no monthly fee. If a buyer opens a dispute, PayPal charges **$15**. YieldFlow flags disputes in `yieldflow sales`, and you answer them in PayPal's Resolution Center.
 
 ## Optional, whenever you like
 
 - **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
 - **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.
 
-7. **Your own website** (`yourname.pages.dev`). You don't need it to sell, because Payhip gives you a store page. If you want one, create a free Cloudflare account without adding a card. Then tell me, and I'll walk you through the 2-minute token step.
-
 ## Controls
 
-- `yieldflow pause` stops new work. Customers can still buy and download.
+- `yieldflow pause` stops new work. Customers can still buy and download, because the store runs on Cloudflare.
 - `yieldflow resume` starts it again.
 - Switching the laptop off is always safe. Unfinished work continues next time.
