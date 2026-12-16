@@ -1,0 +1,18 @@
+# Example product brief. Copy into ~/yieldflow-data/briefs/ and edit.
+# Every brief must cite at least one real piece of evidence. Do not invent it.
+id = "example-moving-house-checklist"
+product_type = "printable_checklist"
+topic = "Moving house checklist: 8 weeks before to the first week in the new home"
+audience = "People renting or buying who are moving home for the first time"
+sections_hint = ["8 weeks before", "4 weeks before", "1 week before", "Moving day", "First week"]
+
+# Price is optional if config.toml sets default_price. If set here, say where
+# it came from (e.g. what you saw on comparable listings, with the date).
+price = 4.00
+price_source = "owner: REPLACE with where this price came from"
+
+[[evidence]]
+source = "owner"
+detail = "REPLACE with a real observation, e.g. a question people repeatedly ask, with where you saw it"
+url = ""
+observed_at = "2026-12-16"

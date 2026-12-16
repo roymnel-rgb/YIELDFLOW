@@ -1,0 +1,20 @@
+# Secrets and local configuration: never commit
+.env
+*.env
+secrets.toml
+config.local.toml
+
+# Runtime data (database, generated products, listing queue, built site)
+yieldflow-data/
+data/
+dist/
+site-build/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run YieldFlow shortly after login/boot and every 30 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

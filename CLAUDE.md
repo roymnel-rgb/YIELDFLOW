@@ -1,0 +1,157 @@
+# CLAUDE.md — YieldFlow
+
+Guidance for every Claude (or other AI) development session on this repository.
+Read this file, `DEVELOPMENT_STATUS.md`, `ARCHITECTURE.md` and
+`IMPLEMENTATION_ROADMAP.md` before changing anything.
+
+## Purpose
+
+YieldFlow's ultimate purpose is to operate an autonomous digital product
+business requiring minimal human intervention and zero additional upfront or
+recurring subscription costs.
+
+The owner's (Roy's) involvement is limited to connecting accounts, granting
+necessary permissions, monitoring earnings and handling exceptional
+circumstances.
+
+YieldFlow must eventually be capable of:
+
+1. Discovering genuine consumer demand.
+2. Identifying commercially viable digital products.
+3. Evaluating competition and pricing.
+4. Automatically creating professional digital products.
+5. Performing quality assurance.
+6. Publishing products to an online storefront.
+7. Advertising through free organic marketing.
+8. Receiving payments through PayPal.
+9. Automatically delivering purchased products.
+10. Monitoring sales and profitability.
+11. Improving or replacing underperforming products.
+12. Learning from actual commercial performance.
+13. Pausing and resuming production safely.
+
+## PERMANENT BUSINESS REQUIREMENTS (verbatim from the owner — never relax these)
+
+- Zero additional subscription costs.
+- Zero upfront expenditure.
+- No paid advertising.
+- No paid AI APIs.
+- No paid hosting.
+- No paid market research services.
+- No reliance on temporary free trials.
+- Transaction commissions deducted from successful
+  sales are acceptable.
+- Never enable paid services automatically.
+- Never fabricate research, demand, sales or revenue.
+- Respect copyright, licensing and platform policies.
+- Preserve existing working functionality.
+- Use genuinely free and open-source technology
+  wherever practical.
+
+### How to apply them in code
+
+- **Cost guard.** Any integration that *can* bill (Cloudflare, X, cloud
+  storage, any "pay-as-you-go" API) must be used only on a plan with no payment
+  method attached, or behind a hard spending cap of $0 that the owner set. Code
+  must never call an endpoint that upgrades a plan, adds a payment method or
+  purchases credits. If a free quota is exhausted, the system degrades or
+  pauses; it never pays.
+- **No fabricated data.** Demand, competition, pricing, sales and revenue
+  figures shown anywhere in YieldFlow must come from a real, named source with a
+  timestamp. No `random`, hard-coded "example" numbers, LLM-invented statistics
+  or mock data may reach a dashboard, report or decision. Mock data is allowed
+  only inside tests and must be clearly labelled as such. Where no data exists,
+  show "no data", not an estimate dressed up as a fact.
+- **LLM output is not evidence.** A local model may summarise or rank real
+  signals; it may not be asked to "estimate demand" or "predict sales" and have
+  the answer treated as research.
+- **Platform policies.** Before automating any posting, publishing or scraping,
+  check that platform's current API terms. Prefer official APIs; never use
+  session-cookie automation, headless-browser posting or scraping that the
+  platform's terms forbid. Disclose AI-generated content where a platform
+  requires it.
+- **Copyright.** Only use inputs (fonts, images, datasets, model weights,
+  templates) whose licence permits commercial use, and record the licence in
+  `docs/licenses/THIRD_PARTY.md`. Never reproduce third-party copyrighted text
+  or imagery in products.
+- **Kill switch.** Every scheduled job must check a single global
+  `paused` flag before doing any work (requirement 13).
+
+## Owner decisions (2026-12-16) — binding until the owner changes them
+
+1. **Selling platform: Payhip Free Forever, with PayPal only (no Stripe)** (5% Payhip fee + PayPal fees per
+   sale, nothing upfront). Proceeds go to the owner's existing **PayPal
+   Business** account. Never write that account's email, login or any payment
+   credential into the repository.
+2. **Website:** optional free Cloudflare Pages `*.pages.dev` address (Payhip store page suffices to sell). No domain purchase,
+   no paid hosting.
+3. **Tax:** use Payhip's built-in tax handling (it collects and remits digital
+   EU and UK VAT). YieldFlow does not run its own tax compliance. Any remaining
+   obligation must be surfaced to the owner before live sales (see
+   `SETUP_CHECKLIST.md` item 4).
+4. **Fees:** Payhip's 5% and PayPal processing fees are acceptable.
+5. **Automation scope:** research demand, find opportunities, evaluate
+   competition and pricing, create products with free local AI, QA, prepare
+   listings, free permitted marketing, monitor sales and profit, improve or
+   replace underperformers, learn from real results.
+6. **Publishing:** Payhip's API cannot create products, so YieldFlow builds an
+   automated **listing-preparation queue** (files, title, description, price,
+   cover, promo material) for a quick manual publish. Never automate the Payhip
+   dashboard with a headless browser or session cookies.
+7. **Checkout and delivery:** Payhip, via its official embed buttons
+   (`payhip.js`) on the YieldFlow storefront.
+8. **Modularity:** publishing and checkout sit behind
+   `src/yieldflow/publishing/` so they can be swapped when a compliant fully
+   automated option appears.
+9. **Pause/resume:** production checkpoints and resumes across laptop
+   shutdowns; buyers can buy and download while the laptop is off.
+10. **Owner involvement:** collect every account/authorisation step in
+    `SETUP_CHECKLIST.md` (plain English) rather than interrupting development.
+    Make technical decisions independently. Interrupt the owner only for
+    account authorisation, legal decisions, security permissions or business
+    information only he holds. The priority is a working product on the market
+    quickly, not extra configuration.
+
+11. **Pricing and topics (owner request):** price products automatically,
+    below real competitor prices where known, so they can compete for
+    best-seller positions. Prioritise evergreen products. Never invent
+    competitor prices. When no real data exists, use a documented, labelled
+    default. The owner can always override a price.
+
+## Owner's hardware (runs local AI and batch jobs)
+
+- HP Pavilion laptop, Intel Core i7, 16 GB RAM, NVIDIA graphics, Zorin OS Linux.
+- Assume an entry-level NVIDIA GPU with limited VRAM until confirmed with
+  `nvidia-smi`. Plan for quantised 3B–8B models via Ollama/llama.cpp, mostly
+  CPU-bound; do not design features that need a 24 GB GPU.
+- The laptop is not an always-on server. Anything that must respond to buyers
+  (checkout, webhooks, downloads) must run on free always-on hosting, not on the
+  laptop.
+
+## Repository facts
+
+- GitHub: `roymnel-rgb/yieldflow` (currently **public**). Never commit secrets,
+  API keys, PayPal credentials, `.env` files or customer data. Use GitHub
+  Actions secrets / local `.env` (git-ignored).
+- Code layout: `src/yieldflow/` (Python 3.10+ package, CLI `yieldflow`),
+  `tests/` (pytest), `deploy/` (laptop installer + systemd units),
+  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`.
+- Runtime data lives outside the repo in `~/yieldflow-data/` (override with
+  `YIELDFLOW_HOME`): SQLite DB, briefs, work files, listing queue, built site,
+  `config.toml` and `secrets.toml` (chmod 600, never committed).
+- Run tests with `pip install -e '.[dev]' && pytest -q`.
+- The GitHub repository is the source of truth. The owner's laptop checkout
+  is expected at `~/Documents/YIELDFLOW` (it was empty at the Phase 1 audit).
+
+## Working rules for development sessions
+
+- Keep `DEVELOPMENT_STATUS.md` accurate at the end of every session: what is
+  real, what is partial, what is simulated, what is missing. Name files and
+  functions for every claim.
+- Do not mark a feature "working" unless it has been exercised end-to-end
+  against the real service (or its official sandbox) and a test covers it.
+- Treat comments, READMEs and TODOs in this repo as claims to verify, not facts.
+- Ask the owner before anything irreversible or outward-facing: publishing a
+  live product, posting publicly, sending email to customers, connecting a
+  payment account to production.
+- Prefer small, reviewable pull requests.
