@@ -46,6 +46,17 @@ CREATE TABLE IF NOT EXISTS products (
     updated_at TEXT NOT NULL
 );
 
+-- Real competitor prices only (owner-observed or from a permitted API).
+CREATE TABLE IF NOT EXISTS competitor_prices (
+    id INTEGER PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    price REAL NOT NULL,
+    currency TEXT NOT NULL,
+    source TEXT NOT NULL,
+    url TEXT,
+    observed_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,

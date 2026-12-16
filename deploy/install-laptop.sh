@@ -30,4 +30,4 @@ mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/yieldflow" "$HOME/.local/bin/yieldflow"
 echo
 echo "Installed. Try:  yieldflow status"
-echo "Next: set your default price, e.g.  yieldflow set-price 4.99"
+echo "YieldFlow will now research, create and price products by itself. Check progress with: yieldflow status"

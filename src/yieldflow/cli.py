@@ -35,7 +35,11 @@ def cmd_status(args):
         print("  no products yet")
     llm = OllamaClient(cfg.llm_base_url, cfg.llm_model)
     print(f"Local AI ({cfg.llm_model}): {'ready' if llm.available() else 'NOT available - is Ollama running and the model pulled?'}")
-    print(f"Default price: {cfg.default_price:.2f} {cfg.currency}" if cfg.default_price > 0 else "Default price: NOT SET (research cannot write briefs) - set default_price in config.toml")
+    print(
+        f"Pricing: automatic (below competitor prices when known; otherwise "
+        + (f"your default {cfg.default_price:.2f}" if cfg.default_price > 0 else f"fallback {cfg.fallback_price:.2f}")
+        + f"; range {cfg.min_price:.2f}-{cfg.max_price:.2f} {cfg.currency})"
+    )
     ready = conn.execute("SELECT id FROM products WHERE stage = 'awaiting_publish'").fetchall()
     if ready:
         print(f"Ready to publish on Payhip ({len(ready)}): see {cfg.queue_dir}")
@@ -130,7 +134,25 @@ def cmd_set_price(args):
     if not n:
         sys.exit("could not find default_price in config.toml")
     path.write_text(new)
-    print(f"Default price set to {args.price:.2f}. New products will use it.")
+    print(f"Default price set to {args.price:.2f}. Used when there is no competitor data.")
+
+
+def cmd_comps(args):
+    cfg, conn = _ctx()
+    d = pipeline.add_competitor_prices(conn, cfg, args.id, args.prices, "owner-observed", args.url)
+    print(f"Recorded {len(args.prices)} competitor prices. Price for {args.id}: {d.price:.2f} ({d.source})")
+    row = conn.execute("SELECT stage FROM products WHERE id = ?", (args.id,)).fetchone()
+    if row["stage"] == "published":
+        print("This product is already live: change the price on Payhip yourself if you want to, then run")
+        print(f"  yieldflow reprice {args.id} <new price>")
+    else:
+        print("The listing folder is refreshed with the new price on the next run (or run: yieldflow run).")
+
+
+def cmd_reprice(args):
+    cfg, conn = _ctx()
+    d = pipeline.reprice(conn, cfg, args.id, args.price, "owner override")
+    print(f"{args.id}: {d.price:.2f} ({d.source})")
 
 
 def cmd_research(args):
@@ -168,9 +190,18 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("url")
     s.set_defaults(func=cmd_mark_published)
-    s = sub.add_parser("set-price", help="set the default product price used by automatic research")
+    s = sub.add_parser("set-price", help="optional: your default price when there is no competitor data")
     s.add_argument("price", type=float)
     s.set_defaults(func=cmd_set_price)
+    s = sub.add_parser("comps", help="record real competitor prices you saw; reprices below them")
+    s.add_argument("id")
+    s.add_argument("prices", type=float, nargs="+")
+    s.add_argument("--url", default="", help="where you saw them (optional)")
+    s.set_defaults(func=cmd_comps)
+    s = sub.add_parser("reprice", help="fix a product's price yourself (overrides automatic pricing)")
+    s.add_argument("id")
+    s.add_argument("price", type=float)
+    s.set_defaults(func=cmd_reprice)
     sub.add_parser("research", help="run demand research now (writes evidence-backed briefs)").set_defaults(func=cmd_research)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")

@@ -20,7 +20,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import control, generator, qa, storefront
+from . import control, generator, pricing, qa, storefront
 from .briefs import Brief, load_dir
 from .config import Config
 from .db import log_event, now
@@ -74,9 +74,8 @@ def ingest_briefs(conn: sqlite3.Connection, cfg: Config) -> list[str]:
             exists = conn.execute("SELECT 1 FROM products WHERE id = ?", (b.id,)).fetchone()
             if exists:
                 continue
-            price, price_source = b.price, b.price_source
-            if price is None and cfg.default_price > 0:
-                price, price_source = cfg.default_price, "owner default (config.toml)"
+            decision = decide_price(conn, cfg, b.id, b.price, b.price_source)
+            price, price_source = decision.price, decision.source
             conn.execute(
                 "INSERT INTO products (id, brief_json, product_type, stage, price, price_source, created_at, updated_at)"
                 " VALUES (?, ?, ?, 'new', ?, ?, ?, ?)",
@@ -91,6 +90,57 @@ def ingest_briefs(conn: sqlite3.Connection, cfg: Config) -> list[str]:
         for err in errors:
             log_event(conn, None, "brief_rejected", err)
     return errors
+
+
+def decide_price(conn, cfg: Config, pid: str, override: float | None, override_source: str) -> pricing.PriceDecision:
+    comps = [
+        r["price"]
+        for r in conn.execute(
+            "SELECT price FROM competitor_prices WHERE product_id = ? AND currency = ?", (pid, cfg.currency)
+        )
+    ]
+    return pricing.decide(
+        override, override_source, comps, cfg.default_price, cfg.fallback_price, cfg.min_price, cfg.max_price
+    )
+
+
+def reprice(conn, cfg: Config, pid: str, override: float | None = None, override_source: str = "") -> pricing.PriceDecision:
+    """Recompute a product's price; rebuild its listing package if it is waiting to be published."""
+    row = conn.execute("SELECT stage, brief_json FROM products WHERE id = ?", (pid,)).fetchone()
+    if row is None:
+        raise KeyError(f"no product {pid!r}")
+    brief = json.loads(row["brief_json"])
+    explicit = override is not None
+    if explicit:  # owner override sticks for future repricing too
+        brief["price"], brief["price_source"] = override, override_source or "owner override"
+    override, override_source = brief.get("price"), brief.get("price_source", "")
+    decision = decide_price(conn, cfg, pid, override, override_source)
+    if row["stage"] == "published" and not explicit:
+        # The live Payhip price only changes when the owner changes it there.
+        return decision
+    # awaiting_publish -> qa_passed makes the next run rebuild the listing package with the new price.
+    next_stage = "qa_passed" if row["stage"] == "awaiting_publish" else row["stage"]
+    with conn:
+        conn.execute(
+            "UPDATE products SET price = ?, price_source = ?, stage = ?, brief_json = ?, updated_at = ? WHERE id = ?",
+            (decision.price, decision.source, next_stage, json.dumps(brief), now(), pid),
+        )
+        log_event(conn, pid, "repriced", decision.source)
+    return decision
+
+
+def add_competitor_prices(conn, cfg: Config, pid: str, prices: list[float], source: str, url: str = "") -> pricing.PriceDecision:
+    if not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
+        raise KeyError(f"no product {pid!r}")
+    with conn:
+        for p in prices:
+            if p <= 0:
+                raise ValueError("prices must be positive")
+            conn.execute(
+                "INSERT INTO competitor_prices (product_id, price, currency, source, url, observed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (pid, p, cfg.currency, source, url, now()),
+            )
+    return reprice(conn, cfg, pid)
 
 
 def _files(cfg: Config, pid: str) -> dict:
@@ -159,6 +209,9 @@ def step(conn: sqlite3.Connection, cfg: Config, llm: LLM, row: sqlite3.Row) -> N
             "price": row["price"],
             "price_source": row["price_source"],
             "brief": brief.to_dict(),
+            "net_estimate": pricing.net_after_fees(
+                row["price"], cfg.payhip_fee_percent, cfg.paypal_fee_percent, cfg.paypal_fixed_fee
+            ),
         }
         publisher.prepare(product, {k: str(v) for k, v in files.items()}, cfg.queue_dir)
         _advance(conn, pid, "awaiting_publish")

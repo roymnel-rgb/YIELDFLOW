@@ -48,14 +48,22 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 | `deploy.py` | Cloudflare Pages deploy through the official wrangler CLI. Runs only when the content hash changes. |
 | `pipeline.py` | Stage machine, retries (3 tries, then `failed`), stop-signal handling, single-instance lock, site rebuild. |
 | `research/wikipedia.py` | Wikimedia Pageviews client. Sequential requests with an identifying User-Agent. |
-| `research/runner.py` | Seeds → measurements (`signals`) → qualifying briefs. Respects the weekly cap, the interval, pause and the owner price. |
-| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/research/deploy-site`. |
+| `research/runner.py` | Seeds → measurements (`signals`) → qualifying briefs, evergreen first. Respects the weekly cap, the interval and pause. |
+| `pricing.py` | Price decision: override → competitor prices → owner default → fallback. Records the case used. Estimates payout after fees. |
+| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/comps/reprice/research/deploy-site`. |
 
 ## Pause, shutdown and resume
 
 - **Pause** (`yieldflow pause`): stops new stages, while the storefront and Payhip keep selling.
 - **Shutdown:** systemd sends SIGTERM and YieldFlow finishes or abandons the current stage. Committed stages are never redone. An abandoned stage re-runs from the beginning, which is safe because stages are idempotent and files are written atomically.
 - **Boot:** the timer starts a run 3 minutes after login, and the run picks up the oldest unfinished product.
+
+## Pricing and topic choice
+
+- **Evergreen first.** A topic counts as evergreen when its busiest month over the past year is at most 1.6× its median month, measured from real Wikipedia page views. Evergreen topics are always picked before seasonal ones.
+- **Price.** Prices are set just below the cheaper end of real competitor prices, never below `min_price` (2.99) or above `max_price` (9.99). Without competitor data, YieldFlow uses the owner default, or else the labelled fallback (3.99).
+- **Competitor data source.** There is no compliant automatic source, so the owner types in prices they saw (`yieldflow comps`). Each listing package links to the relevant searches. Phase 6 adds price tuning from YieldFlow's own sales.
+- A low price helps conversion, but nothing can guarantee bestseller status.
 
 ## Selling and tax (Payhip)
 
@@ -71,6 +79,7 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 | Payhip can notify sales | Yes. `paid` and `refunded` webhooks, retried hourly for 3 hours. The `signature` is SHA-256 of the API key and does not cover the payload | help.payhip.com/article/115-webhooks |
 | Payhip buttons on own site | Yes, through the official `payhip.js` and `payhip-buy-button` embed | help.payhip.com/article/101-embed-buttons |
 | Payhip handles all tax | No, only EU and UK digital VAT | help.payhip.com/article/174, /127 |
+| Etsy API can supply competitor prices | Not for this use. The API terms bar automated extraction or analysis of listing data without Etsy's written permission | etsy.com/legal/api |
 | Gumroad can create products by API | No. `POST /v2/products` is not implemented | Gumroad API docs |
 | Etsy is free to list | No. It charges $0.20 per listing and may charge a setup fee | etsy.com/legal/fees |
 | X has a free posting tier | No. It is pay-per-use: $0.015 per post, $0.20 per post with a URL | docs.x.com pricing |

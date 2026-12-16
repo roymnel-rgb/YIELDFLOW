@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+import statistics
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Callable
 
@@ -24,16 +25,33 @@ class PageviewStats:
     recent_start: date
     recent_end: date
     url: str
+    monthly: list[int] = field(default_factory=list)  # last 12 complete 30-day blocks, oldest first
 
     @property
     def trend(self) -> float:
         return (self.recent_avg / self.previous_avg) if self.previous_avg else 0.0
 
+    @property
+    def seasonality(self) -> float:
+        """Busiest 30-day block divided by the median block over the past year.
+
+        About 1.0 = steady all year (evergreen); 2.0+ = strongly seasonal.
+        """
+        blocks = [m for m in self.monthly if m > 0]
+        if len(blocks) < 12:
+            return float("inf")  # not enough history to call it evergreen
+        return max(blocks) / statistics.median(blocks)
+
+    def is_evergreen(self, max_seasonality: float) -> bool:
+        return self.seasonality <= max_seasonality
+
     def evidence_detail(self) -> str:
+        season = "n/a (under a year of data)" if self.seasonality == float("inf") else f"{self.seasonality:.2f}"
         return (
             f"Wikipedia article '{self.article.replace('_', ' ')}' averaged {self.recent_avg:,.0f} views/day "
             f"(human readers, {self.recent_start.isoformat()} to {self.recent_end.isoformat()}); "
-            f"{self.previous_avg:,.0f}/day in the preceding period."
+            f"{self.previous_avg:,.0f}/day in the preceding 60 days; "
+            f"12-month seasonality (busiest month / median month) {season}."
         )
 
 
@@ -57,25 +75,33 @@ def fetch_stats(
     contact: str = "",
     http_get: Callable[[str, str], dict] = _http_get,
 ) -> PageviewStats:
+    """One request for the last 360 days of daily views."""
     today = today or date.today()
     end = today - timedelta(days=1)  # yesterday is the latest complete day
-    start = end - timedelta(days=2 * window_days - 1)
+    start = end - timedelta(days=359)
     title = urllib.parse.quote(article.replace(" ", "_"), safe="")
     url = f"{BASE}/{title}/daily/{start:%Y%m%d}00/{end:%Y%m%d}00"
     data = http_get(url, user_agent(contact))
-    views = {}
+    views: dict[date, int] = {}
     for item in data.get("items", []):
-        d = date(int(item["timestamp"][:4]), int(item["timestamp"][4:6]), int(item["timestamp"][6:8]))
-        views[d] = int(item["views"])
+        ts = item["timestamp"]
+        views[date(int(ts[:4]), int(ts[4:6]), int(ts[6:8]))] = int(item["views"])
+
+    def total(a: date, b: date) -> int:  # inclusive range; missing days count as zero
+        return sum(v for d, v in views.items() if a <= d <= b)
+
     split = end - timedelta(days=window_days - 1)
-    recent = [v for d, v in views.items() if d >= split]
-    previous = [v for d, v in views.items() if d < split]
-    # Days missing from the API mean zero recorded views; divide by the full window.
+    prev_start = split - timedelta(days=window_days)
+    monthly = []
+    for i in range(11, -1, -1):
+        b_end = end - timedelta(days=30 * i)
+        monthly.append(total(b_end - timedelta(days=29), b_end))
     return PageviewStats(
         article=article,
-        recent_avg=sum(recent) / window_days,
-        previous_avg=sum(previous) / window_days,
+        recent_avg=total(split, end) / window_days,
+        previous_avg=total(prev_start, split - timedelta(days=1)) / window_days,
         recent_start=split,
         recent_end=end,
-        url=f"https://pageviews.wmcloud.org/?project=en.wikipedia.org&pages={title}&range=latest-{2 * window_days}",
+        url=f"https://pageviews.wmcloud.org/?project=en.wikipedia.org&pages={title}&range=last-year",
+        monthly=monthly,
     )

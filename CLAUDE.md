@@ -112,6 +112,12 @@ YieldFlow must eventually be capable of:
     information only he holds. The priority is a working product on the market
     quickly, not extra configuration.
 
+11. **Pricing and topics (owner request):** price products automatically,
+    below real competitor prices where known, so they can compete for
+    best-seller positions. Prioritise evergreen products. Never invent
+    competitor prices. When no real data exists, use a documented, labelled
+    default. The owner can always override a price.
+
 ## Owner's hardware (runs local AI and batch jobs)
 
 - HP Pavilion laptop, Intel Core i7, 16 GB RAM, NVIDIA graphics, Zorin OS Linux.

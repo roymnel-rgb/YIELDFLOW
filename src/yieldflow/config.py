@@ -29,9 +29,21 @@ timeout_seconds = 900
 # Name shown on the storefront and covers.
 name = "YieldFlow Printables"
 currency = "USD"
-# Price used only when a brief gives none. Set by the owner, recorded as
-# price_source = "owner default". Leave 0 to force every brief to set a price.
+# Optional owner default, used only when there is no competitor data. 0 = unset.
 default_price = 0
+
+[pricing]
+# Used when there is no competitor data and no owner default. Documented
+# YieldFlow default for low-cost printables; always labelled "fallback".
+fallback_price = 3.99
+# Never price below/above these, whatever competitors charge.
+min_price = 2.99
+max_price = 9.99
+# Fee rates used only to estimate payout per sale (check paypal.com/merchantfees
+# and payhip.com/pricing for your current rates).
+payhip_fee_percent = 5.0
+paypal_fee_percent = 3.49
+paypal_fixed_fee = 0.49
 
 [research]
 # Automatic demand research from free official data (Wikipedia page views).
@@ -39,6 +51,9 @@ enabled = true
 # A topic qualifies only if its Wikipedia article averages at least this many
 # human page views per day over the last 60 days.
 min_daily_views = 200
+# Evergreen preference: busiest month / median month over the past year.
+# Topics at or below this are "evergreen" and are always chosen first.
+max_seasonality = 1.6
 # Keeps the manual Payhip publishing step manageable.
 max_new_products_per_week = 3
 interval_days = 7
@@ -63,6 +78,13 @@ class Config:
     currency: str = "USD"
     default_price: float = 0.0
     pages_project: str = ""
+    fallback_price: float = 3.99
+    min_price: float = 2.99
+    max_price: float = 9.99
+    payhip_fee_percent: float = 5.0
+    paypal_fee_percent: float = 3.49
+    paypal_fixed_fee: float = 0.49
+    max_seasonality: float = 1.6
     research_enabled: bool = True
     research_min_daily_views: float = 200
     max_new_products_per_week: int = 3
@@ -127,6 +149,7 @@ def load(home: Path | None = None) -> Config:
     store = raw.get("store", {})
     site = raw.get("site", {})
     research = raw.get("research", {})
+    pricing_cfg = raw.get("pricing", {})
     return Config(
         home=home,
         llm_base_url=llm.get("base_url", "http://127.0.0.1:11434"),
@@ -136,6 +159,13 @@ def load(home: Path | None = None) -> Config:
         currency=store.get("currency", "USD"),
         default_price=float(store.get("default_price", 0)),
         pages_project=site.get("pages_project", ""),
+        fallback_price=float(pricing_cfg.get("fallback_price", 3.99)),
+        min_price=float(pricing_cfg.get("min_price", 2.99)),
+        max_price=float(pricing_cfg.get("max_price", 9.99)),
+        payhip_fee_percent=float(pricing_cfg.get("payhip_fee_percent", 5.0)),
+        paypal_fee_percent=float(pricing_cfg.get("paypal_fee_percent", 3.49)),
+        paypal_fixed_fee=float(pricing_cfg.get("paypal_fixed_fee", 0.49)),
+        max_seasonality=float(research.get("max_seasonality", 1.6)),
         research_enabled=bool(research.get("enabled", True)),
         research_min_daily_views=float(research.get("min_daily_views", 200)),
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),

@@ -1,6 +1,6 @@
 # Development Status
 
-_Last updated: 2026-12-16 (Phase 2b: automatic research, simpler setup)_
+_Last updated: 2026-12-16 (Phase 2c: automatic pricing, evergreen preference)_
 
 ## Summary
 
@@ -15,8 +15,8 @@ Legend: **Built (offline-tested)** = code exists and automated tests cover it, b
 | # | Capability | Status | Where / notes |
 |---|---|---|---|
 | 1 | Discover genuine demand | **Built (offline-tested)** | `research/wikipedia.py` `fetch_stats()` (Wikimedia Pageviews API, free, CC0) measures 60-day average human views against the previous 60 days. Every measurement is stored in `signals`. Owner briefs are still accepted. `briefs.parse()` requires evidence. This is a *proxy* for interest, not proof of purchase intent. Not yet run against the live API. |
-| 2 | Identify viable products | **Built (offline-tested), basic** | `research/runner.py` `run_research()` picks seed topics (`research/seeds.toml`, extendable via `~/yieldflow-data/seeds.toml`) whose views clear `min_daily_views` (default 200), ranked by traffic and capped at `max_new_products_per_week` (default 3). It runs at most every 7 days. |
-| 3 | Competition and pricing | **Owner-set price only** | `yieldflow set-price` sets `default_price`. Without it, research records evidence but writes no briefs. No competition analysis yet: there is no free, terms-compliant source for competitor prices. Pricing will come from the owner's own sales history (Phase 6). |
+| 2 | Identify viable products | **Built (offline-tested), basic** | `research/runner.py` `run_research()`: seed topics (`research/seeds.toml`, extendable via `~/yieldflow-data/seeds.toml`) qualify when 60-day views reach `min_daily_views` (default 200). **Evergreen first**: `PageviewStats.seasonality` (busiest 30-day block divided by the median block over 360 days of real data) at or below `max_seasonality` (1.6) ranks ahead of seasonal topics, then by traffic. Capped at `max_new_products_per_week` (3), at most every 7 days. |
+| 3 | Competition and pricing | **Built (offline-tested), partial** | `pricing.decide()` applies, in order: owner override, then **real competitor prices** (3 or more, priced at min(lower quartile, 85% of median), rounded down to .49/.99, clamped 2.99–9.99), then owner `default_price`, then a labelled `fallback_price` (3.99). The case used is stored in `price_source`. Competitor prices come only from the owner (`yieldflow comps`, with a 30-second optional step and search links in each listing package), because no free API permits automated collection (Etsy API terms bar extraction and analysis without written permission, and Payhip and Gumroad have no search API). Estimated payout per sale is shown (`pricing.net_after_fees`). |
 | 4 | Create products (free local AI) | **Built (offline-tested)** | `generator.generate()` → `llm.OllamaClient` (local only; remote hosts refused). Rendering in `render/pdf.py` (`render_checklist`) and `render/images.py`. One product type for now: `printable_checklist`. **Not yet run on a real model.** |
 | 5 | Quality assurance | **Built (offline-tested)** | `qa.run()`. Checks for placeholders, unsupported claims (guarantees, statistics, "proven", earnings), duplicates, enough items, unique title, evidence, price, PDF validity and page count, and image sizes. Products that fail stop at `qa_failed`. |
 | 6 | Publish to storefront | **Partial by design** | `publishing/payhip.py` `PayhipManualPublisher.prepare()` builds `listing-queue/<id>/` with files, images, `listing.json` and step-by-step `PUBLISH-ON-PAYHIP.md`. The owner publishes on Payhip, then runs `yieldflow mark-published`. Payhip has no product-creation API. |
@@ -52,10 +52,11 @@ Legend: **Built (offline-tested)** = code exists and automated tests cover it, b
 
 ## Tests
 
-`pytest -q`: 22 tests pass. They cover research (window maths, qualifying, weekly cap, interval, no-price behaviour, pause, API errors, research to listing queue), `set-price`, a full run to the listing package, mark-published plus the storefront button, pause blocking all work, resume after interruption without regenerating, stop signal handling, retry and then fail, QA blocking unsupported claims, generator retry, brief validation, the non-local LLM refusal, and the single-instance lock. CI runs the tests in `.github/workflows/tests.yml` (Python 3.10 and 3.12).
+`pytest -q`: 33 tests pass. They cover pricing (price points, undercutting, floor, precedence, override persistence, live price untouched, listing refresh), evergreen detection, research (window maths, evergreen-first ranking, weekly cap, interval, pause, API errors, research to listing queue), `set-price`, a full run to the listing package, mark-published plus the storefront button, pause blocking all work, resume after interruption without regenerating, stop signal handling, retry and then fail, QA blocking unsupported claims, generator retry, brief validation, the non-local LLM refusal, and the single-instance lock. CI runs the tests in `.github/workflows/tests.yml` (Python 3.10 and 3.12).
 
 ## Change log
 
+- 2026-12-16, Phase 2c: per the owner, prices are set automatically below real competitor prices when known, otherwise from a labelled default. Research now prefers evergreen topics, using 12 months of page views. Added the `comps` and `reprice` commands. `set-price` is now optional.
 - 2026-12-16, Phase 2b: per the owner, Payhip and PayPal only, with no Stripe. Added automatic research (`research/`), the `set-price` and `research` commands, Ollama model auto-download in the installer, and a weekly product cap. Made the website optional. Rewrote `SETUP_CHECKLIST.md` in plain English.
 - 2026-12-16, Phase 2: switched the plan to Payhip Free Forever per the owner's decisions. Built the pipeline (`src/yieldflow/`), tests, laptop installer, CI, `SETUP_CHECKLIST.md` and the licence register.
 - 2026-12-16, Phase 1: audit found no application code. Created the four project documents.

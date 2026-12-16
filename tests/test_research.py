@@ -8,7 +8,9 @@ from yieldflow.research import runner, wikipedia
 TODAY = date(2026, 12, 16)
 
 
-def fake_http(daily_views_by_article):
+def fake_http(daily_views_by_article, seasonal=()):
+    """Fixture: (recent, previous) daily views per article. Articles in
+    ``seasonal`` get a 4x spike in one 30-day block eight months ago."""
     calls = []
 
     def get(url, ua):
@@ -17,9 +19,12 @@ def fake_http(daily_views_by_article):
         recent, previous = daily_views_by_article[article]
         end = TODAY - timedelta(days=1)
         items = []
-        for i in range(120):
+        for i in range(360):
             d = end - timedelta(days=i)
-            items.append({"timestamp": f"{d:%Y%m%d}00", "views": recent if i < 60 else previous})
+            v = recent if i < 60 else previous
+            if article in seasonal and 240 <= i < 270:
+                v *= 4
+            items.append({"timestamp": f"{d:%Y%m%d}00", "views": v})
         return {"items": items}
 
     get.calls = calls
@@ -35,10 +40,18 @@ def test_fetch_stats_splits_windows_and_builds_evidence():
     get = fake_http({"Road_trip": (500, 250)})
     s = wikipedia.fetch_stats("Road_trip", today=TODAY, http_get=get)
     assert s.recent_avg == 500 and s.previous_avg == 250 and s.trend == 2
-    assert "averaged 500 views/day" in s.evidence_detail()
+    assert len(s.monthly) == 12 and s.seasonality == 2.0  # 500 vs median 250
+    assert "averaged 500 views/day" in s.evidence_detail() and "median month) 2.00" in s.evidence_detail()
     url, ua = get.calls[0]
-    assert "/user/Road_trip/daily/2026081800/2026121500" in url
+    assert "/user/Road_trip/daily/2025122100/2026121500" in url
     assert ua.startswith("YieldFlow/")
+
+
+def test_seasonality_detects_evergreen_vs_seasonal():
+    steady = wikipedia.fetch_stats("A", today=TODAY, http_get=fake_http({"A": (300, 300)}))
+    spiky = wikipedia.fetch_stats("B", today=TODAY, http_get=fake_http({"B": (300, 300)}, seasonal=("B",)))
+    assert steady.is_evergreen(1.6) and steady.seasonality == 1.0
+    assert not spiky.is_evergreen(1.6) and spiky.seasonality == 4.0
 
 
 def all_seeds_views(qualifying):
@@ -51,28 +64,30 @@ def all_seeds_views(qualifying):
     return views
 
 
-def test_research_writes_briefs_for_qualifying_topics_only(home):
-    set_config(home, "default_price = 4.5")
+def test_research_prefers_evergreen_then_traffic(home):
     cfg = config.load(home)
     from yieldflow.db import connect
 
     conn = connect(cfg.db_path)
-    get = fake_http(all_seeds_views({"Road_trip": (900, 800), "Job_interview": (3000, 2500)}))
+    # Wedding planning has the most traffic but is seasonal; the two steady topics win.
+    get = fake_http(
+        all_seeds_views({"Wedding_planner": (5000, 5000), "Road_trip": (900, 900), "Job_interview": (3000, 3000), "Pet_adoption": (400, 400)}),
+        seasonal=("Wedding_planner",),
+    )
     out = runner.run_research(conn, cfg, http_get=get, today=TODAY)
-    assert out["ran"] and out["briefs_written"] == ["job-interview-checklist", "road-trip-checklist"]
+    assert out["briefs_written"] == ["job-interview-checklist", "road-trip-checklist", "new-pet-checklist"]
     b = briefs.parse((cfg.briefs_dir / "job-interview-checklist.toml").read_text())
-    assert b.price == 4.5 and b.evidence[0].source == "wikimedia-pageviews"
+    assert b.price is None and b.evidence[0].source == "wikimedia-pageviews"
     assert "3,000 views/day" in b.evidence[0].detail
-    # every measurement is kept as a signal, qualifying or not
     assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == out["measured"]
-    # and the pipeline takes the briefs all the way to the listing queue
+    # the pipeline prices them (fallback: no competitor data) and takes them to the listing queue
     pipeline.run_once(conn, cfg, FakeLLM(unique_titles=True))
-    stages = {r[0] for r in conn.execute("SELECT stage FROM products")}
-    assert stages == {"awaiting_publish"}
+    rows = conn.execute("SELECT stage, price, price_source FROM products").fetchall()
+    assert {r["stage"] for r in rows} == {"awaiting_publish"}
+    assert all(r["price"] == 3.99 and r["price_source"].startswith("fallback") for r in rows)
 
 
 def test_research_respects_weekly_cap_and_interval(home):
-    set_config(home, "default_price = 3")
     cfg = config.load(home)
     from yieldflow.db import connect
 
@@ -82,17 +97,6 @@ def test_research_respects_weekly_cap_and_interval(home):
     assert len(out["briefs_written"]) == cfg.max_new_products_per_week == 3
     again = runner.run_research(conn, cfg, http_get=get, today=TODAY)
     assert not again["ran"]  # interval not elapsed
-
-
-def test_research_without_price_records_evidence_but_writes_nothing(home):
-    cfg = config.load(home)
-    from yieldflow.db import connect
-
-    conn = connect(cfg.db_path)
-    get = fake_http(all_seeds_views({"Road_trip": (900, 800)}))
-    out = runner.run_research(conn, cfg, http_get=get, today=TODAY)
-    assert out["briefs_written"] == [] and "default_price" in out["note"]
-    assert out["measured"] > 0
 
 
 def test_research_paused_does_nothing(home):

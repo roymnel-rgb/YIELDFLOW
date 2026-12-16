@@ -26,6 +26,10 @@ Brief → local AI content → PDFs and images → QA → Payhip listing package
 ## Phase 2b: Automatic research and simpler setup ✅ built, offline-tested (2026-12-16)
 Wikipedia page-view research writes evidence-backed briefs, up to 3 products a week. Adds `set-price`, auto-download of the AI model, and makes the website optional. This pulls the basic part of Phase 4 forward, so the owner no longer writes briefs.
 
+## Phase 2c: Automatic pricing and evergreen preference ✅ built, offline-tested (2026-12-16)
+- Prices sit below real competitor prices when known, within 2.99–9.99. Otherwise they use a labelled default. The owner can override any price.
+- Research ranks evergreen topics (steady readership all year) ahead of seasonal ones.
+
 ## Phase 3: Sales ledger and profit monitoring (next)
 - A Cloudflare Pages Function webhook receiver for Payhip `paid` and `refunded` events, stored in Workers KV.
 - A laptop sync into a `sales` table. Reconciliation against Payhip's CSV export.
@@ -36,7 +40,7 @@ Wikipedia page-view research writes evidence-backed briefs, up to 3 products a w
 - More official-API collectors (Stack Exchange, YouTube Data API, Bluesky search, own analytics) alongside Wikipedia Pageviews.
 - Automatic seed discovery: related articles and seasonal timing.
 - Candidate scoring with cited evidence, and auto-generated briefs from qualifying candidates.
-- Pricing derived from the owner's own sales history once it exists. Until then, owner-set prices.
+- Pricing tuned from YieldFlow's own sales history once it exists. A free, terms-compliant automated competitor-price source gets added if one appears.
 
 ## Phase 5: Free organic marketing
 - SEO page for each product on the storefront.

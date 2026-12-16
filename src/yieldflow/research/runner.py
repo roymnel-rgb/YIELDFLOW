@@ -3,10 +3,12 @@
 Flow per run (at most once every ``interval_days``):
   1. Fetch real page-view stats for every seed not yet made into a product.
   2. Record every measurement in ``signals`` (useful later, even if unused now).
-  3. Seeds whose recent average clears ``min_daily_views`` qualify; the
-     highest-traffic ones become briefs, up to the weekly product cap.
-Briefs get the owner's ``default_price``; with no default price set, research
-records the evidence but writes no briefs (YieldFlow never invents a price).
+  3. Seeds whose recent average clears ``min_daily_views`` qualify.
+     Evergreen topics (steady readership all year, see ``max_seasonality``)
+     are always chosen before seasonal ones; within each group, highest
+     traffic first. Up to the weekly product cap become briefs.
+Prices are decided later by ``pricing`` (competitor data, owner default or
+labelled fallback), never by research.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ def _toml_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)  # JSON string escapes are valid TOML basic strings
 
 
-def write_brief(path: Path, seed: dict, stats: wikipedia.PageviewStats, price: float, price_source: str) -> None:
+def write_brief(path: Path, seed: dict, stats: wikipedia.PageviewStats, evergreen: bool) -> None:
     hints = ", ".join(_toml_str(h) for h in seed.get("sections_hint", []))
     text = f"""# Written automatically by YieldFlow research on {now()}
 id = {_toml_str(seed['id'])}
@@ -58,8 +60,7 @@ product_type = "printable_checklist"
 topic = {_toml_str(seed['topic'])}
 audience = {_toml_str(seed['audience'])}
 sections_hint = [{hints}]
-price = {price:.2f}
-price_source = {_toml_str(price_source)}
+# evergreen = {str(evergreen).lower()}
 
 [[evidence]]
 source = "wikimedia-pageviews"
@@ -103,7 +104,7 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http_get=None, today: da
                 (seed["id"], "wikimedia-pageviews", stats.evidence_detail(), stats.url, now()),
             )
         if stats.recent_avg >= cfg.research_min_daily_views:
-            candidates.append((stats.recent_avg, seed, stats))
+            candidates.append((stats.is_evergreen(cfg.max_seasonality), stats.recent_avg, seed, stats))
 
     with conn:
         log_event(conn, None, "research_run", json.dumps({"measured": out["measured"], "qualified": len(candidates)}))
@@ -112,12 +113,12 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http_get=None, today: da
     out["ran"] = True
 
     room = max(0, cfg.max_new_products_per_week - _products_this_week(conn))
-    if cfg.default_price <= 0:
-        out["note"] = "evidence recorded, but no briefs written: set default_price in config.toml"
-        return out
-    for _, seed, stats in sorted(candidates, key=lambda c: c[0], reverse=True)[:room]:
-        write_brief(cfg.briefs_dir / f"{seed['id']}.toml", seed, stats, cfg.default_price, "owner default (config.toml)")
+    ranked = sorted(candidates, key=lambda c: (c[0], c[1]), reverse=True)
+    for evergreen, _, seed, stats in ranked[:room]:
+        write_brief(cfg.briefs_dir / f"{seed['id']}.toml", seed, stats, evergreen)
         out["briefs_written"].append(seed["id"])
+        if evergreen:
+            out.setdefault("evergreen", []).append(seed["id"])
     if not room:
         out["note"] = f"weekly cap of {cfg.max_new_products_per_week} new products reached"
     return out

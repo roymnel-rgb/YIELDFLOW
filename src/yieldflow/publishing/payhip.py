@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import urllib.parse
 from pathlib import Path
 
 PAYHIP_URL_RE = re.compile(r"^https://payhip\.com/b/([A-Za-z0-9]{3,12})/?$")
@@ -57,6 +58,8 @@ class PayhipManualPublisher:
             "price": product["price"],
             "currency": self.currency,
             "price_source": product["price_source"],
+            "estimated_payout_per_sale": product.get("net_estimate"),
+            "competitor_search": self._search_links(content),
             "description": description,
             "tags": listing["tags"],
             "files": sorted(p.name for p in (tmp / "upload-these-files").iterdir()),
@@ -71,8 +74,20 @@ class PayhipManualPublisher:
         tmp.rename(final)
         return final
 
+    @staticmethod
+    def _search_links(content: dict) -> dict:
+        q = " ".join(content["listing"]["tags"][:2]) + " printable checklist"
+        enc = urllib.parse.quote_plus(q)
+        return {
+            "query": q,
+            "etsy": f"https://www.etsy.com/search?q={enc}",
+            "gumroad": f"https://gumroad.com/discover?query={enc}",
+        }
+
     def _instructions(self, d: dict) -> str:
         tags = ", ".join(d["tags"])
+        payout = f"\n   Estimated payout per sale after Payhip and PayPal fees: about {d['estimated_payout_per_sale']:.2f} {d['currency']}." if d.get("estimated_payout_per_sale") else ""
+        cs = d["competitor_search"]
         files = "\n".join(f"   - `upload-these-files/{f}`" for f in d["files"])
         return f"""# Publish "{d['title']}" on Payhip
 
@@ -80,7 +95,7 @@ class PayhipManualPublisher:
 2. **Upload files:**
 {files}
 3. **Title:** copy from below.
-4. **Price:** {d['price']:.2f} {d['currency']}  _(source: {d['price_source']})_
+4. **Price:** {d['price']:.2f} {d['currency']}  _(how it was set: {d['price_source']})_{payout}
 5. **Description:** copy from below.
 6. **Product image:** `{d['cover_image']}`
 7. **Tags / search keywords** (if shown): {tags}
@@ -92,6 +107,17 @@ class PayhipManualPublisher:
    ```
 
    The storefront will list it with a Payhip buy button on the next run.
+
+### Optional: let YieldFlow undercut the competition (about 30 seconds, before step 4)
+
+Look at similar digital checklists: [Etsy]({cs['etsy']}) · [Gumroad]({cs['gumroad']}).
+If you see 3 or more comparable products, type their prices and YieldFlow
+will price this one just below the cheaper end of the market (never under
+the minimum in config.toml) and refresh this folder:
+
+```
+yieldflow comps {d['product_id']} 4.99 3.50 6.00
+```
 
 ---
 
