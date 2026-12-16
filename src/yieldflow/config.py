@@ -33,8 +33,22 @@ currency = "USD"
 # price_source = "owner default". Leave 0 to force every brief to set a price.
 default_price = 0
 
+[research]
+# Automatic demand research from free official data (Wikipedia page views).
+enabled = true
+# A topic qualifies only if its Wikipedia article averages at least this many
+# human page views per day over the last 60 days.
+min_daily_views = 200
+# Keeps the manual Payhip publishing step manageable.
+max_new_products_per_week = 3
+interval_days = 7
+# Optional contact (website or email) sent in the User-Agent, as Wikimedia's
+# API access policy asks. Leave blank to send none.
+contact = ""
+
 [site]
-# Free Cloudflare Pages project name -> https://<project>.pages.dev
+# Optional. Free Cloudflare Pages project name -> https://<project>.pages.dev
+# Leave blank to sell only from your Payhip store page.
 pages_project = ""
 """
 
@@ -49,6 +63,11 @@ class Config:
     currency: str = "USD"
     default_price: float = 0.0
     pages_project: str = ""
+    research_enabled: bool = True
+    research_min_daily_views: float = 200
+    max_new_products_per_week: int = 3
+    research_interval_days: int = 7
+    research_contact: str = ""
     secrets: dict = field(default_factory=dict)
 
     @property
@@ -107,6 +126,7 @@ def load(home: Path | None = None) -> Config:
     llm = raw.get("llm", {})
     store = raw.get("store", {})
     site = raw.get("site", {})
+    research = raw.get("research", {})
     return Config(
         home=home,
         llm_base_url=llm.get("base_url", "http://127.0.0.1:11434"),
@@ -116,5 +136,10 @@ def load(home: Path | None = None) -> Config:
         currency=store.get("currency", "USD"),
         default_price=float(store.get("default_price", 0)),
         pages_project=site.get("pages_project", ""),
+        research_enabled=bool(research.get("enabled", True)),
+        research_min_daily_views=float(research.get("min_daily_views", 200)),
+        max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
+        research_interval_days=int(research.get("interval_days", 7)),
+        research_contact=str(research.get("contact", "")),
         secrets=secrets,
     )

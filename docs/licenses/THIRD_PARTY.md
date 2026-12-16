@@ -1,16 +1,22 @@
-# Third-party components and licences
+#Third-party components and licences
 
-Every input that ends up in a product, or that the product pipeline depends on, is listed here with its licence. Commercial use must be permitted.
+Everyinput that ends up in a product, or that the product pipeline depends on, is listed here with its licence. Commercial use must be permitted.
 
-| Component | Used for | Licence | Commercial use |
+|Component | Used for | Licence | Commercial use |
 |---|---|---|---|
-| reportlab | PDF rendering | BSD | Yes |
-| Pillow | Cover and promo images | MIT-CMU (HPND) | Yes |
-| Helvetica (PDF standard 14 font) | Product PDFs (not embedded) | Built into PDF readers | Yes |
-| DejaVu Sans (system font, if installed) | Cover and promo images | Bitstream Vera / DejaVu licence | Yes |
-| Ollama | Local model runtime | MIT | Yes |
-| Qwen2.5-7B-Instruct (default model) | Product text | Apache 2.0 (verify on the model card before changing models) | Yes |
-| Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
-| wrangler | Deploying the storefront to Cloudflare Pages | MIT / Apache 2.0 | Yes |
+|reportlab | PDF rendering | BSD | Yes |
+|Pillow | Cover and promo images | MIT-CMU (HPND) | Yes |
+|Helvetica (PDF standard 14 font) | Product PDFs (not embedded) | Built into PDF readers | Yes |
+|DejaVu Sans (system font, if installed) | Cover and promo images | Bitstream Vera / DejaVu licence | Yes |
+|Ollama | Local model runtime | MIT | Yes |
+|Qwen2.5-7B-Instruct (default model) | Product text | Apache 2.0 (verify on the model card before changing models) | Yes |
+|Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
+|wrangler | Deploying the storefront to Cloudflare Pages | MIT / Apache 2.0 | Yes |
 
-If you change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B) use a different licence from the 7B model.
+Ifyou change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B) use a different licence from the 7B model.
+
+## Data sources
+
+| Source | Used for | Terms |
+|---|---|---|
+| Wikimedia Pageviews API | Demand research (page view counts only) | Data CC0 1.0. Requests follow the Wikimedia API access policy (identifying User-Agent, sequential requests). |

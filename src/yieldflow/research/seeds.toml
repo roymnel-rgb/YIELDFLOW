@@ -1,0 +1,60 @@
+# Candidate topics that suit printable checklists. These are *questions to
+# research*, not evidence: each one only becomes a product brief if real
+# page-view data for its Wikipedia article clears the threshold in config.toml.
+# Topics avoid regulated advice (medical, legal, financial).
+
+[[seed]]
+id = "moving-house-checklist"
+topic = "Moving house checklist: from 8 weeks before to the first week in the new home"
+audience = "People moving home, especially for the first time"
+article = "Relocation_(personal)"
+sections_hint = ["8 weeks before", "4 weeks before", "1 week before", "Moving day", "First week in the new home"]
+
+[[seed]]
+id = "spring-cleaning-checklist"
+topic = "Room-by-room spring cleaning checklist"
+audience = "Busy households who want a thorough seasonal clean without forgetting anything"
+article = "Spring_cleaning"
+sections_hint = ["Kitchen", "Bathrooms", "Bedrooms", "Living areas", "Outdoors and entryways"]
+
+[[seed]]
+id = "home-viewing-checklist"
+topic = "House viewing checklist: what to look at before you buy or rent"
+audience = "First-time home buyers and renters viewing properties"
+article = "Home_inspection"
+sections_hint = ["Outside", "Structure and roof", "Kitchen and bathrooms", "Heating, water and electrics", "Questions to ask"]
+
+[[seed]]
+id = "new-pet-checklist"
+topic = "Bringing home an adopted pet: preparation and first month checklist"
+audience = "People adopting a cat or dog for the first time"
+article = "Pet_adoption"
+sections_hint = ["Before adoption day", "Supplies", "Home preparation", "First day", "First month"]
+
+[[seed]]
+id = "road-trip-checklist"
+topic = "Road trip planning and packing checklist"
+audience = "Families and friends planning a multi-day road trip by car"
+article = "Road_trip"
+sections_hint = ["Planning", "Vehicle check", "Packing", "Entertainment and food", "Before you leave home"]
+
+[[seed]]
+id = "job-interview-checklist"
+topic = "Job interview preparation checklist"
+audience = "Job seekers preparing for in-person or video interviews"
+article = "Job_interview"
+sections_hint = ["Research", "Prepare your answers", "Questions to ask", "Day before", "On the day", "After the interview"]
+
+[[seed]]
+id = "wedding-planning-checklist"
+topic = "Wedding planning checklist: 12 months to the big day"
+audience = "Couples planning their own wedding without a professional planner"
+article = "Wedding_planner"
+sections_hint = ["12 months before", "9 months before", "6 months before", "3 months before", "1 month before", "Final week"]
+
+[[seed]]
+id = "meal-prep-checklist"
+topic = "Weekly meal prep planner and checklist"
+audience = "People who want to plan and batch-cook a week of meals"
+article = "Meal_preparation"
+sections_hint = ["Plan the week", "Shopping list", "Prep day", "Storage", "Through the week"]

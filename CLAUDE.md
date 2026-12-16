@@ -79,16 +79,16 @@ YieldFlow must eventually be capable of:
 
 ## Owner decisions (2026-12-16) — binding until the owner changes them
 
-1. **Selling platform: Payhip Free Forever** (5% Payhip fee + PayPal fees per
+1. **Selling platform: Payhip Free Forever, with PayPal only (no Stripe)** (5% Payhip fee + PayPal fees per
    sale, nothing upfront). Proceeds go to the owner's existing **PayPal
    Business** account. Never write that account's email, login or any payment
    credential into the repository.
-2. **Website:** free Cloudflare Pages `*.pages.dev` address. No domain purchase,
+2. **Website:** optional free Cloudflare Pages `*.pages.dev` address (Payhip store page suffices to sell). No domain purchase,
    no paid hosting.
 3. **Tax:** use Payhip's built-in tax handling (it collects and remits digital
    EU and UK VAT). YieldFlow does not run its own tax compliance. Any remaining
    obligation must be surfaced to the owner before live sales (see
-   `SETUP_CHECKLIST.md` §C).
+   `SETUP_CHECKLIST.md` item 4).
 4. **Fees:** Payhip's 5% and PayPal processing fees are acceptable.
 5. **Automation scope:** research demand, find opportunities, evaluate
    competition and pricing, create products with free local AI, QA, prepare
@@ -106,7 +106,11 @@ YieldFlow must eventually be capable of:
 9. **Pause/resume:** production checkpoints and resumes across laptop
    shutdowns; buyers can buy and download while the laptop is off.
 10. **Owner involvement:** collect every account/authorisation step in
-    `SETUP_CHECKLIST.md` rather than interrupting development.
+    `SETUP_CHECKLIST.md` (plain English) rather than interrupting development.
+    Make technical decisions independently. Interrupt the owner only for
+    account authorisation, legal decisions, security permissions or business
+    information only he holds. The priority is a working product on the market
+    quickly, not extra configuration.
 
 ## Owner's hardware (runs local AI and batch jobs)
 

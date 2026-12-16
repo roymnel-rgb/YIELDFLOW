@@ -136,3 +136,10 @@ def test_single_instance_lock(cfg):
         with pytest.raises(pipeline.AlreadyRunning):
             with pipeline.single_instance(cfg.lock_path):
                 pass
+
+
+def test_cli_set_price_updates_config(home):
+    from yieldflow import cli, config
+
+    cli.main(["set-price", "4.99"])
+    assert config.load(home).default_price == 4.99

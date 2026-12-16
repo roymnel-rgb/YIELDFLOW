@@ -4,7 +4,7 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 
 ## Design principles
 
-1. **Split by availability need.** Payhip runs checkout, payment and delivery. Cloudflare Pages serves the storefront. Both are always on and free. The laptop does the slow work (research, AI generation, QA, preparing listings, analytics) whenever it is on. Nothing a buyer needs depends on the laptop.
+1. **Split by availability need.** Payhip runs checkout, payment (PayPal only, no Stripe, per the owner) and delivery, and its store page works on its own. Cloudflare Pages serves the storefront. Both are always on and free. The laptop does the slow work (research, AI generation, QA, preparing listings, analytics) whenever it is on. Nothing a buyer needs depends on the laptop.
 2. **Real data only.** Every demand, price or sales figure has a named source and a timestamp (CLAUDE.md).
 3. **Fail closed on cost.** When a free quota runs out, YieldFlow pauses and never pays. The LLM client refuses non-local endpoints.
 4. **Swappable integrations.** Publishing, checkout and marketing sit behind small interfaces (`publishing.Publisher`), so they can be replaced without touching generation or QA.
@@ -17,6 +17,7 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
  ───────────────────────────────                         ───────────────────────────────
  systemd user timer (boot+3 min, every 30 min)
    └─ yieldflow run  (single-instance lock, pause-aware)
+        research (weekly) ──► briefs/*.toml ◄── Wikimedia Pageviews API
         briefs/*.toml ──► ingest (evidence required)      Cloudflare Pages  <name>.pages.dev
         new ──► generated   Ollama (local, Qwen2.5-7B)      static storefront, product pages
             ──► rendered    reportlab PDFs, Pillow images   payhip.js buy buttons
@@ -46,7 +47,9 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 | `storefront.py` | Static site containing published products only. |
 | `deploy.py` | Cloudflare Pages deploy through the official wrangler CLI. Runs only when the content hash changes. |
 | `pipeline.py` | Stage machine, retries (3 tries, then `failed`), stop-signal handling, single-instance lock, site rebuild. |
-| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/deploy-site`. |
+| `research/wikipedia.py` | Wikimedia Pageviews client. Sequential requests with an identifying User-Agent. |
+| `research/runner.py` | Seeds → measurements (`signals`) → qualifying briefs. Respects the weekly cap, the interval, pause and the owner price. |
+| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/research/deploy-site`. |
 
 ## Pause, shutdown and resume
 
@@ -57,7 +60,7 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 ## Selling and tax (Payhip)
 
 - Payhip Free Forever takes 5% per sale, plus PayPal fees. There is no monthly fee.
-- Payhip collects and remits **EU and UK digital VAT**. Other taxes (US sales tax, AU/NZ/CA GST and others) are only collected if the owner configures rates, and the owner remits them. This is listed in `SETUP_CHECKLIST.md` §C and must be resolved before live sales.
+- Payhip collects and remits **EU and UK digital VAT**. Other taxes (US sales tax, AU/NZ/CA GST and others) are only collected if the owner configures rates, and the owner remits them. This is listed in `SETUP_CHECKLIST.md` item 4 and must be resolved before live sales.
 - Payhip is not a merchant of record, so the owner is the seller.
 
 ## Constraints verified against current platform terms (2026-12-16)
@@ -81,7 +84,7 @@ Re-check before building each integration.
 ## Planned components
 
 - **Phase 3, sales ledger:** a Cloudflare Pages Function at a secret path receives Payhip `paid` and `refunded` webhooks. It checks the signature and stores each event in Workers KV (free). The laptop pulls events into a `sales` table, and a local read-only dashboard shows gross, Payhip fee, PayPal fee and net from real events only.
-- **Phase 4, demand collectors** (official APIs only): Wikipedia Pageviews, Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
+- **Phase 4, more demand collectors** (official APIs only). Wikipedia Pageviews is built. Planned: Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
 - **Phase 5, marketing:** a Bluesky adapter (AT Protocol, account labelled as automated) and a Pinterest adapter (official API after Standard approval). Both are rate-limited and pause-aware. SEO pages are built per product.
 - **Phase 6, learning:** a funnel per product (views → Payhip clicks → sales). Configurable rules decide when to revise or unlist, and winning traits feed back into scoring.
 

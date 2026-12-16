@@ -45,9 +45,10 @@ detail = "test fixture evidence"
 
 
 class FakeLLM:
-    def __init__(self, responses=None):
+    def __init__(self, responses=None, unique_titles=False):
         self.responses = list(responses or [])
         self.calls = 0
+        self.unique_titles = unique_titles
 
     def generate_json(self, prompt, system):
         self.calls += 1
@@ -56,7 +57,10 @@ class FakeLLM:
             if isinstance(r, Exception):
                 raise r
             return r
-        return copy.deepcopy(GOOD_CONTENT)
+        out = copy.deepcopy(GOOD_CONTENT)
+        if self.unique_titles:
+            out["title"] = f"{out['title']} {self.calls}"
+        return out
 
 
 @pytest.fixture

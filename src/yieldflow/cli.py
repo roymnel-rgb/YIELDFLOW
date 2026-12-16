@@ -6,6 +6,7 @@ import json
 import sys
 
 from . import config, control, deploy, pipeline
+from .research.runner import run_research
 from .db import connect, log_event
 from .llm import OllamaClient
 
@@ -34,7 +35,11 @@ def cmd_status(args):
         print("  no products yet")
     llm = OllamaClient(cfg.llm_base_url, cfg.llm_model)
     print(f"Local AI ({cfg.llm_model}): {'ready' if llm.available() else 'NOT available - is Ollama running and the model pulled?'}")
-    print(f"Storefront deploy: {'configured' if deploy.configured(cfg) else 'not configured'}")
+    print(f"Default price: {cfg.default_price:.2f} {cfg.currency}" if cfg.default_price > 0 else "Default price: NOT SET (research cannot write briefs) - set default_price in config.toml")
+    ready = conn.execute("SELECT id FROM products WHERE stage = 'awaiting_publish'").fetchall()
+    if ready:
+        print(f"Ready to publish on Payhip ({len(ready)}): see {cfg.queue_dir}")
+    print(f"Own website: {'configured' if deploy.configured(cfg) else 'not set up (optional; your Payhip store page works without it)'}")
 
 
 def cmd_list(args):
@@ -75,7 +80,12 @@ def cmd_run(args):
     stop = pipeline.StopRequested().install()
     try:
         with pipeline.single_instance(cfg.lock_path):
+            try:
+                research = run_research(conn, cfg)
+            except Exception as exc:  # research problems never block production
+                research = {"error": str(exc)}
             summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
+            summary["research"] = research
             if not summary["paused"]:
                 try:
                     summary["deploy"] = deploy.deploy(cfg)
@@ -105,6 +115,27 @@ def cmd_mark_published(args):
     key = pipeline.mark_published(conn, cfg, args.id, args.url)
     print(f"Marked {args.id} as live on Payhip (key {key}). Storefront rebuilt.")
     print(deploy.deploy(cfg))
+
+
+def cmd_set_price(args):
+    import re
+
+    if args.price <= 0:
+        sys.exit("price must be positive")
+    path = config.home_dir() / "config.toml"
+    if not path.exists():
+        config.init_home()
+    text = path.read_text()
+    new, n = re.subn(r"(?m)^default_price\s*=.*$", f"default_price = {args.price:.2f}", text)
+    if not n:
+        sys.exit("could not find default_price in config.toml")
+    path.write_text(new)
+    print(f"Default price set to {args.price:.2f}. New products will use it.")
+
+
+def cmd_research(args):
+    cfg, conn = _ctx()
+    print(json.dumps(run_research(conn, cfg, force=True), indent=2))
 
 
 def cmd_deploy(args):
@@ -137,6 +168,10 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("url")
     s.set_defaults(func=cmd_mark_published)
+    s = sub.add_parser("set-price", help="set the default product price used by automatic research")
+    s.add_argument("price", type=float)
+    s.set_defaults(func=cmd_set_price)
+    sub.add_parser("research", help="run demand research now (writes evidence-backed briefs)").set_defaults(func=cmd_research)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

@@ -1,10 +1,10 @@
 # Development Status
 
-_Last updated: 2026-12-16 (Phase 2: first production pipeline)_
+_Last updated: 2026-12-16 (Phase 2b: automatic research, simpler setup)_
 
 ## Summary
 
-The first production pipeline exists. It turns an owner brief that cites real evidence into a QA-checked printable PDF product (US Letter + A4), a cover and promo images, and a Payhip listing package ready to publish by hand. It also builds a static storefront with Payhip buy buttons.
+The first production pipeline exists. Automatic research measures real Wikipedia page views for candidate topics and writes evidence-backed briefs. The pipeline then turns each brief into a QA-checked printable PDF product (US Letter + A4), a cover and promo images, and a Payhip listing package ready to publish by hand. It also builds a static storefront with Payhip buy buttons.
 
 All of this is tested with a fake LLM. **It has not yet been run against a real Ollama model, Payhip or Cloudflare.** Nothing is live and no sales have happened.
 
@@ -14,13 +14,13 @@ Legend: **Built (offline-tested)** = code exists and automated tests cover it, b
 
 | # | Capability | Status | Where / notes |
 |---|---|---|---|
-| 1 | Discover genuine demand | **Manual input only** | `briefs.parse()` requires at least one `[[evidence]]` entry and rejects `REPLACE` placeholders. Evidence is stored in `signals`. There are no automated collectors yet (Phase 4). |
-| 2 | Identify viable products | Not started | Briefs are chosen by the owner for now. |
-| 3 | Competition and pricing | **Manual input only** | A price comes from the brief with a required `price_source`, or from an owner-set `default_price`. With neither, QA fails the product (`qa.run`, check "price set from a named source"). |
+| 1 | Discover genuine demand | **Built (offline-tested)** | `research/wikipedia.py` `fetch_stats()` (Wikimedia Pageviews API, free, CC0) measures 60-day average human views against the previous 60 days. Every measurement is stored in `signals`. Owner briefs are still accepted. `briefs.parse()` requires evidence. This is a *proxy* for interest, not proof of purchase intent. Not yet run against the live API. |
+| 2 | Identify viable products | **Built (offline-tested), basic** | `research/runner.py` `run_research()` picks seed topics (`research/seeds.toml`, extendable via `~/yieldflow-data/seeds.toml`) whose views clear `min_daily_views` (default 200), ranked by traffic and capped at `max_new_products_per_week` (default 3). It runs at most every 7 days. |
+| 3 | Competition and pricing | **Owner-set price only** | `yieldflow set-price` sets `default_price`. Without it, research records evidence but writes no briefs. No competition analysis yet: there is no free, terms-compliant source for competitor prices. Pricing will come from the owner's own sales history (Phase 6). |
 | 4 | Create products (free local AI) | **Built (offline-tested)** | `generator.generate()` → `llm.OllamaClient` (local only; remote hosts refused). Rendering in `render/pdf.py` (`render_checklist`) and `render/images.py`. One product type for now: `printable_checklist`. **Not yet run on a real model.** |
 | 5 | Quality assurance | **Built (offline-tested)** | `qa.run()`. Checks for placeholders, unsupported claims (guarantees, statistics, "proven", earnings), duplicates, enough items, unique title, evidence, price, PDF validity and page count, and image sizes. Products that fail stop at `qa_failed`. |
 | 6 | Publish to storefront | **Partial by design** | `publishing/payhip.py` `PayhipManualPublisher.prepare()` builds `listing-queue/<id>/` with files, images, `listing.json` and step-by-step `PUBLISH-ON-PAYHIP.md`. The owner publishes on Payhip, then runs `yieldflow mark-published`. Payhip has no product-creation API. |
-| 6b | YieldFlow website | **Built (offline-tested)** | `storefront.build()` lists only published products, with official `payhip.js` buy buttons. `deploy.deploy()` pushes to Cloudflare Pages through wrangler, only when the site changed. **Not yet deployed.** |
+| 6b | YieldFlow website (optional) | **Built (offline-tested)** | Not needed to sell, because Payhip's own store page works. `storefront.build()` lists only published products, with official `payhip.js` buy buttons. `deploy.deploy()` pushes to Cloudflare Pages through wrangler, only when the site changed. **Not yet deployed.** |
 | 7 | Free organic marketing | **Content only** | Promo text (short post, pin title/description) and images (1080² square, 1000×1500 pin) are generated per product. Nothing is posted (Phase 5). |
 | 8 | Payments (PayPal) | **Delegated to Payhip** | Payhip checkout pays out to the owner's PayPal Business account. There is no PayPal code in YieldFlow. Needs owner setup. |
 | 9 | Automatic delivery | **Delegated to Payhip** | Payhip delivers files after payment and works while the laptop is off. |
@@ -48,13 +48,14 @@ Legend: **Built (offline-tested)** = code exists and automated tests cover it, b
 2. Only one product type, `printable_checklist`.
 3. The PDF accent colour is fixed, while cover colours vary by product. This is cosmetic.
 4. The systemd *user* timer runs only while Roy is logged in.
-5. Taxes outside EU/UK VAT remain the owner's responsibility (`SETUP_CHECKLIST.md` §C).
+5. Taxes outside EU/UK VAT remain the owner's responsibility (`SETUP_CHECKLIST.md` item 4).
 
 ## Tests
 
-`pytest -q`: 15 tests pass. They cover a full run to the listing package, mark-published plus the storefront button, pause blocking all work, resume after interruption without regenerating, stop signal handling, retry and then fail, QA blocking unsupported claims, generator retry, brief validation, the non-local LLM refusal, and the single-instance lock. CI runs the tests in `.github/workflows/tests.yml` (Python 3.10 and 3.12).
+`pytest -q`: 22 tests pass. They cover research (window maths, qualifying, weekly cap, interval, no-price behaviour, pause, API errors, research to listing queue), `set-price`, a full run to the listing package, mark-published plus the storefront button, pause blocking all work, resume after interruption without regenerating, stop signal handling, retry and then fail, QA blocking unsupported claims, generator retry, brief validation, the non-local LLM refusal, and the single-instance lock. CI runs the tests in `.github/workflows/tests.yml` (Python 3.10 and 3.12).
 
 ## Change log
 
+- 2026-12-16, Phase 2b: per the owner, Payhip and PayPal only, with no Stripe. Added automatic research (`research/`), the `set-price` and `research` commands, Ollama model auto-download in the installer, and a weekly product cap. Made the website optional. Rewrote `SETUP_CHECKLIST.md` in plain English.
 - 2026-12-16, Phase 2: switched the plan to Payhip Free Forever per the owner's decisions. Built the pipeline (`src/yieldflow/`), tests, laptop installer, CI, `SETUP_CHECKLIST.md` and the licence register.
 - 2026-12-16, Phase 1: audit found no application code. Created the four project documents.
