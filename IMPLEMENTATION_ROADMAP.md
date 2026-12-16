@@ -30,6 +30,11 @@ Wikipedia page-view research writes evidence-backed briefs, up to 3 products a w
 - Prices sit below real competitor prices when known, within 2.99–9.99. Otherwise they use a labelled default. The owner can override any price.
 - Research ranks evergreen topics (steady readership all year) ahead of seasonal ones.
 
+## Phase 2d: Local AI infrastructure ✅ working on the laptop (2026-12-16)
+- Hardware inspected, model benchmarked and chosen (Qwen 3.5 4B, Apache 2.0), resilient local-only client, real integration tests passing.
+- Owner step left: `sudo ./deploy/setup-local-ai.sh` (one official Ollama, boot start, no cloud, NVIDIA driver). Then re-run `yieldflow llm-bench` to measure the GPU.
+- Next: tune research thresholds so real topics qualify (none did on the first run), and wire `ai_tasks` (demand ranking, opportunity verdict) into research in Phase 4.
+
 ## Phase 3: Sales ledger and profit monitoring (next)
 - A Cloudflare Pages Function webhook receiver for Payhip `paid` and `refunded` events, stored in Workers KV.
 - A laptop sync into a `sales` table. Reconciliation against Payhip's CSV export.

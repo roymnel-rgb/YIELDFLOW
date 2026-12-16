@@ -34,7 +34,14 @@ def cmd_status(args):
     if not rows:
         print("  no products yet")
     llm = OllamaClient(cfg.llm_base_url, cfg.llm_model)
-    print(f"Local AI ({cfg.llm_model}): {'ready' if llm.available() else 'NOT available - is Ollama running and the model pulled?'}")
+    version = llm.version()
+    if not version:
+        ai = f"NOT available - Ollama is not answering at {cfg.llm_base_url} (see docs/LOCAL_AI.md)"
+    elif llm.available():
+        ai = f"ready (Ollama {version}, local only)"
+    else:
+        ai = f"Ollama {version} is running but the model is missing; it downloads automatically on the next run"
+    print(f"Local AI ({cfg.llm_model}): {ai}")
     print(
         f"Pricing: automatic (below competitor prices when known; otherwise "
         + (f"your default {cfg.default_price:.2f}" if cfg.default_price > 0 else f"fallback {cfg.fallback_price:.2f}")
@@ -155,6 +162,31 @@ def cmd_reprice(args):
     print(f"{args.id}: {d.price:.2f} ({d.source})")
 
 
+def cmd_llm_check(args):
+    cfg, _ = _ctx()
+    llm = OllamaClient(cfg.llm_base_url, cfg.llm_model, cfg.llm_timeout)
+    version = llm.wait_until_ready(max_wait=args.wait)
+    print(f"Ollama {version} at {cfg.llm_base_url} (local only; cloud models refused)")
+    llm.ensure_model()
+    print(f"Model {cfg.llm_model}: installed")
+    out = llm.generate_json(
+        'Return {"ok": true, "word": "<one word meaning ready>"}', "Reply with JSON only.", task="structured"
+    )
+    s = llm.last_stats
+    rate = s["eval_count"] / (s["eval_duration"] / 1e9) if s.get("eval_count") and s.get("eval_duration") else 0
+    print(f"Test answer: {json.dumps(out)}  ({s.get('eval_count')} tokens at {rate:.1f} tokens/s)")
+
+
+def cmd_llm_bench(args):
+    from . import bench
+
+    cfg, conn = _ctx()
+    models = [m.strip() for m in (args.models or cfg.llm_model).split(",") if m.strip()]
+    report, path = bench.run_bench(cfg, conn, models, timeout=cfg.llm_timeout)
+    print(bench.to_markdown(report))
+    print(f"\nSaved: {path} and {path.with_suffix('.md')}")
+
+
 def cmd_research(args):
     cfg, conn = _ctx()
     print(json.dumps(run_research(conn, cfg, force=True), indent=2))
@@ -202,6 +234,12 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("price", type=float)
     s.set_defaults(func=cmd_reprice)
+    s = sub.add_parser("llm-check", help="check the local AI: server, model, a short test answer")
+    s.add_argument("--wait", type=float, default=60, help="seconds to wait for Ollama to start")
+    s.set_defaults(func=cmd_llm_check)
+    s = sub.add_parser("llm-bench", help="benchmark local models on YieldFlow's real tasks")
+    s.add_argument("--models", help="comma-separated Ollama models (default: the configured model)")
+    s.set_defaults(func=cmd_llm_bench)
     sub.add_parser("research", help="run demand research now (writes evidence-backed briefs)").set_defaults(func=cmd_research)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")

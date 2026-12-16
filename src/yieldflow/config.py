@@ -16,13 +16,16 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
+# Chosen by benchmark on the owner's laptop (docs/LOCAL_AI.md). Apache 2.0.
+DEFAULT_MODEL = "qwen3.5:4b"
+
 DEFAULT_CONFIG = """\
 # YieldFlow configuration. This file lives outside the git repository.
 
 [llm]
 # Local Ollama server. No paid AI APIs are supported, by design.
 base_url = "http://127.0.0.1:11434"
-model = "qwen2.5:7b-instruct"
+model = "%(model)s"
 timeout_seconds = 900
 
 [store]
@@ -72,7 +75,7 @@ pages_project = ""
 class Config:
     home: Path
     llm_base_url: str = "http://127.0.0.1:11434"
-    llm_model: str = "qwen2.5:7b-instruct"
+    llm_model: str = DEFAULT_MODEL
     llm_timeout: int = 900
     store_name: str = "YieldFlow Printables"
     currency: str = "USD"
@@ -127,7 +130,7 @@ def init_home(home: Path | None = None) -> Path:
         (home / sub).mkdir(parents=True, exist_ok=True)
     cfg = home / "config.toml"
     if not cfg.exists():
-        cfg.write_text(DEFAULT_CONFIG)
+        cfg.write_text(DEFAULT_CONFIG.replace("%(model)s", DEFAULT_MODEL))
     secrets = home / "secrets.toml"
     if not secrets.exists():
         secrets.write_text("# Local secrets. Never commit or share this file.\n")
@@ -153,7 +156,7 @@ def load(home: Path | None = None) -> Config:
     return Config(
         home=home,
         llm_base_url=llm.get("base_url", "http://127.0.0.1:11434"),
-        llm_model=llm.get("model", "qwen2.5:7b-instruct"),
+        llm_model=llm.get("model", DEFAULT_MODEL),
         llm_timeout=int(llm.get("timeout_seconds", 900)),
         store_name=store.get("name", "YieldFlow Printables"),
         currency=store.get("currency", "USD"),

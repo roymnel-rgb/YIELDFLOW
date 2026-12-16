@@ -10,7 +10,13 @@ This is everything that needs you. YieldFlow handles the rest. It's all free. Ne
    git clone https://github.com/roymnel-rgb/yieldflow.git ~/Documents/YIELDFLOW
    cd ~/Documents/YIELDFLOW && ./deploy/install-laptop.sh
    ```
-   This installs YieldFlow, downloads the free AI model, and sets YieldFlow to run by itself whenever the laptop is on. If it says Ollama is missing, install Ollama from ollama.com first and run the command again.
+   This installs YieldFlow, downloads the free AI model, and sets YieldFlow to run by itself whenever the laptop is on. (Done on your laptop on 2026-12-16.)
+2b. **Tidy up the local AI, once (about 10 minutes, needs your password).** Your laptop has two copies of Ollama, the free program that runs the AI. They fight over the same connection, so one of them has crashed and restarted thousands of times. This command keeps your downloaded AI models, switches to the official version, makes it start every time the laptop boots, keeps it private to your laptop and turns on your NVIDIA graphics card. Open a terminal and paste:
+   ```bash
+   cd ~/Documents/YIELDFLOW && sudo ./deploy/setup-local-ai.sh
+   ```
+   Type your laptop password when asked. When it finishes, **restart the laptop** (needed for the graphics card), then type `yieldflow llm-check`. It should say the model is installed and show a test answer. If the graphics driver ever causes display problems, open Zorin's **Additional Drivers** app and switch back to the "nouveau" driver; YieldFlow works without the graphics card, just a little slower.
+   If you'd rather not touch the graphics driver, use `sudo ./deploy/setup-local-ai.sh --skip-nvidia` instead. YieldFlow already works today without this step.
 3. **Prices are automatic.** YieldFlow prices each product just below comparable products when it knows their prices. It never goes under $2.99 or over $9.99. When it doesn't know them, it uses $3.99. You can always change a price with `yieldflow reprice <product> 4.49`.
 4. **Check taxes once with an accountant.** Payhip collects and pays **EU and UK VAT** for you. Any other sales tax is yours to handle, such as US state sales tax or Canadian or Australian GST, and so is income tax on your profits. Please confirm what applies to you before your first sale.
 
