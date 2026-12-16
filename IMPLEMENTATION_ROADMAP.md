@@ -1,91 +1,48 @@
 # Implementation Roadmap
 
-_Created 2026-12-16 after the Phase 1 audit found no existing application._
-Phases are ordered so that each one produces something real and verifiable
-before the next depends on it. Money flow (sell → pay → deliver) comes before
-automation of research and creation, because without it nothing else can be
-measured honestly.
+_Updated 2026-12-16 after the owner chose Payhip Free Forever._
 
 ## Plain-English assessment
 
-YieldFlow does not exist yet as software: the local folder is empty and the
-GitHub repository has only a one-line README. So there is nothing to fix and
-nothing fake to remove; this is a fresh build.
+Phase 1 found no existing app, so YieldFlow is being built from scratch. The first working piece now exists. It takes a product idea backed by real evidence and uses a free AI model on your laptop to write the content. It then lays out a professional printable PDF, makes the cover and promo images, checks quality, and prepares everything for Payhip. It also builds a free website with Payhip buy buttons. Payhip handles checkout, PayPal payouts, delivery, and EU/UK VAT, so buyers can buy and download while your laptop is off.
 
-The goal is achievable in a **narrower form** than the full vision. A free,
-always-on shop that takes PayPal payments and delivers files automatically is
-realistic. Generating simple, genuinely useful products (printables,
-spreadsheet templates, short guides) on the laptop with a free local AI model
-is realistic. Free organic marketing is possible but limited: your own website,
-Bluesky and (after approval) Pinterest. X now charges per post and Reddit's
-API is non-commercial, so both are out.
+What still needs you:
+- One manual step per product, because Payhip's API can't create products. Each one takes about two minutes, and the instructions are generated for you.
+- A one-time setup, in `SETUP_CHECKLIST.md`.
+- A decision on taxes outside EU/UK VAT.
 
-The hard parts are not code. Free sources of *genuine* demand data are thin,
-so early products are experiments and real sales must drive later decisions.
-No big marketplace lets a program create listings for free, so the shop has to
-be your own. Selling directly makes you responsible for sales tax/VAT. And
-fully hands-off publishing of AI-made products is risky for quality and
-platform standing, so the plan keeps your approval click in the loop until the
-quality checks prove themselves.
+Automated demand research, marketing and the learning loop come next. Real sales data will matter more than any free research source.
 
-## Phase 0 — Foundations (no external accounts)
-- Python project skeleton, SQLite schema, config file, `.gitignore`, gitleaks
-  pre-commit, test runner, CI on GitHub Actions (free).
-- Global pause flag + CLI `yieldflow pause|resume|status`.
-- Cost-guard module: allow-list of integrations, each declaring "billable: no".
-- **Done when:** tests pass in CI; pause/resume works; no secrets in repo.
+## Phase 1: Audit ✅ (2026-12-16)
+No existing code found. Project documents created.
 
-## Phase 1 — Sell and deliver one hand-made product (PayPal sandbox)
-- Static storefront on Cloudflare Pages (`*.pages.dev`).
-- Worker: create order server-side, capture, verify webhook signature, record
-  order, issue expiring download token, revoke on refund.
-- **Owner actions:** create free Cloudflare account (no card), PayPal Business
-  account + sandbox REST app.
-- **Done when:** a sandbox purchase delivers the file end-to-end and a refund
-  revokes access; covered by integration test against PayPal sandbox.
+## Phase 0: Foundations ✅ (2026-12-16, built with Phase 2)
+Python package, SQLite, pause switch, single-instance lock, CI, licence register, secrets kept out of git.
 
-## Phase 2 — Go live safely
-- Switch to live PayPal credentials after owner sign-off.
-- Sales ledger + local dashboard (orders, gross, PayPal fees, net) built only
-  from PayPal data.
-- **Done when:** one real purchase is reconciled against PayPal's report.
+## Phase 2: First production pipeline ✅ built, offline-tested (2026-12-16)
+Brief → local AI content → PDFs and images → QA → Payhip listing package → storefront → Cloudflare deploy. Resumable across shutdowns, with 15 tests.
+**Done when it's live:** the owner completes checklist §A, runs one real brief through Ollama, publishes the product on Payhip and deploys the site. Then DEVELOPMENT_STATUS can move items to **Working**.
 
-## Phase 3 — Local product generation + QA
-- Install/verify Ollama and a commercially licensed 7–8B model; benchmark speed
-  on the laptop.
-- Generators for 2 product types (PDF printable, XLSX template) with
-  deterministic rendering; licence manifest per product.
-- QA pipeline (validity, LanguageTool, duplication) + owner approval queue in
-  the dashboard; approved products auto-publish to the storefront.
-- **Done when:** 5 products pass QA and are published with owner approval.
+## Phase 3: Sales ledger and profit monitoring (next)
+- A Cloudflare Pages Function webhook receiver for Payhip `paid` and `refunded` events, stored in Workers KV.
+- A laptop sync into a `sales` table. Reconciliation against Payhip's CSV export.
+- A local dashboard (read-only, plus pause and resume) showing gross, fees and net per product, from real events only.
+- Owner action: a Payhip API key in `secrets.toml` (checklist §D8).
 
-## Phase 4 — Real demand signals
-- Collectors for Cloudflare Web Analytics, Wikipedia Pageviews, Hacker News,
-  Stack Exchange, YouTube Data API, Bluesky search; owner-seeded signals.
-- Candidate scoring that cites evidence IDs; no LLM-invented numbers.
-- **Done when:** every candidate shows its sources and timestamps.
+## Phase 4: Automated demand and pricing research
+- Official-API collectors (Wikipedia Pageviews, Stack Exchange, Hacker News, YouTube Data API, Bluesky search, own analytics) writing into `signals`.
+- Candidate scoring with cited evidence, and auto-generated briefs from qualifying candidates.
+- Pricing derived from the owner's own sales history once it exists. Until then, owner-set prices.
 
-## Phase 5 — Organic marketing
-- SEO pages/blog generated per product.
-- Bluesky posting (labelled automated account), rate-limited.
-- Pinterest: apply for Standard access (privacy policy + demo video), then post.
-- **Done when:** posts go out on schedule, respect pause, and are logged.
+## Phase 5: Free organic marketing
+- SEO page for each product on the storefront.
+- Bluesky posting (labelled automated account) and Pinterest posting after Standard access approval.
+- Uses the promo text and images that are already generated.
 
-## Phase 6 — Learning loop
-- Per-product funnel (views → checkouts → sales) from own analytics + orders.
-- Rules for revise/unlist after configurable windows; feed winners' traits back
-  into candidate scoring.
-- Gradually relax the approval gate per product type once QA reject rate and
-  refund rate stay low.
+## Phase 6: Learning loop
+- Funnel metrics per product. Configurable revise and unlist rules.
+- More product types (spreadsheet templates, planners) chosen by real performance.
 
-## Phase 7 — Hardening
-- Backups of SQLite + product files; recovery runbook.
-- Alerting to the owner (e.g. Bluesky DM or email) on webhook failures, quota
-  exhaustion, disputes.
-- Quarterly re-check of every platform's terms and free-tier limits.
-
-## Decisions needed from the owner before Phase 1
-1. PayPal Business account: available?
-2. Free `*.pages.dev` address acceptable instead of a paid domain?
-3. Accept merchant-of-record tax responsibility, or prefer a platform that
-   handles tax for a higher commission and manual listing?
+## Phase 7: Hardening
+- Backups of the data folder, alerts to the owner (failed runs, webhook errors, refunds), and a quarterly re-check of platform terms.
+- Re-evaluate whether any compliant platform now offers automated product creation. If one does, add a new `Publisher` adapter.

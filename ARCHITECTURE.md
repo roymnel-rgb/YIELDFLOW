@@ -1,145 +1,93 @@
 # Architecture
 
-_Status: proposed target architecture (2026-12-16). Nothing below is built yet;
-see `DEVELOPMENT_STATUS.md`._
+_Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md` for what is built._
 
 ## Design principles
 
-1. **Split by availability need.** Things buyers touch (storefront, checkout,
-   webhooks, downloads) run on free always-on edge hosting. Heavy, slow work
-   (research, AI generation, QA, analytics) runs on the owner's laptop when it
-   is on, and nothing breaks for buyers when it is off.
-2. **Real data only.** Every number has a source and a timestamp
-   (see CLAUDE.md). No placeholders reach decisions or dashboards.
-3. **Fail closed on cost.** Free quotas exhausted → pause, never pay.
-4. **Human gate first, autonomy later.** Publishing and public posting start
-   behind an owner approval step; the gate is relaxed per product type only
-   after QA has a track record.
-5. **One kill switch.** A single `paused` flag checked by every job.
+1. **Split by availability need.** Payhip runs checkout, payment and delivery. Cloudflare Pages serves the storefront. Both are always on and free. The laptop does the slow work (research, AI generation, QA, preparing listings, analytics) whenever it is on. Nothing a buyer needs depends on the laptop.
+2. **Real data only.** Every demand, price or sales figure has a named source and a timestamp (CLAUDE.md).
+3. **Fail closed on cost.** When a free quota runs out, YieldFlow pauses and never pays. The LLM client refuses non-local endpoints.
+4. **Swappable integrations.** Publishing, checkout and marketing sit behind small interfaces (`publishing.Publisher`), so they can be replaced without touching generation or QA.
+5. **Checkpointed, resumable work, plus a kill switch.**
 
-## Components
+## System overview
 
 ```
- Owner's laptop (Zorin OS)                         Cloudflare free plan (always on)
- ───────────────────────────                       ─────────────────────────────────
- scheduler (systemd timer / cron)                  Pages: static storefront + product pages + blog
-   ├─ research    → signals table                  Worker: /api/checkout  (create PayPal order)
-   ├─ ideation    → candidates table                       /api/paypal-webhook (verify + record sale)
-   ├─ generator   → Ollama + renderers → files             /download/<signed-token> (expiring link)
-   ├─ qa          → checks + owner approval                cron: reconcile orders, send delivery email*
-   ├─ publisher   → builds site, uploads files ──────────► KV / D1: orders, tokens, catalogue
-   ├─ marketer    → Bluesky / Pinterest / blog posts
-   └─ analyst     ← pulls sales from Worker + PayPal ◄──── PayPal REST (Orders v2, webhooks)
- SQLite (local system of record)
- dashboard (local web UI, read-only + pause/resume)
+ Owner's laptop (Zorin OS)                               Always on, free
+ ───────────────────────────────                         ───────────────────────────────
+ systemd user timer (boot+3 min, every 30 min)
+   └─ yieldflow run  (single-instance lock, pause-aware)
+        briefs/*.toml ──► ingest (evidence required)      Cloudflare Pages  <name>.pages.dev
+        new ──► generated   Ollama (local, Qwen2.5-7B)      static storefront, product pages
+            ──► rendered    reportlab PDFs, Pillow images   payhip.js buy buttons
+            ──► qa_passed / qa_failed                              │
+            ──► awaiting_publish  listing-queue/<id>/              ▼
+                                 │  owner: ~2 min manual    Payhip (Free Forever)
+                                 ▼  publish on Payhip       checkout → PayPal Business
+            ──► published ◄── yieldflow mark-published      instant file delivery
+        storefront.build ──► deploy (wrangler, on change) ► EU/UK VAT collected+remitted
+ SQLite ~/yieldflow-data/yieldflow.sqlite3                  webhooks (Phase 3) ─► Pages Function
 ```
-`*` delivery email needs a free sending route; see Open questions.
 
-### Suggested stack (all free / open source)
+## Modules (`src/yieldflow/`)
 
-| Concern | Choice | Why |
-|---|---|---|
-| Language | Python 3.12 (laptop), TypeScript (Worker) | Owner's machine has the tooling; Workers run JS/TS natively. |
-| Local DB | SQLite | Zero ops, file-based, easy backup. |
-| Scheduling | systemd user timers | Survives reboots; no daemon to maintain. |
-| Local LLM | Ollama with a 3B–8B quantised instruct model (e.g. Llama 3.x 8B / Qwen 2.5 7B Q4) | Free, runs on 16 GB RAM; check each model's licence permits commercial output. |
-| Images | Deterministic SVG/vector templates first; Stable Diffusion only if VRAM allows | Entry-level NVIDIA GPUs are too small for fast SD; CPU SD is very slow. |
-| Rendering | Typst or WeasyPrint (PDF), openpyxl (XLSX) | Professional, reproducible output without AI artefacts in layout. |
-| Storefront | Static site (e.g. Astro or plain HTML) on Cloudflare Pages | Commercial use allowed; GitHub Pages forbids e-commerce. |
-| Payments | PayPal JS SDK + Orders v2 API + webhooks | Free to integrate; only per-transaction fees. |
-| File storage | Workers KV (free tier, ≤25 MB per value) or Pages assets behind signed tokens | Avoid R2 unless the owner accepts a payment method on file. |
-| Dashboard | Local Flask/FastAPI page | No hosting cost, private by default. |
+| Module | Responsibility |
+|---|---|
+| `config.py` | Data folder (`~/yieldflow-data`, or `YIELDFLOW_HOME`), `config.toml`, `secrets.toml` (mode 600). |
+| `db.py` | SQLite schema: `control`, `signals`, `products`, `events`. WAL mode with `synchronous=FULL`. |
+| `control.py` | Global pause and resume. |
+| `briefs.py` | Parses and validates briefs. Evidence is required, and a price requires a `price_source`. |
+| `llm.py` | `OllamaClient`, localhost only, JSON mode. `LLM` protocol for swapping the model runtime. |
+| `generator.py` | Prompt and schema validation for product content, with up to 2 corrective retries. The model never produces statistics or demand estimates. |
+| `render/pdf.py` | Checklist PDF in US Letter and A4, standard fonts, atomic write. |
+| `render/images.py` | 1600×1200 cover, 1080² square and 1000×1500 pin. Deterministic artwork, no stock or AI images. |
+| `qa.py` | Gate checks (see DEVELOPMENT_STATUS). |
+| `publishing/payhip.py` | `PayhipManualPublisher`: listing package plus Payhip link parsing. |
+| `storefront.py` | Static site containing published products only. |
+| `deploy.py` | Cloudflare Pages deploy through the official wrangler CLI. Runs only when the content hash changes. |
+| `pipeline.py` | Stage machine, retries (3 tries, then `failed`), stop-signal handling, single-instance lock, site rebuild. |
+| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/deploy-site`. |
 
-## Data model (initial)
+## Pause, shutdown and resume
 
-- `signals(id, source, query, value, unit, fetched_at, raw_ref)` — raw evidence only.
-- `candidates(id, niche, product_type, evidence_ids, score, status)`.
-- `products(id, candidate_id, title, files, licence_notes, qa_status, price, published_at, status)`.
-- `posts(id, product_id, channel, url, posted_at)`.
-- `orders(id, paypal_order_id, product_id, gross, fee, net, currency, status, created_at)` — written only from verified PayPal data.
-- `control(paused bool, reason, changed_at)`.
+- **Pause** (`yieldflow pause`): stops new stages, while the storefront and Payhip keep selling.
+- **Shutdown:** systemd sends SIGTERM and YieldFlow finishes or abandons the current stage. Committed stages are never redone. An abandoned stage re-runs from the beginning, which is safe because stages are idempotent and files are written atomically.
+- **Boot:** the timer starts a run 3 minutes after login, and the run picks up the oldest unfinished product.
 
-## Pipeline detail
+## Selling and tax (Payhip)
 
-### Demand (capability 1–3)
-Free, terms-compliant sources that can be automated:
-- Own site analytics (Cloudflare Web Analytics is free) and search queries
-  people use to reach the site — the strongest real signal once traffic exists.
-- Wikipedia Pageviews API, Hacker News API, Stack Exchange API, YouTube Data
-  API (free daily quota), Bluesky public firehose/search.
-- Manual seeding by the owner (e.g. pasting observations) stored as a signal
-  with source `owner`.
-
-Not usable: Reddit Data API (non-commercial only), scraping Etsy/Amazon/Gumroad
-listings (terms), Google Trends scraping (no free official API for general
-use; unofficial libraries break and are against terms), paid research tools.
-
-Honest limitation: before YieldFlow has its own sales, demand evidence is weak
-proxies. The design treats early products as experiments and lets real sales
-(capability 12) dominate later decisions.
-
-### Creation and QA (4–5)
-Product types chosen to suit a small local model and deterministic rendering:
-printable planners/worksheets/checklists (PDF), spreadsheet templates (XLSX),
-short structured guides. QA = schema checks, spelling/grammar
-(LanguageTool, open source, run locally), PDF/XLSX validity, plagiarism check
-against our own catalogue, a licence manifest per product, and an owner
-approval queue.
-
-### Publishing and sales (6, 8, 9)
-Publisher builds static pages and uploads files; Worker creates PayPal orders
-server-side (price never trusted from the browser), verifies webhook signatures
-with PayPal, records the order, and issues an expiring download token shown on
-the success page. Refund/dispute webhooks revoke tokens.
-
-### Marketing (7)
-Own blog/SEO pages (always allowed), Bluesky via AT Protocol (label as
-automated account), Pinterest via official API after Standard access approval.
-No X (paid per post), no Reddit automation, no paid ads.
-
-### Monitoring and learning (10–12)
-Analyst pulls orders from the Worker DB and reconciles against PayPal
-transaction reports. Profit = PayPal net − 0 (no running costs by design).
-Underperformers (no sales after N views over M days) are revised or unlisted;
-thresholds are config, not guesses.
-
-### Pause/resume (13)
-`control.paused` is checked at the start of every job and before every
-outward action. Paused state still lets the storefront sell and deliver
-existing products; it stops creation, publishing and posting.
+- Payhip Free Forever takes 5% per sale, plus PayPal fees. There is no monthly fee.
+- Payhip collects and remits **EU and UK digital VAT**. Other taxes (US sales tax, AU/NZ/CA GST and others) are only collected if the owner configures rates, and the owner remits them. This is listed in `SETUP_CHECKLIST.md` §C and must be resolved before live sales.
+- Payhip is not a merchant of record, so the owner is the seller.
 
 ## Constraints verified against current platform terms (2026-12-16)
 
-| Assumption a naive design would make | Reality | Source |
+| Assumption | Reality | Source |
 |---|---|---|
-| Gumroad can create products by API | `POST /v2/products` not implemented (404) | gumroad API docs mirror (mintlify.com/antiwork/gumroad) |
-| Payhip can create products by API | API covers coupons and licence keys only | payhip.com/api-reference |
-| Etsy is free to list | $0.20 per listing + possible setup fee | etsy.com/legal/fees |
-| X/Twitter has a free posting tier | Pay-per-use: $0.015/post, $0.20/post with URL | docs.x.com/x-api/getting-started/pricing |
-| Reddit API is free to use | Free tier is non-commercial only | Reddit Data API terms (via redditapis.com summary) |
-| Pinterest API posts publicly | Trial-access pins are sandboxed; Standard needs review | developers.pinterest.com access tiers |
-| GitHub Pages can host the shop | Not allowed for e-commerce | docs.github.com Pages limits |
-| Cloudflare Workers free is enough | 100k req/day, 10 ms CPU/request, 5 crons | developers.cloudflare.com/workers/platform/limits |
+| Payhip can create products by API | No. The API covers coupons and licence keys only | payhip.com/api-reference |
+| Payhip can notify sales | Yes. `paid` and `refunded` webhooks, retried hourly for 3 hours. The `signature` is SHA-256 of the API key and does not cover the payload | help.payhip.com/article/115-webhooks |
+| Payhip buttons on own site | Yes, through the official `payhip.js` and `payhip-buy-button` embed | help.payhip.com/article/101-embed-buttons |
+| Payhip handles all tax | No, only EU and UK digital VAT | help.payhip.com/article/174, /127 |
+| Gumroad can create products by API | No. `POST /v2/products` is not implemented | Gumroad API docs |
+| Etsy is free to list | No. It charges $0.20 per listing and may charge a setup fee | etsy.com/legal/fees |
+| X has a free posting tier | No. It is pay-per-use: $0.015 per post, $0.20 per post with a URL | docs.x.com pricing |
+| The Reddit API is free for this | No. The free tier is non-commercial only | Reddit Data API terms |
+| The Pinterest API posts publicly | Only with Standard access, which requires review | developers.pinterest.com access tiers |
+| GitHub Pages can host the shop | No. E-commerce is not allowed | docs.github.com Pages limits |
+| The Cloudflare Workers/Pages free plan is enough | Yes for a static site. Workers allow 100k requests a day, 10 ms CPU per request and 5 crons | developers.cloudflare.com |
 
-Re-check these before building each integration; terms change.
+Re-check before building each integration.
+
+## Planned components
+
+- **Phase 3, sales ledger:** a Cloudflare Pages Function at a secret path receives Payhip `paid` and `refunded` webhooks. It checks the signature and stores each event in Workers KV (free). The laptop pulls events into a `sales` table, and a local read-only dashboard shows gross, Payhip fee, PayPal fee and net from real events only.
+- **Phase 4, demand collectors** (official APIs only): Wikipedia Pageviews, Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
+- **Phase 5, marketing:** a Bluesky adapter (AT Protocol, account labelled as automated) and a Pinterest adapter (official API after Standard approval). Both are rate-limited and pause-aware. SEO pages are built per product.
+- **Phase 6, learning:** a funnel per product (views → Payhip clicks → sales). Configurable rules decide when to revise or unlist, and winning traits feed back into scoring.
 
 ## Security requirements
 
-- Repository is public: secrets only in GitHub Actions secrets, Cloudflare
-  secrets and a git-ignored local `.env`. Add a pre-commit secret scanner
-  (gitleaks, open source).
-- Verify every PayPal webhook signature; recompute prices server-side.
-- Download tokens: random, single-product, expiring, revocable.
-- No customer PII stored beyond what delivery and refunds require.
-- PayPal sandbox for all development; live credentials only after owner sign-off.
-
-## Open questions for the owner
-
-1. Is a PayPal **Business** account available? (Free to open; needed for REST API.)
-2. A domain costs money; is a free `*.pages.dev` address acceptable?
-3. Delivery email: PayPal's own receipt plus the on-screen download link may be
-   enough; a free email-sending route needs choosing if not.
-4. Is the owner prepared to handle sales tax/VAT obligations as merchant of
-   record, or prefer a merchant-of-record platform (higher commission, manual
-   listing)?
-5. Exact NVIDIA GPU model and VRAM (`nvidia-smi`).
+- No secrets in git. Secrets live in `secrets.toml` (mode 600). Do not put the PayPal account email in the repo.
+- Escape all generated text in HTML. Accept only `https://payhip.com/b/<key>` product links.
+- Webhooks get a secret URL path plus a signature check, and the sales ledger reconciles against Payhip's sales export.
+- Least-privilege Cloudflare token (Pages: Edit only).

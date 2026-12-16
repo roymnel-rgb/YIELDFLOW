@@ -1,0 +1,148 @@
+"""Command-line interface: ``yieldflow <command>``."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import config, control, deploy, pipeline
+from .db import connect, log_event
+from .llm import OllamaClient
+
+
+def _ctx():
+    cfg = config.load()
+    return cfg, connect(cfg.db_path)
+
+
+def cmd_init(args):
+    home = config.init_home()
+    print(f"Data folder ready: {home}")
+    print(f"  briefs:        {home / 'briefs'}   (drop product briefs here)")
+    print(f"  listing queue: {home / 'listing-queue'}   (products ready to publish on Payhip)")
+    print(f"  storefront:    {home / 'site'}")
+
+
+def cmd_status(args):
+    cfg, conn = _ctx()
+    st = control.status(conn)
+    print(f"Paused: {'YES' if st['paused'] else 'no'}" + (f" ({st['reason']})" if st["reason"] else ""))
+    rows = conn.execute("SELECT stage, COUNT(*) n FROM products GROUP BY stage ORDER BY stage").fetchall()
+    for r in rows:
+        print(f"  {r['stage']:<17} {r['n']}")
+    if not rows:
+        print("  no products yet")
+    llm = OllamaClient(cfg.llm_base_url, cfg.llm_model)
+    print(f"Local AI ({cfg.llm_model}): {'ready' if llm.available() else 'NOT available - is Ollama running and the model pulled?'}")
+    print(f"Storefront deploy: {'configured' if deploy.configured(cfg) else 'not configured'}")
+
+
+def cmd_list(args):
+    _, conn = _ctx()
+    for r in conn.execute("SELECT id, stage, attempts, last_error, payhip_url FROM products ORDER BY created_at"):
+        extra = r["payhip_url"] or (f"error: {r['last_error'][:80]}" if r["last_error"] else "")
+        print(f"{r['id']:<40} {r['stage']:<17} {extra}")
+
+
+def cmd_show(args):
+    _, conn = _ctx()
+    r = conn.execute("SELECT * FROM products WHERE id = ?", (args.id,)).fetchone()
+    if not r:
+        sys.exit(f"no product {args.id}")
+    print(f"{r['id']}  stage={r['stage']}  price={r['price']} ({r['price_source']})")
+    if r["last_error"]:
+        print(f"last error: {r['last_error']}")
+    if r["qa_report_json"]:
+        for c in json.loads(r["qa_report_json"])["checks"]:
+            print(f"  [{'ok' if c['ok'] else 'FAIL'}] {c['name']}  {c['detail']}")
+
+
+def cmd_pause(args):
+    _, conn = _ctx()
+    control.pause(conn, args.reason)
+    print("Paused. Existing products stay on sale; no new work will start.")
+
+
+def cmd_resume(args):
+    _, conn = _ctx()
+    control.resume(conn)
+    print("Resumed.")
+
+
+def cmd_run(args):
+    cfg, conn = _ctx()
+    llm = OllamaClient(cfg.llm_base_url, cfg.llm_model, cfg.llm_timeout)
+    stop = pipeline.StopRequested().install()
+    try:
+        with pipeline.single_instance(cfg.lock_path):
+            summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
+            if not summary["paused"]:
+                try:
+                    summary["deploy"] = deploy.deploy(cfg)
+                except Exception as exc:
+                    summary["deploy"] = f"failed: {exc}"
+                    with conn:
+                        log_event(conn, None, "deploy_failed", str(exc)[:500])
+    except pipeline.AlreadyRunning as exc:
+        print(exc)
+        return
+    print(json.dumps(summary, indent=2))
+
+
+def cmd_retry(args):
+    _, conn = _ctx()
+    with conn:
+        n = conn.execute(
+            "UPDATE products SET stage = CASE WHEN stage = 'qa_failed' AND NOT ? THEN 'rendered' ELSE 'new' END,"
+            " attempts = 0, last_error = NULL WHERE id = ? AND stage IN ('failed', 'qa_failed')",
+            (1 if args.regenerate else 0, args.id),
+        ).rowcount
+    print("Queued for retry." if n else "Nothing to retry (product must be failed or qa_failed).")
+
+
+def cmd_mark_published(args):
+    cfg, conn = _ctx()
+    key = pipeline.mark_published(conn, cfg, args.id, args.url)
+    print(f"Marked {args.id} as live on Payhip (key {key}). Storefront rebuilt.")
+    print(deploy.deploy(cfg))
+
+
+def cmd_deploy(args):
+    cfg, conn = _ctx()
+    pipeline.rebuild_site(conn, cfg)
+    print(deploy.deploy(cfg, force=args.force))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="yieldflow", description="YieldFlow production pipeline")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="create the data folder and default config").set_defaults(func=cmd_init)
+    sub.add_parser("status", help="show pause state, pipeline counts, AI and deploy readiness").set_defaults(func=cmd_status)
+    sub.add_parser("list", help="list products and their stage").set_defaults(func=cmd_list)
+    s = sub.add_parser("show", help="show one product incl. QA report")
+    s.add_argument("id")
+    s.set_defaults(func=cmd_show)
+    s = sub.add_parser("pause", help="stop starting new work (sales continue)")
+    s.add_argument("--reason", default="owner request")
+    s.set_defaults(func=cmd_pause)
+    sub.add_parser("resume", help="resume work").set_defaults(func=cmd_resume)
+    s = sub.add_parser("run", help="process briefs until the queue is empty (resumable)")
+    s.add_argument("--max-steps", type=int, default=1000)
+    s.set_defaults(func=cmd_run)
+    s = sub.add_parser("retry", help="retry a failed product")
+    s.add_argument("id")
+    s.add_argument("--regenerate", action="store_true", help="regenerate content instead of re-running QA")
+    s.set_defaults(func=cmd_retry)
+    s = sub.add_parser("mark-published", help="record the Payhip link after publishing")
+    s.add_argument("id")
+    s.add_argument("url")
+    s.set_defaults(func=cmd_mark_published)
+    s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(func=cmd_deploy)
+    args = p.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,13 @@
+[Unit]
+Description=YieldFlow production pipeline (one resumable pass)
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Installed by deploy/install-laptop.sh; %h is the user's home folder.
+ExecStart=%h/.local/share/yieldflow-venv/bin/yieldflow run
+# On shutdown systemd sends SIGTERM: YieldFlow stops after the current stage
+# and any half-finished stage simply re-runs next time.
+TimeoutStopSec=60
+Nice=10

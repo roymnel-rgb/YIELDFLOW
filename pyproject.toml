@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yieldflow"
+version = "0.1.0"
+description = "Local-first pipeline that turns owner briefs into QA-checked digital products and Payhip-ready listing packages."
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = [
+    "reportlab>=4.0",          # BSD licence: PDF rendering
+    "Pillow>=10.1",            # HPND licence: cover and promo images
+    "tomli>=2.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+yieldflow = "yieldflow.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]

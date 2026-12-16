@@ -72,10 +72,41 @@ YieldFlow must eventually be capable of:
   requires it.
 - **Copyright.** Only use inputs (fonts, images, datasets, model weights,
   templates) whose licence permits commercial use, and record the licence in
-  `docs/licenses/` (to be created). Never reproduce third-party copyrighted text
+  `docs/licenses/THIRD_PARTY.md`. Never reproduce third-party copyrighted text
   or imagery in products.
 - **Kill switch.** Every scheduled job must check a single global
   `paused` flag before doing any work (requirement 13).
+
+## Owner decisions (2026-12-16) — binding until the owner changes them
+
+1. **Selling platform: Payhip Free Forever** (5% Payhip fee + PayPal fees per
+   sale, nothing upfront). Proceeds go to the owner's existing **PayPal
+   Business** account. Never write that account's email, login or any payment
+   credential into the repository.
+2. **Website:** free Cloudflare Pages `*.pages.dev` address. No domain purchase,
+   no paid hosting.
+3. **Tax:** use Payhip's built-in tax handling (it collects and remits digital
+   EU and UK VAT). YieldFlow does not run its own tax compliance. Any remaining
+   obligation must be surfaced to the owner before live sales (see
+   `SETUP_CHECKLIST.md` §C).
+4. **Fees:** Payhip's 5% and PayPal processing fees are acceptable.
+5. **Automation scope:** research demand, find opportunities, evaluate
+   competition and pricing, create products with free local AI, QA, prepare
+   listings, free permitted marketing, monitor sales and profit, improve or
+   replace underperformers, learn from real results.
+6. **Publishing:** Payhip's API cannot create products, so YieldFlow builds an
+   automated **listing-preparation queue** (files, title, description, price,
+   cover, promo material) for a quick manual publish. Never automate the Payhip
+   dashboard with a headless browser or session cookies.
+7. **Checkout and delivery:** Payhip, via its official embed buttons
+   (`payhip.js`) on the YieldFlow storefront.
+8. **Modularity:** publishing and checkout sit behind
+   `src/yieldflow/publishing/` so they can be swapped when a compliant fully
+   automated option appears.
+9. **Pause/resume:** production checkpoints and resumes across laptop
+   shutdowns; buyers can buy and download while the laptop is off.
+10. **Owner involvement:** collect every account/authorisation step in
+    `SETUP_CHECKLIST.md` rather than interrupting development.
 
 ## Owner's hardware (runs local AI and batch jobs)
 
@@ -92,10 +123,15 @@ YieldFlow must eventually be capable of:
 - GitHub: `roymnel-rgb/yieldflow` (currently **public**). Never commit secrets,
   API keys, PayPal credentials, `.env` files or customer data. Use GitHub
   Actions secrets / local `.env` (git-ignored).
-- As of 2026-12-16 the repository contains no application code. See
-  `DEVELOPMENT_STATUS.md`.
-- The local folder `/home/roy/Documents/YIELDFLOW` on the owner's laptop was
-  empty at the time of the audit; the GitHub repository is the source of truth.
+- Code layout: `src/yieldflow/` (Python 3.10+ package, CLI `yieldflow`),
+  `tests/` (pytest), `deploy/` (laptop installer + systemd units),
+  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`.
+- Runtime data lives outside the repo in `~/yieldflow-data/` (override with
+  `YIELDFLOW_HOME`): SQLite DB, briefs, work files, listing queue, built site,
+  `config.toml` and `secrets.toml` (chmod 600, never committed).
+- Run tests with `pip install -e '.[dev]' && pytest -q`.
+- The GitHub repository is the source of truth. The owner's laptop checkout
+  is expected at `~/Documents/YIELDFLOW` (it was empty at the Phase 1 audit).
 
 ## Working rules for development sessions
 

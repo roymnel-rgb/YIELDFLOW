@@ -1,80 +1,60 @@
 # Development Status
 
-_Last updated: 2026-12-16 (Phase 1 audit)_
+_Last updated: 2026-12-16 (Phase 2: first production pipeline)_
 
 ## Summary
 
-**There is no existing YieldFlow application to audit.** Nothing is functional,
-partial or simulated, because no code exists yet.
+The first production pipeline exists. It turns an owner brief that cites real evidence into a QA-checked printable PDF product (US Letter + A4), a cover and promo images, and a Payhip listing package ready to publish by hand. It also builds a static storefront with Payhip buy buttons.
 
-What was inspected:
+All of this is tested with a fake LLM. **It has not yet been run against a real Ollama model, Payhip or Cloudflare.** Nothing is live and no sales have happened.
 
-| Location | Finding |
-|---|---|
-| `/home/roy/Documents/YIELDFLOW` (owner's laptop) | Empty directory. No files, no hidden files, no subfolders, no symlinks. Directory timestamp 2026-12-16 13:35 UTC, i.e. created around the start of this audit. |
-| GitHub `roymnel-rgb/yieldflow`, branch `main` | One commit (`2a8cbd6 Initial commit`, 2026-12-16 13:38 UTC). One file: `README.md`, containing only the heading `# YIELDFLOW`. Repository is public. |
+## Status by capability
 
-No source files, dependencies, databases, API integrations, automation jobs or
-tests exist. If YieldFlow code lives somewhere else (another folder, drive,
-account or repository), it has not been provided, and this document should be
-revised once it is.
+Legend: **Built (offline-tested)** = code exists and automated tests cover it, but it has not been exercised against the real service. Per CLAUDE.md, it is not "working" until it has been. **Working** = exercised end-to-end against the real service and covered by tests. Nothing has reached this state yet.
 
-## Audit categories
-
-| Category | Result |
-|---|---|
-| Fully functional features | None |
-| Partially implemented features | None |
-| Missing functionality | All 13 capabilities (see table below) |
-| Simulated or placeholder functionality | None (no code). No fabricated data found. |
-| Unsupported API assumptions | None in code. Several *likely* assumptions are ruled out in `ARCHITECTURE.md` → "Constraints verified against current platform terms". |
-| Security vulnerabilities | No code. One repository-level risk: **the repository is public**, so any committed secret or customer data would be exposed immediately. |
-| Architectural weaknesses | None yet. Risks to design around are in `ARCHITECTURE.md`. |
-| Unnecessary operating costs | None (nothing running). |
-| Obstacles to full automation | Real and external; see below. |
-
-## Capability status
-
-| # | Capability | Status | Notes |
+| # | Capability | Status | Where / notes |
 |---|---|---|---|
-| 1 | Discover genuine demand | Not started | Free, terms-compliant data sources are limited; see ARCHITECTURE.md §Demand. |
-| 2 | Identify viable products | Not started | |
-| 3 | Evaluate competition and pricing | Not started | Marketplace scraping is mostly against terms; must use manual seeding or official APIs. |
-| 4 | Create products automatically | Not started | Local LLM (Ollama) + deterministic rendering (PDF/XLSX). |
-| 5 | Quality assurance | Not started | Automated checks + owner approval gate initially. |
-| 6 | Publish to storefront | Not started | Own static storefront on free hosting; Gumroad/Payhip have no product-creation API. |
-| 7 | Free organic marketing | Not started | Own SEO site, Bluesky, Pinterest (needs approval). X is now paid per post. |
-| 8 | PayPal payments | Not started | PayPal Checkout (Orders v2) + webhooks; per-sale fees only. |
-| 9 | Automatic delivery | Not started | Signed, expiring download links served from free edge hosting. |
-| 10 | Sales and profit monitoring | Not started | From PayPal transaction data only. |
-| 11 | Improve/replace underperformers | Not started | Needs real sales history first. |
-| 12 | Learn from performance | Not started | Needs real sales history first. |
-| 13 | Pause/resume safely | Not started | Global kill switch is a Phase 2 requirement. |
+| 1 | Discover genuine demand | **Manual input only** | `briefs.parse()` requires at least one `[[evidence]]` entry and rejects `REPLACE` placeholders. Evidence is stored in `signals`. There are no automated collectors yet (Phase 4). |
+| 2 | Identify viable products | Not started | Briefs are chosen by the owner for now. |
+| 3 | Competition and pricing | **Manual input only** | A price comes from the brief with a required `price_source`, or from an owner-set `default_price`. With neither, QA fails the product (`qa.run`, check "price set from a named source"). |
+| 4 | Create products (free local AI) | **Built (offline-tested)** | `generator.generate()` → `llm.OllamaClient` (local only; remote hosts refused). Rendering in `render/pdf.py` (`render_checklist`) and `render/images.py`. One product type for now: `printable_checklist`. **Not yet run on a real model.** |
+| 5 | Quality assurance | **Built (offline-tested)** | `qa.run()`. Checks for placeholders, unsupported claims (guarantees, statistics, "proven", earnings), duplicates, enough items, unique title, evidence, price, PDF validity and page count, and image sizes. Products that fail stop at `qa_failed`. |
+| 6 | Publish to storefront | **Partial by design** | `publishing/payhip.py` `PayhipManualPublisher.prepare()` builds `listing-queue/<id>/` with files, images, `listing.json` and step-by-step `PUBLISH-ON-PAYHIP.md`. The owner publishes on Payhip, then runs `yieldflow mark-published`. Payhip has no product-creation API. |
+| 6b | YieldFlow website | **Built (offline-tested)** | `storefront.build()` lists only published products, with official `payhip.js` buy buttons. `deploy.deploy()` pushes to Cloudflare Pages through wrangler, only when the site changed. **Not yet deployed.** |
+| 7 | Free organic marketing | **Content only** | Promo text (short post, pin title/description) and images (1080² square, 1000×1500 pin) are generated per product. Nothing is posted (Phase 5). |
+| 8 | Payments (PayPal) | **Delegated to Payhip** | Payhip checkout pays out to the owner's PayPal Business account. There is no PayPal code in YieldFlow. Needs owner setup. |
+| 9 | Automatic delivery | **Delegated to Payhip** | Payhip delivers files after payment and works while the laptop is off. |
+| 10 | Sales and profit monitoring | Not started | Phase 3: Payhip `paid`/`refunded` webhooks → Cloudflare Pages Function → laptop sync. |
+| 11 | Improve/replace underperformers | Not started | Needs real sales data (Phase 6). |
+| 12 | Learn from performance | Not started | Needs real sales data (Phase 6). |
+| 13 | Pause/resume safely | **Built (offline-tested)** | `control.pause/resume`, checked before every stage in `pipeline.run_once()`. Each stage commits atomically (SQLite WAL, `synchronous=FULL`, atomic file renames). SIGTERM on shutdown stops between stages (`StopRequested`), and interrupted work resumes on the next run. There is a single-instance lock (`single_instance`) and a systemd timer in `deploy/systemd/`. |
 
-## Known obstacles to full automation (not code problems)
+## Simulated or placeholder functionality
 
-1. **No marketplace offers free automated product creation.** Gumroad's
-   `POST /v2/products` is not implemented (returns 404); Payhip's API covers only
-   coupons and licence keys; Etsy charges $0.20 per listing (violates
-   zero-upfront). → Build our own storefront.
-2. **X (Twitter) posting is no longer free**: pay-per-use, $0.015 per post and
-   $0.20 per post containing a URL. Excluded.
-3. **Reddit's free Data API is non-commercial only**; commercial use needs a
-   contract. Excluded for both research and marketing.
-4. **Pinterest** API is free but pins created under Trial access are invisible
-   to others; Standard access needs a reviewed demo video and privacy policy.
-5. **GitHub Pages forbids** use as an e-commerce host. Use Cloudflare Pages /
-   Workers (free plan: 100,000 requests/day, 10 ms CPU per request).
-6. **Taxes.** Selling directly through PayPal makes the owner the merchant of
-   record, responsible for sales tax/VAT on digital goods where applicable.
-   This is a legal/accounting matter the system cannot automate away.
-7. **The laptop is not a server.** Generation runs only when it is on.
-8. **AI-only products** are generally not copyrightable in the US and must be
-   disclosed on some platforms; quality review matters to avoid policy strikes
-   and refunds.
+- `tests/conftest.py` `FakeLLM` and `GOOD_CONTENT` are **test data only**. Runtime code never imports them.
+- `examples/briefs/example-brief.toml` has deliberate `REPLACE` markers, which the parser refuses.
+- No runtime code contains invented demand, sales or revenue figures.
+
+## Security
+
+- The repository is public. `.gitignore` excludes `.env`, `secrets.toml` and runtime data. Secrets are read only from `~/yieldflow-data/secrets.toml`, which `config.init_home()` creates with mode 600.
+- `OllamaClient` refuses non-local hosts, so it can't be pointed at a paid or remote API.
+- `mark_published` accepts only `https://payhip.com/b/<key>` links, and storefront output is HTML-escaped.
+- Open item for Phase 3: Payhip's webhook `signature` is documented as the SHA-256 of the API key. It does not sign the payload, so the endpoint also needs a secret URL path and has to reconcile against Payhip records.
+
+## Known gaps and risks
+
+1. No real model run yet. Quality and speed on the laptop are unknown until the owner runs `ollama pull qwen2.5:7b-instruct` and `yieldflow run`.
+2. Only one product type, `printable_checklist`.
+3. The PDF accent colour is fixed, while cover colours vary by product. This is cosmetic.
+4. The systemd *user* timer runs only while Roy is logged in.
+5. Taxes outside EU/UK VAT remain the owner's responsibility (`SETUP_CHECKLIST.md` §C).
+
+## Tests
+
+`pytest -q`: 15 tests pass. They cover a full run to the listing package, mark-published plus the storefront button, pause blocking all work, resume after interruption without regenerating, stop signal handling, retry and then fail, QA blocking unsupported claims, generator retry, brief validation, the non-local LLM refusal, and the single-instance lock. CI runs the tests in `.github/workflows/tests.yml` (Python 3.10 and 3.12).
 
 ## Change log
 
-- 2026-12-16 — Phase 1: audit performed; no application code found; created
-  CLAUDE.md, DEVELOPMENT_STATUS.md, ARCHITECTURE.md, IMPLEMENTATION_ROADMAP.md.
-  No application code written.
+- 2026-12-16, Phase 2: switched the plan to Payhip Free Forever per the owner's decisions. Built the pipeline (`src/yieldflow/`), tests, laptop installer, CI, `SETUP_CHECKLIST.md` and the licence register.
+- 2026-12-16, Phase 1: audit found no application code. Created the four project documents.
