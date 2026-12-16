@@ -57,6 +57,44 @@ CREATE TABLE IF NOT EXISTS competitor_prices (
     observed_at TEXT NOT NULL
 );
 
+-- Market research: one row per discovered opportunity (deduplicated by key).
+CREATE TABLE IF NOT EXISTS opportunities (
+    id TEXT PRIMARY KEY,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    query TEXT NOT NULL,
+    article TEXT NOT NULL,
+    problem TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    problem_basis TEXT NOT NULL,       -- curated | template (both are hypotheses, not evidence)
+    product_type TEXT NOT NULL,
+    sections_hint_json TEXT NOT NULL DEFAULT '[]',
+    origin TEXT NOT NULL,              -- seed | related:<opportunity id>
+    status TEXT NOT NULL,              -- new | evaluated | qualified | rejected | queued | error
+    score REAL,
+    confidence TEXT,
+    evaluation_json TEXT,
+    expanded INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    last_evaluated TEXT,
+    advanced_at TEXT
+);
+
+-- Every piece of evidence, with source URL, retrieval time and confidence.
+CREATE TABLE IF NOT EXISTS opportunity_evidence (
+    id INTEGER PRIMARY KEY,
+    opportunity_id TEXT NOT NULL,
+    run_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,                -- observed | estimate
+    metric TEXT NOT NULL,
+    value REAL,
+    detail TEXT NOT NULL,
+    url TEXT,
+    retrieved_at TEXT,
+    confidence TEXT
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,

@@ -17,7 +17,8 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
  ───────────────────────────────                         ───────────────────────────────
  systemd user timer (boot+3 min, every 30 min)
    └─ yieldflow run  (single-instance lock, pause-aware)
-        research (weekly) ──► briefs/*.toml ◄── Wikimedia Pageviews API
+        research engine (weekly) ──► opportunities DB ──► briefs/*.toml
+             ▲ Wikimedia · MediaWiki · Open Library · Hacker News
         briefs/*.toml ──► ingest (evidence required)      Cloudflare Pages  <name>.pages.dev
         new ──► generated   Ollama (local, Qwen2.5-7B)      static storefront, product pages
             ──► rendered    reportlab PDFs, Pillow images   payhip.js buy buttons
@@ -47,10 +48,13 @@ _Updated 2026-12-16 for the owner's Payhip decision. See `DEVELOPMENT_STATUS.md`
 | `storefront.py` | Static site containing published products only. |
 | `deploy.py` | Cloudflare Pages deploy through the official wrangler CLI. Runs only when the content hash changes. |
 | `pipeline.py` | Stage machine, retries (3 tries, then `failed`), stop-signal handling, single-instance lock, site rebuild. |
-| `research/wikipedia.py` | Wikimedia Pageviews client. Sequential requests with an identifying User-Agent. |
-| `research/runner.py` | Seeds → measurements (`signals`) → qualifying briefs, evergreen first. Respects the weekly cap, the interval and pause. |
+| `research/http.py` | Polite HTTP: identifying User-Agent, per-host pacing, retry and backoff, URL and timestamp on every response. |
+| `research/sources.py` | Source registry (used and excluded, with reasons) and collectors for Wikimedia Pageviews, MediaWiki, Open Library and Hacker News. |
+| `research/evaluate.py` | 0–100 score, confidence, rejection rules, plain-English answers labelled observed, estimate or no data. |
+| `research/engine.py` | Discover → dedupe → collect → evaluate → advance. Scheduled, pause-aware. |
+| `research/dashboard.py` | Local HTML dashboard of opportunities, evidence and sources. |
 | `pricing.py` | Price decision: override → competitor prices → owner default → fallback. Records the case used. Estimates payout after fees. |
-| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/comps/reprice/research/deploy-site`. |
+| `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/comps/reprice/research/opportunities/dashboard/deploy-site`. |
 
 ## Pause, shutdown and resume
 
@@ -93,7 +97,7 @@ Re-check before building each integration.
 ## Planned components
 
 - **Phase 3, sales ledger:** a Cloudflare Pages Function at a secret path receives Payhip `paid` and `refunded` webhooks. It checks the signature and stores each event in Workers KV (free). The laptop pulls events into a `sales` table, and a local read-only dashboard shows gross, Payhip fee, PayPal fee and net from real events only.
-- **Phase 4, more demand collectors** (official APIs only). Wikipedia Pageviews is built. Planned: Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
+- **Phase 4, research engine:** built (see `docs/RESEARCH.md`). Possible later sources, each only if its terms permit: Google Trends (if alpha access is granted), Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
 - **Phase 5, marketing:** a Bluesky adapter (AT Protocol, account labelled as automated) and a Pinterest adapter (official API after Standard approval). Both are rate-limited and pause-aware. SEO pages are built per product.
 - **Phase 6, learning:** a funnel per product (views → Payhip clicks → sales). Configurable rules decide when to revise or unlist, and winning traits feed back into scoring.
 

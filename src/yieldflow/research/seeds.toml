@@ -1,60 +1,256 @@
-# Candidate topics that suit printable checklists. These are *questions to
-# research*, not evidence: each one only becomes a product brief if real
-# page-view data for its Wikipedia article clears the threshold in config.toml.
-# Topics avoid regulated advice (medical, legal, financial).
+# Curated problem library: hypotheses to research, NOT evidence.
+# Each topic only becomes a product if real data from the research sources
+# qualifies it (see research/evaluate.py). Regulated advice topics are excluded.
+# The owner can add topics in ~/yieldflow-data/seeds.toml using the same format.
 
 [[seed]]
 id = "moving-house-checklist"
 topic = "Moving house checklist: from 8 weeks before to the first week in the new home"
+problem = "People moving home who are worried about forgetting important tasks"
 audience = "People moving home, especially for the first time"
 article = "Relocation_(personal)"
-sections_hint = ["8 weeks before", "4 weeks before", "1 week before", "Moving day", "First week in the new home"]
+query = "moving house"
+sections_hint = ["8 weeks before", "4 weeks before", "1 week before", "Moving day", "First week"]
 
 [[seed]]
 id = "spring-cleaning-checklist"
-topic = "Room-by-room spring cleaning checklist"
-audience = "Busy households who want a thorough seasonal clean without forgetting anything"
+topic = "Room-by-room deep cleaning checklist"
+problem = "Households who want a thorough clean but don't know where to start or keep missing areas"
+audience = "Busy households"
 article = "Spring_cleaning"
+query = "deep cleaning house"
 sections_hint = ["Kitchen", "Bathrooms", "Bedrooms", "Living areas", "Outdoors and entryways"]
 
 [[seed]]
 id = "home-viewing-checklist"
-topic = "House viewing checklist: what to look at before you buy or rent"
-audience = "First-time home buyers and renters viewing properties"
+topic = "House viewing checklist: what to check before you buy or rent"
+problem = "Buyers and renters miss problems during short viewings"
+audience = "First-time home buyers and renters"
 article = "Home_inspection"
+query = "house viewing"
 sections_hint = ["Outside", "Structure and roof", "Kitchen and bathrooms", "Heating, water and electrics", "Questions to ask"]
 
 [[seed]]
 id = "new-pet-checklist"
 topic = "Bringing home an adopted pet: preparation and first month checklist"
+problem = "New pet owners don't know what to prepare before and after adoption"
 audience = "People adopting a cat or dog for the first time"
 article = "Pet_adoption"
+query = "pet adoption"
 sections_hint = ["Before adoption day", "Supplies", "Home preparation", "First day", "First month"]
 
 [[seed]]
 id = "road-trip-checklist"
 topic = "Road trip planning and packing checklist"
-audience = "Families and friends planning a multi-day road trip by car"
+problem = "Road trippers forget essentials or skip vehicle checks"
+audience = "Families and friends planning a multi-day drive"
 article = "Road_trip"
-sections_hint = ["Planning", "Vehicle check", "Packing", "Entertainment and food", "Before you leave home"]
+query = "road trip"
+sections_hint = ["Planning", "Vehicle check", "Packing", "Food and entertainment", "Before you leave"]
 
 [[seed]]
 id = "job-interview-checklist"
 topic = "Job interview preparation checklist"
+problem = "Job seekers feel unprepared and anxious before interviews"
 audience = "Job seekers preparing for in-person or video interviews"
 article = "Job_interview"
+query = "job interview"
 sections_hint = ["Research", "Prepare your answers", "Questions to ask", "Day before", "On the day", "After the interview"]
 
 [[seed]]
 id = "wedding-planning-checklist"
 topic = "Wedding planning checklist: 12 months to the big day"
-audience = "Couples planning their own wedding without a professional planner"
+problem = "Couples planning their own wedding get overwhelmed by the number of tasks"
+audience = "Couples planning without a professional planner"
 article = "Wedding_planner"
+query = "wedding planning"
 sections_hint = ["12 months before", "9 months before", "6 months before", "3 months before", "1 month before", "Final week"]
 
 [[seed]]
 id = "meal-prep-checklist"
 topic = "Weekly meal prep planner and checklist"
+problem = "People want to eat home-cooked food but run out of time during the week"
 audience = "People who want to plan and batch-cook a week of meals"
 article = "Meal_preparation"
+query = "meal prep"
 sections_hint = ["Plan the week", "Shopping list", "Prep day", "Storage", "Through the week"]
+
+[[seed]]
+id = "camping-checklist"
+topic = "Camping trip packing and setup checklist"
+problem = "Campers forget essential gear and only notice at the campsite"
+audience = "Families and beginners going tent camping"
+article = "Camping"
+query = "camping"
+sections_hint = ["Shelter and sleeping", "Cooking", "Clothing", "Safety", "Campsite setup", "Leaving the site"]
+
+[[seed]]
+id = "backpacking-checklist"
+topic = "Multi-day hiking and backpacking gear checklist"
+problem = "Hikers overpack or forget critical gear for multi-day trips"
+audience = "Beginner and intermediate backpackers"
+article = "Backpacking_(hiking)"
+query = "backpacking hiking"
+sections_hint = ["Pack and shelter", "Sleep system", "Kitchen and water", "Clothing layers", "Navigation and safety", "Trip planning"]
+
+[[seed]]
+id = "gardening-checklist"
+topic = "Year-round home garden task checklist"
+problem = "New gardeners don't know what to do in which season"
+audience = "Beginner home gardeners"
+article = "Gardening"
+query = "gardening"
+sections_hint = ["Planning", "Soil and beds", "Planting", "Watering and feeding", "Pests and weeds", "End of season"]
+
+[[seed]]
+id = "home-maintenance-checklist"
+topic = "Home maintenance checklist: monthly, seasonal and yearly tasks"
+problem = "Homeowners forget routine maintenance until something breaks"
+audience = "Homeowners and long-term renters"
+article = "Home_improvement"
+query = "home maintenance"
+sections_hint = ["Monthly", "Spring", "Summer", "Autumn", "Winter", "Yearly"]
+
+[[seed]]
+id = "decluttering-checklist"
+topic = "Room-by-room decluttering checklist"
+problem = "People feel overwhelmed by clutter and don't know where to start"
+audience = "People wanting a tidier, simpler home"
+article = "Decluttering"
+query = "decluttering"
+sections_hint = ["Getting started", "Kitchen", "Wardrobe", "Living room", "Paperwork", "Keeping it tidy"]
+
+[[seed]]
+id = "time-management-checklist"
+topic = "Daily and weekly time management planner checklist"
+problem = "People feel busy but don't finish what matters"
+audience = "Busy professionals and students"
+article = "Time_management"
+query = "time management"
+sections_hint = ["Weekly planning", "Daily priorities", "Focus blocks", "Meetings and email", "End-of-day review"]
+
+[[seed]]
+id = "goal-setting-checklist"
+topic = "Goal setting and tracking worksheet checklist"
+problem = "People set goals but lose track of them within weeks"
+audience = "People planning personal goals for the year"
+article = "Goal_setting"
+query = "goal setting"
+sections_hint = ["Choose your goals", "Break them down", "Schedule", "Track progress", "Review and adjust"]
+
+[[seed]]
+id = "emergency-kit-checklist"
+topic = "Home emergency kit checklist"
+problem = "Households are unprepared for power cuts and storms"
+audience = "Households preparing for emergencies"
+article = "Survival_kit"
+query = "emergency kit"
+sections_hint = ["Water and food", "Light and power", "Documents", "Tools", "Family and pets", "Check and refresh"]
+
+[[seed]]
+id = "dog-training-checklist"
+topic = "New dog training checklist: first 8 weeks"
+problem = "New dog owners don't know what to teach first or how to stay consistent"
+audience = "First-time dog owners"
+article = "Dog_training"
+query = "dog training"
+sections_hint = ["Before you start", "House training", "Basic commands", "Lead walking", "Socialisation", "Weekly review"]
+
+[[seed]]
+id = "babysitter-checklist"
+topic = "Babysitter information and checklist sheet"
+problem = "Parents forget to leave key information for sitters"
+audience = "Parents hiring a babysitter"
+article = "Babysitting"
+query = "babysitting"
+sections_hint = ["Contacts", "House information", "Routines", "Food", "Rules", "Before parents leave"]
+
+[[seed]]
+id = "homeschool-planner-checklist"
+topic = "Homeschool weekly planning checklist"
+problem = "Homeschooling parents struggle to plan and track lessons"
+audience = "Parents homeschooling their children"
+article = "Homeschooling"
+query = "homeschooling"
+sections_hint = ["Term planning", "Weekly plan", "Daily routine", "Record keeping", "Review"]
+
+[[seed]]
+id = "study-skills-checklist"
+topic = "Exam revision and study skills checklist"
+problem = "Students don't know how to organise revision"
+audience = "Secondary and university students"
+article = "Study_skills"
+query = "study skills"
+sections_hint = ["Plan your revision", "Organise notes", "Active study", "Practice exams", "Exam week"]
+
+[[seed]]
+id = "public-speaking-checklist"
+topic = "Presentation and public speaking preparation checklist"
+problem = "People dread presentations and prepare poorly"
+audience = "Professionals and students giving talks"
+article = "Public_speaking"
+query = "public speaking"
+sections_hint = ["Plan your message", "Write and structure", "Slides", "Rehearsal", "On the day", "After the talk"]
+
+[[seed]]
+id = "event-planning-checklist"
+topic = "Party and event planning checklist"
+problem = "Hosts forget tasks and get stressed before events"
+audience = "People hosting birthday parties and small events"
+article = "Event_planning"
+query = "event planning"
+sections_hint = ["Six weeks before", "Guests and invitations", "Food and drink", "Decorations", "Day before", "On the day"]
+
+[[seed]]
+id = "housekeeping-routine-checklist"
+topic = "Weekly cleaning routine checklist"
+problem = "People struggle to keep the house clean without spending whole weekends"
+audience = "Busy households"
+article = "Housekeeping"
+query = "cleaning routine"
+sections_hint = ["Daily", "Monday", "Wednesday", "Friday", "Weekend", "Monthly"]
+
+[[seed]]
+id = "composting-checklist"
+topic = "Home composting setup and maintenance checklist"
+problem = "Beginners get smelly or slow compost and give up"
+audience = "Gardeners starting home composting"
+article = "Compost"
+query = "composting"
+sections_hint = ["Choose a system", "What to add", "What not to add", "Turning and moisture", "Using your compost"]
+
+[[seed]]
+id = "minimalism-checklist"
+topic = "Minimalist living starter checklist"
+problem = "People want to own less but don't know how to start"
+audience = "People interested in a simpler lifestyle"
+article = "Minimalism"
+query = "minimalist living"
+sections_hint = ["Why and goals", "Possessions", "Digital clutter", "Spending habits", "Maintaining it"]
+
+[[seed]]
+id = "hiking-day-trip-checklist"
+topic = "Day hike preparation checklist"
+problem = "Day hikers set off underprepared for weather and terrain"
+audience = "Casual and beginner hikers"
+article = "Hiking"
+query = "day hike"
+sections_hint = ["Plan the route", "Pack", "Clothing", "Safety", "On the trail", "After the hike"]
+
+[[seed]]
+id = "volunteering-checklist"
+topic = "Starting volunteering checklist"
+problem = "People want to volunteer but don't know how to find and commit to the right role"
+audience = "People new to volunteering"
+article = "Volunteering"
+query = "volunteering"
+sections_hint = ["Find your why", "Find opportunities", "Apply", "First day", "Keep going"]
+
+[[seed]]
+id = "house-sitting-checklist"
+topic = "House sitting handover checklist"
+problem = "Homeowners and sitters miss important handover details"
+audience = "Homeowners going away and their house sitters"
+article = "House_sitting"
+query = "house sitting"
+sections_hint = ["Contacts", "Home systems", "Pets and plants", "Security", "Departure and return"]

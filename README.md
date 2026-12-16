@@ -6,6 +6,7 @@ A local-first pipeline for a zero-cost digital product business. It turns eviden
 - What works and what doesn't yet: [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)
 - How it fits together: [ARCHITECTURE.md](ARCHITECTURE.md)
 - What comes next: [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)
+- How market research works and its limits: [docs/RESEARCH.md](docs/RESEARCH.md)
 - Rules for AI development sessions: [CLAUDE.md](CLAUDE.md)
 
 ```bash

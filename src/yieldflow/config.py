@@ -48,12 +48,21 @@ paypal_fixed_fee = 0.49
 [research]
 # Automatic demand research from free official data (Wikipedia page views).
 enabled = true
-# A topic qualifies only if its Wikipedia article averages at least this many
-# human page views per day over the last 60 days.
-min_daily_views = 200
+# A topic is rejected unless its Wikipedia article averages at least this many
+# human page views per day over the last 60 days. Calibrated on the first live
+# run (2026-12-16): practical how-to topics get far fewer Wikipedia readers than
+# web searches, so 50/day (about 1,500 readers a month) is the floor.
+min_daily_views = 50
 # Evergreen preference: busiest month / median month over the past year.
 # Topics at or below this are "evergreen" and are always chosen first.
 max_seasonality = 1.6
+# Opportunities scoring at least this (0-100), with medium or high confidence,
+# qualify for production.
+min_score = 60
+# Move qualifying opportunities into production automatically.
+auto_advance = true
+# Politeness: at most this many new topics are investigated per run.
+max_new_candidates_per_run = 15
 # Keeps the manual Payhip publishing step manageable.
 max_new_products_per_week = 3
 interval_days = 7
@@ -85,8 +94,11 @@ class Config:
     paypal_fee_percent: float = 3.49
     paypal_fixed_fee: float = 0.49
     max_seasonality: float = 1.6
+    research_min_score: float = 60
+    auto_advance: bool = True
+    max_new_candidates_per_run: int = 15
     research_enabled: bool = True
-    research_min_daily_views: float = 200
+    research_min_daily_views: float = 50
     max_new_products_per_week: int = 3
     research_interval_days: int = 7
     research_contact: str = ""
@@ -166,8 +178,11 @@ def load(home: Path | None = None) -> Config:
         paypal_fee_percent=float(pricing_cfg.get("paypal_fee_percent", 3.49)),
         paypal_fixed_fee=float(pricing_cfg.get("paypal_fixed_fee", 0.49)),
         max_seasonality=float(research.get("max_seasonality", 1.6)),
+        research_min_score=float(research.get("min_score", 60)),
+        auto_advance=bool(research.get("auto_advance", True)),
+        max_new_candidates_per_run=int(research.get("max_new_candidates_per_run", 15)),
         research_enabled=bool(research.get("enabled", True)),
-        research_min_daily_views=float(research.get("min_daily_views", 200)),
+        research_min_daily_views=float(research.get("min_daily_views", 50)),
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
         research_interval_days=int(research.get("interval_days", 7)),
         research_contact=str(research.get("contact", "")),

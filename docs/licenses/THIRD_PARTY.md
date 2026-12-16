@@ -20,3 +20,6 @@ Ifyou change the default model, record its licence here first. Some models (e.g.
 | Source | Used for | Terms |
 |---|---|---|
 | Wikimedia Pageviews API | Demand research (page view counts only) | Data CC0 1.0. Requests follow the Wikimedia API access policy (identifying User-Agent, sequential requests). |
+| MediaWiki Action API (en.wikipedia.org) | Related titles and categories only, no article text | API etiquette followed. Titles and categories are facts, and no CC BY-SA text is reused. |
+| Open Library Search API | Count of matching books | Low volume, identifying User-Agent, as its usage guidelines ask. |
+| Hacker News Search API (Algolia) | Count of matching story titles | Public API, low volume. |
