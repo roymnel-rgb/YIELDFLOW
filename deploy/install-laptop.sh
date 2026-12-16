@@ -5,6 +5,12 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VENV="$HOME/.local/share/yieldflow-venv"
 
+if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
+  echo "Python's venv module is missing. Install it with:"
+  echo "  sudo apt install python3-venv python3-pip"
+  echo "then run this script again."
+  exit 1
+fi
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip >/dev/null
 "$VENV/bin/pip" install "$REPO_DIR"
