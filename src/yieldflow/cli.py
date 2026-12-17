@@ -6,7 +6,8 @@ import json
 import sys
 
 from . import config, control, deploy, pipeline
-from .research.runner import run_research
+from .research import dashboard as research_dashboard
+from .research.engine import check_sources, run_research
 from .db import connect, log_event
 from .llm import OllamaClient
 
@@ -90,6 +91,10 @@ def cmd_run(args):
                 research = {"error": str(exc)}
             summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
             summary["research"] = research
+            try:
+                research_dashboard.build(conn, cfg)
+            except Exception:
+                pass
             if not summary["paused"]:
                 try:
                     summary["deploy"] = deploy.deploy(cfg)
@@ -157,7 +162,37 @@ def cmd_reprice(args):
 
 def cmd_research(args):
     cfg, conn = _ctx()
-    print(json.dumps(run_research(conn, cfg, force=True), indent=2))
+    if args.check_sources:
+        for r in check_sources():
+            print(("OK   " if r["ok"] else "FAIL ") + r["source"] + "  " + str(r.get("sample", r.get("error"))))
+        return
+    out = run_research(conn, cfg, force=True)
+    path = research_dashboard.build(conn, cfg)
+    print(f"Researched {out['evaluated']} topics: {len(out['qualified'])} qualified, {out['rejected']} rejected, "
+          f"{len(out['advanced'])} sent to production.")
+    if out["errors"]:
+        print(f"{len(out['errors'])} source problems (see dashboard).")
+    print(f"Dashboard: {path}")
+
+
+def cmd_opportunities(args):
+    cfg, conn = _ctx()
+    rows = conn.execute("SELECT id, status, score, confidence FROM opportunities ORDER BY score DESC").fetchall()
+    if not rows:
+        print("No research yet. Run: yieldflow research")
+    for r in rows:
+        sc = f"{r['score']:5.1f}" if r["score"] is not None else "    -"
+        print(f"{sc}  {r['status']:<10} {r['confidence'] or '':<7} {r['id']}")
+
+
+def cmd_dashboard(args):
+    cfg, conn = _ctx()
+    path = research_dashboard.build(conn, cfg)
+    print(f"Dashboard written to {path}")
+    if args.open:
+        import subprocess
+
+        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def cmd_deploy(args):
@@ -202,7 +237,13 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("price", type=float)
     s.set_defaults(func=cmd_reprice)
-    sub.add_parser("research", help="run demand research now (writes evidence-backed briefs)").set_defaults(func=cmd_research)
+    s = sub.add_parser("research", help="run market research now and update the dashboard")
+    s.add_argument("--check-sources", action="store_true", help="just test that each data source is reachable")
+    s.set_defaults(func=cmd_research)
+    sub.add_parser("opportunities", help="list researched opportunities with scores").set_defaults(func=cmd_opportunities)
+    s = sub.add_parser("dashboard", help="write the plain-English opportunity dashboard")
+    s.add_argument("--open", action="store_true", help="open it in your browser")
+    s.set_defaults(func=cmd_dashboard)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

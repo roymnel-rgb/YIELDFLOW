@@ -1,0 +1,313 @@
+"""Market research and opportunity discovery engine.
+
+Each scheduled run (at most every ``interval_days``, and never while paused):
+
+1. **Discover.** New candidates come from the curated problem library
+   (``seeds.toml`` plus the owner's ``~/yieldflow-data/seeds.toml``) and from
+   related-topic expansion of the strongest opportunities, using Wikipedia's
+   "more like this" search. Candidates are hypotheses, never evidence.
+2. **Deduplicate.** By resolved Wikipedia article, and by word overlap with
+   existing opportunities.
+3. **Collect evidence.** Sources: Wikimedia Pageviews, MediaWiki categories,
+   Open Library and Hacker News. Every item keeps its URL, timestamp,
+   observed/estimate label and confidence.
+4. **Evaluate.** Transparent 0-100 score, confidence, rejection rules
+   (``evaluate.py``).
+5. **Advance.** When ``auto_advance`` is on, qualified opportunities (evergreen
+   first, then score) become production briefs, up to the weekly cap.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import sys
+from datetime import date, datetime, timedelta, timezone
+from importlib import resources
+
+from .. import control
+from ..config import Config
+from ..db import log_event, now
+from . import sources
+from .evaluate import evaluate
+from .http import Http, PoliteHttp, SourceError
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover
+    import tomli as tomllib
+
+STOP = {"a", "an", "and", "the", "for", "of", "to", "in", "on", "your", "my", "with", "checklist",
+        "planner", "printable", "guide", "how", "from", "first", "new", "personal"}
+
+
+def tokens(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP and len(w) > 1}
+
+
+def dedupe_key(article: str) -> str:
+    return "wiki:" + article.strip().replace(" ", "_").lower()
+
+
+def slug(text: str) -> str:
+    import unicodedata
+
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-z0-9]+", "-", ascii_text.lower()).strip("-")
+    return (s[:52].rstrip("-") or "topic") + "-checklist" if not s.endswith("checklist") else s[:64]
+
+
+def is_duplicate(conn: sqlite3.Connection, article: str, query: str) -> str | None:
+    row = conn.execute("SELECT id FROM opportunities WHERE dedupe_key = ?", (dedupe_key(article),)).fetchone()
+    if row:
+        return row["id"]
+    t = tokens(query)
+    if not t:
+        return None
+    for r in conn.execute("SELECT id, query FROM opportunities"):
+        other = tokens(r["query"])
+        if other and len(t & other) / len(t | other) >= 0.6:
+            return r["id"]
+    return None
+
+
+def load_seeds(cfg: Config) -> list[dict]:
+    seeds = tomllib.loads(resources.files("yieldflow.research").joinpath("seeds.toml").read_text())["seed"]
+    extra = cfg.home / "seeds.toml"
+    if extra.exists():
+        seeds += tomllib.loads(extra.read_text()).get("seed", [])
+    return seeds
+
+
+def _insert(conn, oid, article, title, query, problem, audience, basis, hints, origin) -> None:
+    conn.execute(
+        "INSERT INTO opportunities (id, dedupe_key, title, query, article, problem, audience, problem_basis, product_type,"
+        " sections_hint_json, origin, status, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'printable_checklist', ?, ?, 'new', ?)",
+        (oid, dedupe_key(article), title, query, article, problem, audience, basis, json.dumps(hints), origin, now()),
+    )
+
+
+def discover(conn: sqlite3.Connection, cfg: Config, http: Http, limit: int) -> list[str]:
+    """Add new candidate opportunities; returns their ids."""
+    added: list[str] = []
+    with conn:
+        for s in load_seeds(cfg):
+            if len(added) >= limit:
+                break
+            if conn.execute("SELECT 1 FROM opportunities WHERE id = ?", (s["id"],)).fetchone():
+                continue
+            if is_duplicate(conn, s["article"], s.get("query", s["topic"])):
+                continue
+            _insert(conn, s["id"], s["article"], s["topic"], s.get("query", s["topic"]), s.get("problem", s["topic"]),
+                    s["audience"], "curated", s.get("sections_hint", []), "seed")
+            added.append(s["id"])
+
+    # Related-topic expansion from the strongest opportunities not yet expanded.
+    parents = conn.execute(
+        "SELECT id, article FROM opportunities WHERE status IN ('qualified', 'queued') AND expanded = 0"
+        " ORDER BY score DESC LIMIT 3"
+    ).fetchall()
+    for p in parents:
+        if len(added) >= limit:
+            break
+        try:
+            related = sources.related_articles(http, p["article"], limit=5)
+        except SourceError as exc:
+            log_event(conn, None, "research_error", f"related {p['article']}: {exc}")
+            continue
+        with conn:
+            conn.execute("UPDATE opportunities SET expanded = 1 WHERE id = ?", (p["id"],))
+            for title in related:
+                if len(added) >= limit:
+                    break
+                if is_duplicate(conn, title, title):
+                    continue
+                oid = slug(title)
+                if conn.execute("SELECT 1 FROM opportunities WHERE id = ?", (oid,)).fetchone():
+                    continue
+                _insert(conn, oid, title, f"{title} checklist", title,
+                        f"People looking into {title.lower()} want a clear, step-by-step plan so nothing gets missed.",
+                        f"People dealing with {title.lower()}", "template", [], f"related:{p['id']}")
+                added.append(oid)
+    return added
+
+
+def collect(http: Http, opp: dict, today: date | None) -> tuple[list[sources.Evidence], list[str], list[str], str]:
+    """Return (evidence, categories, errors, resolved_article)."""
+    evidence: list[sources.Evidence] = []
+    errors: list[str] = []
+    cats: list[str] = []
+    article = opp["article"]
+    try:
+        cats, disamb, resolved = sources.article_categories(http, article)
+        if not resolved:
+            errors.append(f"Wikipedia article '{article}' not found")
+        else:
+            article = resolved
+            if disamb:
+                cats.append("disambiguation page")
+    except SourceError as exc:
+        errors.append(str(exc))
+    try:
+        evidence += sources.pageview_evidence(sources.pageviews(http, article, today))
+    except SourceError as exc:
+        errors.append(str(exc))
+    try:
+        evidence.append(sources.openlibrary_evidence(http, opp["query"]))
+    except SourceError as exc:
+        errors.append(str(exc))
+    try:
+        evidence.append(sources.hackernews_evidence(http, opp["query"], today))
+    except SourceError as exc:
+        errors.append(str(exc))
+    return evidence, cats, errors, article
+
+
+def evaluate_one(conn: sqlite3.Connection, cfg: Config, http: Http, oid: str, today: date | None = None) -> dict:
+    opp = dict(conn.execute("SELECT * FROM opportunities WHERE id = ?", (oid,)).fetchone())
+    evidence, cats, errors, _ = collect(http, opp, today)
+    ev = evaluate(opp, evidence, cats, cfg)
+    if any("not found" in e for e in errors):
+        ev.status, ev.rejection_reasons = "rejected", ev.rejection_reasons + [e for e in errors if "not found" in e]
+    if "disambiguation page" in cats:
+        ev.status = "rejected"
+        ev.rejection_reasons.append("Wikipedia title is ambiguous (disambiguation page)")
+    data = ev.to_dict()
+    data["errors"] = errors
+    run_at = now()
+    with conn:
+        for e in evidence:
+            conn.execute(
+                "INSERT INTO opportunity_evidence (opportunity_id, run_at, source, kind, metric, value, detail, url, retrieved_at, confidence)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, run_at, e.source, e.kind, e.metric, e.value, e.detail, e.url, e.retrieved_at, e.confidence),
+            )
+        status = ev.status if opp["status"] != "queued" else "queued"
+        conn.execute(
+            "UPDATE opportunities SET status = ?, score = ?, confidence = ?, evaluation_json = ?, last_evaluated = ? WHERE id = ?",
+            (status, ev.score, ev.confidence, json.dumps(data), run_at, oid),
+        )
+    return data
+
+
+def _toml(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def advance(conn: sqlite3.Connection, cfg: Config) -> list[str]:
+    """Write production briefs for the best qualified opportunities, up to the weekly cap."""
+    if not cfg.auto_advance:
+        return []
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
+    made = conn.execute("SELECT COUNT(*) FROM products WHERE created_at >= ?", (since,)).fetchone()[0]
+    briefs_waiting = len(list(cfg.briefs_dir.glob("*.toml"))) - conn.execute(
+        "SELECT COUNT(*) FROM products").fetchone()[0]
+    room = max(0, cfg.max_new_products_per_week - made - max(briefs_waiting, 0))
+    rows = conn.execute("SELECT * FROM opportunities WHERE status = 'qualified'").fetchall()
+
+    def evergreen(r):
+        ev = json.loads(r["evaluation_json"] or "{}")
+        return any(f["name"].startswith("Evergreen") and f["points"] >= 15 for f in ev.get("factors", []))
+
+    ranked = sorted(rows, key=lambda r: (evergreen(r), r["score"] or 0), reverse=True)
+    advanced = []
+    for r in ranked[:room]:
+        if conn.execute("SELECT 1 FROM products WHERE id = ?", (r["id"],)).fetchone() or (cfg.briefs_dir / f"{r['id']}.toml").exists():
+            continue
+        ev_rows = conn.execute(
+            "SELECT * FROM opportunity_evidence WHERE opportunity_id = ? AND kind = 'observed' AND run_at = "
+            "(SELECT MAX(run_at) FROM opportunity_evidence WHERE opportunity_id = ?)", (r["id"], r["id"])).fetchall()
+        blocks = []
+        for e in ev_rows:
+            blocks.append(
+                f"[[evidence]]\nsource = {_toml(e['source'])}\ndetail = {_toml(e['detail'])}\n"
+                f"url = {_toml(e['url'] or '')}\nobserved_at = {_toml((e['retrieved_at'] or '')[:10])}\n"
+            )
+        hints = ", ".join(_toml(h) for h in json.loads(r["sections_hint_json"]))
+        text = (
+            f"# Written by YieldFlow research from opportunity '{r['id']}' (score {r['score']:.0f}/100, "
+            f"{r['confidence']} confidence) on {now()}\n"
+            f"id = {_toml(r['id'])}\nproduct_type = {_toml(r['product_type'])}\ntopic = {_toml(r['title'])}\n"
+            f"audience = {_toml(r['audience'])}\nsections_hint = [{hints}]\n\n" + "\n".join(blocks)
+        )
+        path = cfg.briefs_dir / f"{r['id']}.toml"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text)
+        tmp.replace(path)
+        with conn:
+            conn.execute("UPDATE opportunities SET status = 'queued', advanced_at = ? WHERE id = ?", (now(), r["id"]))
+            log_event(conn, r["id"], "opportunity_advanced", f"score {r['score']}")
+        advanced.append(r["id"])
+    return advanced
+
+
+def _last_run(conn) -> datetime | None:
+    row = conn.execute("SELECT at FROM events WHERE kind = 'research_run' ORDER BY id DESC LIMIT 1").fetchone()
+    return datetime.fromisoformat(row["at"]) if row else None
+
+
+def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None, today: date | None = None,
+                 force: bool = False) -> dict:
+    out = {"ran": False, "discovered": [], "evaluated": 0, "qualified": [], "rejected": 0, "advanced": [], "errors": [], "note": ""}
+    if not cfg.research_enabled or control.is_paused(conn):
+        out["note"] = "disabled or paused"
+        return out
+    last = _last_run(conn)
+    if not force and last and datetime.now(timezone.utc) - last < timedelta(days=cfg.research_interval_days):
+        out["note"] = f"last research {last.isoformat()}; next due after {cfg.research_interval_days} days"
+        return out
+    http = http or PoliteHttp(contact=cfg.research_contact)
+
+    out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run)
+    stale = (datetime.now(timezone.utc) - timedelta(days=cfg.research_interval_days)).isoformat(timespec="seconds")
+    todo = [r["id"] for r in conn.execute(
+        "SELECT id FROM opportunities WHERE status = 'new' OR (status IN ('evaluated', 'qualified') AND "
+        "(last_evaluated IS NULL OR last_evaluated < ?)) ORDER BY first_seen LIMIT ?",
+        (stale, cfg.max_new_candidates_per_run * 2))]
+    for oid in todo:
+        if control.is_paused(conn):
+            out["note"] = "paused during research"
+            break
+        data = evaluate_one(conn, cfg, http, oid, today)
+        out["evaluated"] += 1
+        out["errors"] += [f"{oid}: {e}" for e in data["errors"]]
+        if data["status"] == "qualified":
+            out["qualified"].append(oid)
+        elif data["status"] == "rejected":
+            out["rejected"] += 1
+    # Expansion can discover more once parents qualified this run.
+    if out["qualified"]:
+        more = discover(conn, cfg, http, max(0, cfg.max_new_candidates_per_run - len(out["discovered"])))
+        for oid in more:
+            data = evaluate_one(conn, cfg, http, oid, today)
+            out["evaluated"] += 1
+            if data["status"] == "qualified":
+                out["qualified"].append(oid)
+            elif data["status"] == "rejected":
+                out["rejected"] += 1
+        out["discovered"] += more
+    out["advanced"] = advance(conn, cfg)
+    with conn:
+        log_event(conn, None, "research_run", json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in out.items() if k != "note"}))
+        for e in out["errors"][:50]:
+            log_event(conn, None, "research_error", e[:500])
+    out["ran"] = True
+    return out
+
+
+def check_sources(http: Http | None = None) -> list[dict]:
+    """One live request per source, to confirm each is reachable from this machine."""
+    http = http or PoliteHttp()
+    checks = [
+        ("Wikimedia Pageviews", lambda: sources.pageviews(http, "Checklist").recent_avg),
+        ("MediaWiki API", lambda: len(sources.related_articles(http, "Checklist", 3))),
+        ("Open Library", lambda: sources.openlibrary_evidence(http, "checklist").value),
+        ("Hacker News (Algolia)", lambda: sources.hackernews_evidence(http, "checklist").value),
+    ]
+    results = []
+    for name, fn in checks:
+        try:
+            results.append({"source": name, "ok": True, "sample": fn()})
+        except Exception as exc:
+            results.append({"source": name, "ok": False, "error": str(exc)})
+    return results

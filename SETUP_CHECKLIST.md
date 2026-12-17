@@ -26,6 +26,9 @@ This is everything that needs you. YieldFlow handles the rest. It's all free. Ne
 
 ## Optional, whenever you like
 
+- **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
+- **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.
+
 7. **Your own website** (`yourname.pages.dev`). You don't need it to sell, because Payhip gives you a store page. If you want one, create a free Cloudflare account without adding a card. Then tell me, and I'll walk you through the 2-minute token step.
 
 ## Controls

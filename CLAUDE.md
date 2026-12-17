@@ -135,7 +135,8 @@ YieldFlow must eventually be capable of:
   Actions secrets / local `.env` (git-ignored).
 - Code layout: `src/yieldflow/` (Python 3.10+ package, CLI `yieldflow`),
   `tests/` (pytest), `deploy/` (laptop installer + systemd units),
-  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`.
+  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`, `docs/RESEARCH.md`
+  (research sources, scoring and limitations; keep it current).
 - Runtime data lives outside the repo in `~/yieldflow-data/` (override with
   `YIELDFLOW_HOME`): SQLite DB, briefs, work files, listing queue, built site,
   `config.toml` and `secrets.toml` (chmod 600, never committed).
