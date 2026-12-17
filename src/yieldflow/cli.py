@@ -101,6 +101,15 @@ def cmd_run(args):
                 research = {"error": str(exc)}
             summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
             summary["research"] = research
+            if not summary["paused"] and cfg.marketing_enabled:
+                from . import marketing
+
+                try:
+                    summary["marketing"] = marketing.run_marketing(conn, cfg)
+                except Exception as exc:  # marketing problems never block production
+                    summary["marketing"] = f"failed: {exc}"
+                    with conn:
+                        log_event(conn, None, "marketing_failed", str(exc)[:500])
             if store.ready(cfg) and not summary["paused"]:
                 # Own store: push price changes, publish new products if the owner
                 # turned on auto_publish, and copy the sales ledger.
@@ -319,6 +328,17 @@ def cmd_payhip(args):
         print("Payhip's page may have changed. The manual steps in each product's PUBLISH-ON-PAYHIP.md still work.")
 
 
+def cmd_marketing(args):
+    from . import marketing
+
+    cfg, conn = _ctx()
+    try:
+        out = marketing.run_marketing(conn, cfg, dry_run=args.action == "preview")
+    except Exception as exc:
+        sys.exit(f"Marketing failed: {exc}")
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+
+
 def cmd_deploy(args):
     cfg, conn = _ctx()
     pipeline.rebuild_site(conn, cfg)
@@ -387,6 +407,9 @@ def main(argv=None):
     s.add_argument("ids", nargs="*")
     s.add_argument("--auto", action="store_true", help="also click Add Product (default: you check and click it)")
     s.set_defaults(func=cmd_payhip)
+    s = sub.add_parser("marketing", help="free Bluesky promotion: preview | post")
+    s.add_argument("action", choices=["preview", "post"])
+    s.set_defaults(func=cmd_marketing)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

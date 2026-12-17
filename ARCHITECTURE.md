@@ -108,7 +108,7 @@ Re-check before building each integration.
 
 - **Phase 3, own store and sales ledger:** built (see `docs/PAYMENTS.md`). Next: a first real sandbox purchase once the owner has connected PayPal and Cloudflare.
 - **Phase 4, research engine:** built (see `docs/RESEARCH.md`). Possible later sources, each only if its terms permit: Google Trends (if alpha access is granted), Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
-- **Phase 5, marketing:** a Bluesky adapter (AT Protocol, account labelled as automated) and a Pinterest adapter (official API after Standard approval). Both are rate-limited and pause-aware. SEO pages are built per product.
+- **Phase 5, marketing:** built (see `docs/MARKETING.md`). `marketing/bluesky.py` (AT Protocol, account self-labelled `bot`) and `marketing.run_marketing` (rate-limited, pause-aware, owner switch, posts recorded in `marketing_posts`), plus SEO tags, sitemap and robots.txt from `storefront.build`. A Pinterest adapter waits on Standard access approval.
 - **Phase 6, learning:** a funnel per product (views → Payhip clicks → sales). Configurable rules decide when to revise or unlist, and winning traits feed back into scoring.
 
 ## Security requirements

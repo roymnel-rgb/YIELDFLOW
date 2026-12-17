@@ -55,6 +55,10 @@ account_id = "paste here"
 [payhip]
 api_key = "paste here"       # optional (step 1)
 
+[bluesky]                    # optional (free promotion, see below)
+handle = "yourshop.bsky.social"
+app_password = "paste here"  # an app password, never your main password
+
 # [store] admin_token is added automatically by `yieldflow store setup`.
 ```
 
@@ -76,6 +80,8 @@ api_key = "paste here"       # optional (step 1)
    - PayPal's US fee is about **3.49% + $0.49 per sale**, with no monthly fee. If a buyer opens a dispute, PayPal charges **$15**. YieldFlow flags disputes in `yieldflow sales`, and you answer them in PayPal's Resolution Center.
 
 ## Optional, whenever you like
+
+- **Free promotion on Bluesky (about 5 minutes).** Once products are on sale, YieldFlow can post one a day to a Bluesky account, marked as an automated shop account. Create a free account at **bsky.app**, then go to **Settings → Privacy and security → App passwords**, add one called `YieldFlow` and paste your handle and that app password into `secrets.toml` (see the example above). Never use your main Bluesky password here. Type `yieldflow marketing preview` to see the next post, then set `enabled = true` under `[marketing]` in `config.toml` to let it post by itself. Details: `docs/MARKETING.md`.
 
 - **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
 - **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.

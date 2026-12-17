@@ -125,6 +125,17 @@ CREATE TABLE IF NOT EXISTS sale_events (
     at TEXT NOT NULL
 );
 
+-- Every public post YieldFlow makes (owner switch: [marketing] enabled).
+CREATE TABLE IF NOT EXISTS marketing_posts (
+    id INTEGER PRIMARY KEY,
+    platform TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    uri TEXT,
+    text TEXT NOT NULL,
+    link TEXT NOT NULL,
+    posted_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,

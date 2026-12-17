@@ -127,6 +127,11 @@ YieldFlow must eventually be capable of:
     information only he holds. The priority is a working product on the market
     quickly, not extra configuration.
 
+10b. **Marketing:** Bluesky posting is an owner switch (`[marketing]
+    enabled`, default off) and uses an app password from `secrets.toml`.
+    The account is self-labelled `bot`; it only posts, never replies,
+    follows or DMs. Never promote a sandbox store.
+
 11. **Pricing and topics (owner request):** price products automatically,
     below real competitor prices where known, so they can compete for
     best-seller positions. Prioritise evergreen products. Never invent
