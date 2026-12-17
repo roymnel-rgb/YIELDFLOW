@@ -9,6 +9,7 @@ A local-first pipeline for a zero-cost digital product business. It researches d
 - How market research works and its limits: [docs/RESEARCH.md](docs/RESEARCH.md)
 - Store, PayPal payments, delivery and security: [docs/PAYMENTS.md](docs/PAYMENTS.md)
 - Payhip upload helper: [docs/PAYHIP_HELPER.md](docs/PAYHIP_HELPER.md)
+- Free marketing: [docs/MARKETING.md](docs/MARKETING.md)
 - Local AI (Ollama, model choice, benchmarks): [docs/LOCAL_AI.md](docs/LOCAL_AI.md)
 - Rules for AI development sessions: [CLAUDE.md](CLAUDE.md)
 
