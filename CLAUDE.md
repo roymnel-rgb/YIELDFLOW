@@ -100,6 +100,16 @@ YieldFlow must eventually be capable of:
    dashboard with a headless browser or session cookies.
 7. **Checkout and delivery:** Payhip, via its official embed buttons
    (`payhip.js`) on the YieldFlow storefront.
+7b. **Own store (owner request, 2026-12-16, Phase 3):** YieldFlow also runs
+    its own store on Cloudflare's free plan (Pages + D1 + Workers KV, never R2)
+    with **PayPal Checkout** through the official Orders v2 API, so products
+    can be published automatically. Payments are verified server-side,
+    webhooks are verified, downloads are secured, and refunds and disputes
+    are tracked (`docs/PAYMENTS.md`). PayPal **sandbox** is the default.
+    Live payments need the owner's `mode = "live"` **and** `go_live = true`.
+    Never switch these on for him. EU/UK buyers are routed to Payhip (VAT).
+    Auto-publishing to the store is an owner switch (`auto_publish`, default
+    off).
 8. **Modularity:** publishing and checkout sit behind
    `src/yieldflow/publishing/` so they can be swapped when a compliant fully
    automated option appears.
@@ -135,7 +145,8 @@ YieldFlow must eventually be capable of:
   Actions secrets / local `.env` (git-ignored).
 - Code layout: `src/yieldflow/` (Python 3.10+ package, CLI `yieldflow`),
   `tests/` (pytest), `deploy/` (laptop installer + systemd units),
-  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`.
+  `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`, `docs/RESEARCH.md`
+  (research sources, scoring and limitations; keep it current).
 - Runtime data lives outside the repo in `~/yieldflow-data/` (override with
   `YIELDFLOW_HOME`): SQLite DB, briefs, work files, listing queue, built site,
   `config.toml` and `secrets.toml` (chmod 600, never committed).

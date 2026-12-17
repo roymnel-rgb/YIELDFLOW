@@ -33,17 +33,21 @@ Wikipedia page-view research writes evidence-backed briefs, up to 3 products a w
 ## Phase 2d: Local AI infrastructure ✅ working on the laptop (2026-12-16)
 - Hardware inspected, model benchmarked and chosen (Qwen 3.5 4B, Apache 2.0), resilient local-only client, real integration tests passing.
 - Owner step left: `sudo ./deploy/setup-local-ai.sh` (one official Ollama, boot start, no cloud, NVIDIA driver). Then re-run `yieldflow llm-bench` to measure the GPU.
-- Next: tune research thresholds so real topics qualify (none did on the first run), and wire `ai_tasks` (demand ranking, opportunity verdict) into research in Phase 4.
+- Research thresholds were recalibrated in Phase 4a (50 views/day floor). Next: wire `ai_tasks` (demand ranking, opportunity verdict) into research as a ranking aid, never as evidence.
 
-## Phase 3: Sales ledger and profit monitoring (next)
-- A Cloudflare Pages Function webhook receiver for Payhip `paid` and `refunded` events, stored in Workers KV.
-- A laptop sync into a `sales` table. Reconciliation against Payhip's CSV export.
-- A local dashboard (read-only, plus pause and resume) showing gross, fees and net per product, from real events only.
-- Owner action: a Payhip API key in `secrets.toml` (to be added to the checklist when Phase 3 starts).
+## Phase 4a: Market research engine ✅ live-tested (2026-12-16)
+Discovery, deduplication, evidence from 4 permitted free sources (with URLs, timestamps and confidence), a transparent 0–100 score, rejection rules, a dashboard and auto-advance. Details and limitations are in `docs/RESEARCH.md`.
 
-## Phase 4: Broader demand and pricing research
-- More official-API collectors (Stack Exchange, YouTube Data API, Bluesky search, own analytics) alongside Wikipedia Pageviews.
-- Automatic seed discovery: related articles and seasonal timing.
+## Phase 3: Own store, PayPal payments, delivery and sales ledger ✅ built, runtime-tested locally (2026-12-16)
+The owner asked for automatic publishing with PayPal and no subscriptions. Payhip's API can't create products, so YieldFlow now runs its own store on Cloudflare's free plan with PayPal Checkout. Payhip is kept for EU/UK buyers. Covered: verified server-side capture, verified and de-duplicated webhooks, expiring and limited downloads, refund and dispute handling, a D1 ledger, laptop publishing, price sync and `yieldflow sales`. Investigation, design and limitations are in `docs/PAYMENTS.md`.
+- **Next (needs the owner's accounts, `SETUP_CHECKLIST.md` steps 2, 3 and 5):** `yieldflow store setup`, then a real PayPal sandbox purchase through the browser. Fix whatever that shows, then mark capabilities 8–10 "Working".
+- Going live is the owner's decision (`SETUP_CHECKLIST.md` step 7), after the tax check (step 4).
+- Later: a local sales dashboard page, and reconciliation against PayPal's transaction report.
+
+## Phase 4b: Research improvements
+- Google Trends adapter if the owner is granted alpha access.
+- The site's own analytics, and Payhip sales, fed back as the strongest demand signal.
+- Seasonal timing: produce seasonal products shortly before their peak instead of only ranking them lower.
 - Candidate scoring with cited evidence, and auto-generated briefs from qualifying candidates.
 - Pricing tuned from YieldFlow's own sales history once it exists. A free, terms-compliant automated competitor-price source gets added if one appears.
 

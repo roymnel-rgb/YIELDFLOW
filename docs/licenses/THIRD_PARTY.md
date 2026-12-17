@@ -13,7 +13,10 @@ Every input that ends up in a product, or that the product pipeline depends on, 
 |Gemma 4 E4B (documented alternative, `gemma4:e4b`) | Product text | Apache 2.0 (Google, from Gemma 4 onward; earlier Gemma versions use different terms) | Yes |
 |Qwen2.5-7B-Instruct (previous default, still installed) | Product text | Apache 2.0 | Yes |
 |Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
-|wrangler | Deploying the storefront to Cloudflare Pages | MIT / Apache 2.0 | Yes |
+|wrangler | Deploying the storefront and store to Cloudflare Pages; local runtime for tests | MIT / Apache 2.0 | Yes |
+|PayPal JavaScript SDK (loaded from paypal.com) | PayPal checkout buttons on the storefront | PayPal developer and user agreements | Official integration |
+|PayPal REST APIs (Orders v2, Webhooks v1) | Server-side payment capture and webhook verification | PayPal developer agreement | Official integration |
+|Cloudflare Pages, D1, Workers KV (free plan) | Hosting the store, database and product files | Cloudflare terms (free plan, no card) | Yes |
 
 If you change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B, Gemma 1-3, Llama) use licences with extra conditions. Never pick an Ollama `-cloud` model: YieldFlow refuses them.
 
@@ -22,3 +25,6 @@ If you change the default model, record its licence here first. Some models (e.g
 | Source | Used for | Terms |
 |---|---|---|
 | Wikimedia Pageviews API | Demand research (page view counts only) | Data CC0 1.0. Requests follow the Wikimedia API access policy (identifying User-Agent, sequential requests). |
+| MediaWiki Action API (en.wikipedia.org) | Related titles and categories only, no article text | API etiquette followed. Titles and categories are facts, and no CC BY-SA text is reused. |
+| Open Library Search API | Count of matching books | Low volume, identifying User-Agent, as its usage guidelines ask. |
+| Hacker News Search API (Algolia) | Count of matching story titles | Public API, low volume. |

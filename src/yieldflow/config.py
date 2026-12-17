@@ -51,12 +51,21 @@ paypal_fixed_fee = 0.49
 [research]
 # Automatic demand research from free official data (Wikipedia page views).
 enabled = true
-# A topic qualifies only if its Wikipedia article averages at least this many
-# human page views per day over the last 60 days.
-min_daily_views = 200
+# A topic is rejected unless its Wikipedia article averages at least this many
+# human page views per day over the last 60 days. Calibrated on the first live
+# run (2026-12-16): practical how-to topics get far fewer Wikipedia readers than
+# web searches, so 50/day (about 1,500 readers a month) is the floor.
+min_daily_views = 50
 # Evergreen preference: busiest month / median month over the past year.
 # Topics at or below this are "evergreen" and are always chosen first.
 max_seasonality = 1.6
+# Opportunities scoring at least this (0-100), with medium or high confidence,
+# qualify for production.
+min_score = 60
+# Move qualifying opportunities into production automatically.
+auto_advance = true
+# Politeness: at most this many new topics are investigated per run.
+max_new_candidates_per_run = 15
 # Keeps the manual Payhip publishing step manageable.
 max_new_products_per_week = 3
 interval_days = 7
@@ -65,10 +74,35 @@ interval_days = 7
 contact = ""
 
 [site]
-# Optional. Free Cloudflare Pages project name -> https://<project>.pages.dev
+# Free Cloudflare Pages project name -> https://<project>.pages.dev
+# This is YieldFlow's own store: PayPal checkout and instant download, running
+# on Cloudflare's free plan so it works while the laptop is off.
 # Leave blank to sell only from your Payhip store page.
 pages_project = ""
+# Publish finished products to your own store without asking (owner switch).
+auto_publish = false
+
+[payments]
+# "sandbox" = PayPal test money only (default). "live" = real payments, and
+# only takes effect when go_live is also true. See docs/PAYMENTS.md.
+mode = "sandbox"
+go_live = false
+# Buyers whose PayPal country is listed are sent to your Payhip page instead,
+# before any money is taken, because Payhip collects their VAT. Default: the
+# EU and UK. Empty list = sell to everyone directly (ask an accountant first).
+route_to_payhip_countries = [
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
+  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB",
+]
+# Download links last this many days and allow this many downloads.
+download_days = 7
+max_downloads = 10
 """
+
+EU_UK = [
+    "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
+    "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB",
+]
 
 
 @dataclass
@@ -81,6 +115,12 @@ class Config:
     currency: str = "USD"
     default_price: float = 0.0
     pages_project: str = ""
+    auto_publish: bool = False
+    payments_mode: str = "sandbox"          # sandbox | live (live needs go_live too)
+    go_live: bool = False
+    route_to_payhip_countries: list = field(default_factory=lambda: list(EU_UK))
+    download_days: int = 7
+    max_downloads: int = 10
     fallback_price: float = 3.99
     min_price: float = 2.99
     max_price: float = 9.99
@@ -88,8 +128,11 @@ class Config:
     paypal_fee_percent: float = 3.49
     paypal_fixed_fee: float = 0.49
     max_seasonality: float = 1.6
+    research_min_score: float = 60
+    auto_advance: bool = True
+    max_new_candidates_per_run: int = 15
     research_enabled: bool = True
-    research_min_daily_views: float = 200
+    research_min_daily_views: float = 50
     max_new_products_per_week: int = 3
     research_interval_days: int = 7
     research_contact: str = ""
@@ -114,6 +157,15 @@ class Config:
     @property
     def site_dir(self) -> Path:
         return self.home / "site"
+
+    @property
+    def paypal_env(self) -> str:
+        """Live only with both owner switches; anything else is sandbox."""
+        return "live" if self.payments_mode == "live" and self.go_live else "sandbox"
+
+    @property
+    def store_url(self) -> str:
+        return f"https://{self.pages_project}.pages.dev" if self.pages_project else ""
 
     @property
     def lock_path(self) -> Path:
@@ -153,6 +205,7 @@ def load(home: Path | None = None) -> Config:
     site = raw.get("site", {})
     research = raw.get("research", {})
     pricing_cfg = raw.get("pricing", {})
+    payments = raw.get("payments", {})
     return Config(
         home=home,
         llm_base_url=llm.get("base_url", "http://127.0.0.1:11434"),
@@ -162,6 +215,12 @@ def load(home: Path | None = None) -> Config:
         currency=store.get("currency", "USD"),
         default_price=float(store.get("default_price", 0)),
         pages_project=site.get("pages_project", ""),
+        auto_publish=bool(site.get("auto_publish", False)),
+        payments_mode=str(payments.get("mode", "sandbox")).strip().lower(),
+        go_live=payments.get("go_live", False) is True,
+        route_to_payhip_countries=[str(c).upper() for c in payments.get("route_to_payhip_countries", EU_UK)],
+        download_days=int(payments.get("download_days", 7)),
+        max_downloads=int(payments.get("max_downloads", 10)),
         fallback_price=float(pricing_cfg.get("fallback_price", 3.99)),
         min_price=float(pricing_cfg.get("min_price", 2.99)),
         max_price=float(pricing_cfg.get("max_price", 9.99)),
@@ -169,8 +228,11 @@ def load(home: Path | None = None) -> Config:
         paypal_fee_percent=float(pricing_cfg.get("paypal_fee_percent", 3.49)),
         paypal_fixed_fee=float(pricing_cfg.get("paypal_fixed_fee", 0.49)),
         max_seasonality=float(research.get("max_seasonality", 1.6)),
+        research_min_score=float(research.get("min_score", 60)),
+        auto_advance=bool(research.get("auto_advance", True)),
+        max_new_candidates_per_run=int(research.get("max_new_candidates_per_run", 15)),
         research_enabled=bool(research.get("enabled", True)),
-        research_min_daily_views=float(research.get("min_daily_views", 200)),
+        research_min_daily_views=float(research.get("min_daily_views", 50)),
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
         research_interval_days=int(research.get("interval_days", 7)),
         research_contact=str(research.get("contact", "")),

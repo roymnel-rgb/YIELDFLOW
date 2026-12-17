@@ -57,6 +57,74 @@ CREATE TABLE IF NOT EXISTS competitor_prices (
     observed_at TEXT NOT NULL
 );
 
+-- Market research: one row per discovered opportunity (deduplicated by key).
+CREATE TABLE IF NOT EXISTS opportunities (
+    id TEXT PRIMARY KEY,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    query TEXT NOT NULL,
+    article TEXT NOT NULL,
+    problem TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    problem_basis TEXT NOT NULL,       -- curated | template (both are hypotheses, not evidence)
+    product_type TEXT NOT NULL,
+    sections_hint_json TEXT NOT NULL DEFAULT '[]',
+    origin TEXT NOT NULL,              -- seed | related:<opportunity id>
+    status TEXT NOT NULL,              -- new | evaluated | qualified | rejected | queued | error
+    score REAL,
+    confidence TEXT,
+    evaluation_json TEXT,
+    expanded INTEGER NOT NULL DEFAULT 0,
+    first_seen TEXT NOT NULL,
+    last_evaluated TEXT,
+    advanced_at TEXT
+);
+
+-- Every piece of evidence, with source URL, retrieval time and confidence.
+CREATE TABLE IF NOT EXISTS opportunity_evidence (
+    id INTEGER PRIMARY KEY,
+    opportunity_id TEXT NOT NULL,
+    run_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,                -- observed | estimate
+    metric TEXT NOT NULL,
+    value REAL,
+    detail TEXT NOT NULL,
+    url TEXT,
+    retrieved_at TEXT,
+    confidence TEXT
+);
+
+-- Copy of the store's transaction ledger, synced from the always-on store
+-- (yieldflow sales --sync). Only real PayPal/Payhip transactions; sandbox
+-- (test-money) rows are kept but never counted as earnings.
+CREATE TABLE IF NOT EXISTS sales (
+    store_sale_id INTEGER PRIMARY KEY,   -- id in the store database
+    channel TEXT NOT NULL,               -- paypal | payhip
+    external_id TEXT NOT NULL,           -- PayPal capture id / Payhip transaction id
+    order_id TEXT,
+    product_id TEXT,
+    gross_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    fee_cents INTEGER,                   -- as reported by the platform
+    net_cents INTEGER,
+    refunded_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    buyer_country TEXT,
+    env TEXT NOT NULL,                   -- sandbox | live
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    synced_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sale_events (
+    store_event_id INTEGER PRIMARY KEY,
+    store_sale_id INTEGER,
+    kind TEXT NOT NULL,
+    detail TEXT,
+    at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,
@@ -78,12 +146,21 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=FULL")  # durability over speed: laptop may lose power
     conn.executescript(SCHEMA)
+    _add_columns(conn, "products", {"store_published_at": "TEXT", "store_files_hash": "TEXT", "store_synced": "TEXT"})
     conn.execute(
         "INSERT OR IGNORE INTO control (id, paused, reason, changed_at) VALUES (1, 0, NULL, ?)",
         (now(),),
     )
     conn.commit()
     return conn
+
+
+def _add_columns(conn: sqlite3.Connection, table: str, cols: dict[str, str]) -> None:
+    """Additive migration for databases created by an older version."""
+    have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    for name, decl in cols.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
 
 
 def log_event(conn: sqlite3.Connection, product_id: str | None, kind: str, message: str = "") -> None:
