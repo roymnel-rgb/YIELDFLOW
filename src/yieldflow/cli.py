@@ -293,6 +293,32 @@ def cmd_sales(args):
         print(store.format_report(store.report(conn, "sandbox")))
 
 
+def cmd_payhip(args):
+    from .publishing import payhip_browser as pb
+
+    cfg, conn = _ctx()
+    try:
+        if args.action == "signin":
+            pb.sign_in_only(cfg)
+            return
+        results = pb.upload_queue(conn, cfg, ids=args.ids or None, mode="auto" if args.auto else "review")
+    except pb.PayhipHelperError as exc:
+        sys.exit(str(exc))
+    if not results:
+        print("Nothing waiting for Payhip.")
+    for r in results:
+        line = f"{r.product_id}: {r.status}"
+        if r.url:
+            line += f" -> {r.url}"
+        if r.detail:
+            line += f"\n  {r.detail}"
+        if r.screenshot:
+            line += f"\n  screenshot: {r.screenshot}"
+        print(line)
+    if any(r.status == "failed" for r in results):
+        print("Payhip's page may have changed. The manual steps in each product's PUBLISH-ON-PAYHIP.md still work.")
+
+
 def cmd_deploy(args):
     cfg, conn = _ctx()
     pipeline.rebuild_site(conn, cfg)
@@ -356,6 +382,11 @@ def main(argv=None):
     s.add_argument("--sync", action="store_true", help="fetch the latest transactions from your store first")
     s.add_argument("--test", action="store_true", help="also show PayPal sandbox (test money) transactions")
     s.set_defaults(func=cmd_sales)
+    s = sub.add_parser("payhip", help="Payhip upload helper: signin | upload [ID...] [--auto]")
+    s.add_argument("action", choices=["signin", "upload"])
+    s.add_argument("ids", nargs="*")
+    s.add_argument("--auto", action="store_true", help="also click Add Product (default: you check and click it)")
+    s.set_defaults(func=cmd_payhip)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

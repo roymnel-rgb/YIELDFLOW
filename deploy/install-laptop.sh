@@ -16,6 +16,15 @@ python3 -m venv "$VENV"
 "$VENV/bin/pip" install "$REPO_DIR"
 "$VENV/bin/yieldflow" init
 
+# Payhip upload helper (free, Apache 2.0): a browser YieldFlow can fill in
+# Payhip's product form with. About 150 MB, downloaded once. Optional: if this
+# fails, the manual Payhip steps still work.
+if "$VENV/bin/pip" install "$REPO_DIR[payhip]" >/dev/null && "$VENV/bin/python" -m playwright install chromium; then
+  echo "Payhip upload helper ready (first time: yieldflow payhip signin)."
+else
+  echo "NOTE: the Payhip upload helper could not be installed; the manual Payhip steps still work."
+fi
+
 # Local AI model (free, runs on this laptop), as set in ~/yieldflow-data/config.toml.
 MODEL="$("$VENV/bin/python" -c 'from yieldflow import config; print(config.load().llm_model)')"
 if command -v ollama >/dev/null 2>&1 && curl -fsS -m 5 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then

@@ -14,6 +14,7 @@ Every input that ends up in a product, or that the product pipeline depends on, 
 |Qwen2.5-7B-Instruct (previous default, still installed) | Product text | Apache 2.0 | Yes |
 |Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
 |wrangler | Deploying the storefront and store to Cloudflare Pages; local runtime for tests | MIT / Apache 2.0 | Yes |
+|Playwright (Python) + Chromium | Payhip upload helper on the owner's laptop | Apache 2.0 (Playwright), BSD-style (Chromium) | Yes |
 |PayPal JavaScript SDK (loaded from paypal.com) | PayPal checkout buttons on the storefront | PayPal developer and user agreements | Official integration |
 |PayPal REST APIs (Orders v2, Webhooks v1) | Server-side payment capture and webhook verification | PayPal developer agreement | Official integration |
 |Cloudflare Pages, D1, Workers KV (free plan) | Hosting the store, database and product files | Cloudflare terms (free plan, no card) | Yes |
