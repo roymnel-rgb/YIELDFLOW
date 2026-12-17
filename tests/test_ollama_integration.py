@@ -73,7 +73,9 @@ def test_grounded_analysis_on_sample_signals(llm):
         {"id": 2, "brief_id": "test-topic-b", "detail": "TEST INPUT: article B averaged 20 views/day; seasonality 4.0"},
     ]
     out = ai_tasks.analyse_demand(llm, signals)
-    assert out["ranking"][0]["topic"] == "test-topic-a"
+    top = out["ranking"][0]
+    # The model may reformat the name ("Test Topic A"); the cited signal is what counts.
+    assert top["signal_ids"] == [1] or top["topic"].lower().replace(" ", "-") == "test-topic-a"
     assert ai_tasks.check_grounded(out, signals) == []
 
 
