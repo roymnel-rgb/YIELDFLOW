@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+payhip = ["playwright>=1.40"]   # Apache 2.0: Payhip upload helper (owner's laptop only)
 
 [project.scripts]
 yieldflow = "yieldflow.cli:main"
@@ -24,7 +25,7 @@ yieldflow = "yieldflow.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-yieldflow = ["research/seeds.toml", "storeworker/*.js", "storeworker/schema.sql", "storeworker/package.json"]
+yieldflow = ["research/seeds.toml", "storeworker/*.js", "storeworker/schema.sql", "storeworker/package.json", "publishing/payhip_selectors.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

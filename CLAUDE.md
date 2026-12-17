@@ -96,8 +96,13 @@ YieldFlow must eventually be capable of:
    replace underperformers, learn from real results.
 6. **Publishing:** Payhip's API cannot create products, so YieldFlow builds an
    automated **listing-preparation queue** (files, title, description, price,
-   cover, promo material) for a quick manual publish. Never automate the Payhip
-   dashboard with a headless browser or session cookies.
+   cover, promo material). **Owner change, 2026-12-17:** the owner asked for
+   browser automation of the Payhip upload. Payhip's terms (last updated
+   2018-02-19) have no clause against automated access. The helper
+   (`publishing/payhip_browser.py`, `docs/PAYHIP_HELPER.md`) runs only on the
+   owner's laptop in a visible browser that he signed into himself. It never
+   handles his password, never solves CAPTCHAs, and by default leaves the final
+   click to him. Never run it from the cloud or with copied session cookies.
 7. **Checkout and delivery:** Payhip, via its official embed buttons
    (`payhip.js`) on the YieldFlow storefront.
 7b. **Own store (owner request, 2026-12-16, Phase 3):** YieldFlow also runs

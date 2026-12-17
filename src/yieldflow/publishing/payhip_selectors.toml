@@ -1,0 +1,38 @@
+# How the Payhip upload helper finds things on Payhip's pages.
+#
+# Payhip does not document its dashboard's page structure, so these are based
+# on the labels in Payhip's help article "Add Digital Products"
+# (help.payhip.com/article/59, checked 2026-12-17) and must be confirmed on a
+# real account. If Payhip changes a label, copy this file to
+# ~/yieldflow-data/payhip-selectors.toml and edit only what changed: values
+# there override these.
+#
+# Each entry is a Playwright locator: "role=button[name='...']", "text=...",
+# "label=..." (form field by its label) or a CSS selector.
+
+base_url = "https://payhip.com"
+# Any of these in the address bar means the owner is signed in.
+signed_in_url_patterns = ["/dashboard", "/products", "/product/"]
+# Any of these in the address bar means Payhip wants the owner to sign in.
+sign_in_url_patterns = ["/auth/login", "/login", "/signin"]
+
+products_url = "https://payhip.com/products"
+add_new_product = "text=Add new product"
+digital_product = "text=Digital Product"
+
+# File inputs are usually hidden behind buttons; the helper sets files on the
+# underlying <input type=file> directly (no clicking through a file dialog).
+product_files_input = "input[type=file]"
+product_files_index = 0
+cover_image_input = "input[type=file][accept*='image']"
+cover_image_index = 0
+
+title = "label=Title"
+price = "label=Price"
+# The description is a rich-text editor (contenteditable), not a plain field.
+description = "[contenteditable='true']"
+
+add_product_button = "role=button[name='Add Product']"
+
+# After saving, the product's public link appears somewhere on the page.
+product_link_regex = "https://payhip\\.com/b/[A-Za-z0-9]{3,12}"
