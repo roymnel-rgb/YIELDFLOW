@@ -14,8 +14,10 @@ Every input that ends up in a product, or that the product pipeline depends on, 
 |Qwen2.5-7B-Instruct (previous default, still installed) | Product text | Apache 2.0 | Yes |
 |Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
 |wrangler | Deploying the storefront and store to Cloudflare Pages; local runtime for tests | MIT / Apache 2.0 | Yes |
+|Playwright (Python) + Chromium | Payhip upload helper on the owner's laptop | Apache 2.0 (Playwright), BSD-style (Chromium) | Yes |
 |PayPal JavaScript SDK (loaded from paypal.com) | PayPal checkout buttons on the storefront | PayPal developer and user agreements | Official integration |
 |PayPal REST APIs (Orders v2, Webhooks v1) | Server-side payment capture and webhook verification | PayPal developer agreement | Official integration |
+|Bluesky AT Protocol API (bsky.social) | Free promotional posts from the owner's labelled bot account | Bluesky terms of service and community guidelines | Official API |
 |Cloudflare Pages, D1, Workers KV (free plan) | Hosting the store, database and product files | Cloudflare terms (free plan, no card) | Yes |
 
 If you change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B, Gemma 1-3, Llama) use licences with extra conditions. Never pick an Ollama `-cloud` model: YieldFlow refuses them.

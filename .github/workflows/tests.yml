@@ -31,7 +31,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: node --test tests/store/*.test.mjs
-      - run: pip install -e '.[dev]'
+      - run: pip install -e '.[dev,payhip]'
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest -q tests/test_payhip_helper.py
       - run: pytest -q tests/test_store_e2e.py
         env:
           YIELDFLOW_E2E: "1"

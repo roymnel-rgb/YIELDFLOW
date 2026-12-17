@@ -55,6 +55,10 @@ account_id = "paste here"
 [payhip]
 api_key = "paste here"       # optional (step 1)
 
+[bluesky]                    # optional (free promotion, see below)
+handle = "yourshop.bsky.social"
+app_password = "paste here"  # an app password, never your main password
+
 # [store] admin_token is added automatically by `yieldflow store setup`.
 ```
 
@@ -62,7 +66,8 @@ api_key = "paste here"       # optional (step 1)
 
 6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Type `yieldflow status` to see what's ready.
    - **Your own store:** `yieldflow store publish <product>` puts a product on sale there and uploads it automatically. To let YieldFlow do this without asking, set `auto_publish = true` under `[site]` in `config.toml`.
-   - **Payhip** (for EU and UK buyers and Payhip's marketplace): open the product's `PUBLISH-ON-PAYHIP.md` in `~/yieldflow-data/listing-queue/` and follow its steps. Then run the `yieldflow mark-published <product> https://payhip.com/b/XXXX` line it gives you. Payhip can't accept products automatically, so this is the one manual step.
+   - **Payhip** (for EU and UK buyers and Payhip's marketplace): run `yieldflow payhip upload`. A browser window opens. The first time, sign in to Payhip yourself (YieldFlow never sees your password, and the window remembers you afterwards). YieldFlow then fills in each waiting product: files, title, price, description and cover. Check it and click **Add Product**, and YieldFlow records the link by itself. Once you trust it, `yieldflow payhip upload --auto` clicks Add Product for you too.
+     - If Payhip changes its pages and the helper stops, it says so and saves a screenshot. The manual steps in each product's `PUBLISH-ON-PAYHIP.md` in `~/yieldflow-data/listing-queue/` always work, followed by the `yieldflow mark-published <product> https://payhip.com/b/XXXX` line they give you.
    - Optional, about 30 seconds: the instructions include links to similar products on Etsy and Gumroad. If you see 3 or more comparable prices, type them in (for example `yieldflow comps <product> 4.99 3.50 6.00`). YieldFlow will price yours just below them and update your store's price on the next run.
    - `yieldflow sales --sync` shows sales, PayPal's actual fees, refunds and anything that needs your attention, such as disputes. Test purchases are shown separately with `--test` and never count as earnings.
 
@@ -75,6 +80,8 @@ api_key = "paste here"       # optional (step 1)
    - PayPal's US fee is about **3.49% + $0.49 per sale**, with no monthly fee. If a buyer opens a dispute, PayPal charges **$15**. YieldFlow flags disputes in `yieldflow sales`, and you answer them in PayPal's Resolution Center.
 
 ## Optional, whenever you like
+
+- **Free promotion on Bluesky (about 5 minutes).** Once products are on sale, YieldFlow can post one a day to a Bluesky account, marked as an automated shop account. Create a free account at **bsky.app**, then go to **Settings → Privacy and security → App passwords**, add one called `YieldFlow` and paste your handle and that app password into `secrets.toml` (see the example above). Never use your main Bluesky password here. Type `yieldflow marketing preview` to see the next post, then set `enabled = true` under `[marketing]` in `config.toml` to let it post by itself. Details: `docs/MARKETING.md`.
 
 - **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
 - **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.

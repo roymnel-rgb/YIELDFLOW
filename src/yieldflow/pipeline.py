@@ -284,4 +284,4 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
     pp = cfg.secrets.get("paypal", {})
     if pp.get(f"{cfg.paypal_env}_client_id"):
         payments = {"client_id": pp[f"{cfg.paypal_env}_client_id"], "env": cfg.paypal_env}
-    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments)
+    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments, cfg.store_url)
