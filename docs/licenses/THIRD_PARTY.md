@@ -1,6 +1,6 @@
-#Third-party components and licences
+# Third-party components and licences
 
-Everyinput that ends up in a product, or that the product pipeline depends on, is listed here with its licence. Commercial use must be permitted.
+Every input that ends up in a product, or that the product pipeline depends on, is listed here with its licence. Commercial use must be permitted.
 
 |Component | Used for | Licence | Commercial use |
 |---|---|---|---|
@@ -9,14 +9,18 @@ Everyinput that ends up in a product, or that the product pipeline depends on, i
 |Helvetica (PDF standard 14 font) | Product PDFs (not embedded) | Built into PDF readers | Yes |
 |DejaVu Sans (system font, if installed) | Cover and promo images | Bitstream Vera / DejaVu licence | Yes |
 |Ollama | Local model runtime | MIT | Yes |
-|Qwen2.5-7B-Instruct (default model) | Product text | Apache 2.0 (verify on the model card before changing models) | Yes |
+|Qwen3.5-4B (default model since 2026-12-16, `qwen3.5:4b`) | Product text and analysis | Apache 2.0 (licence file served by Ollama `/api/show`, and Qwen3.5 Hugging Face model cards, checked 2026-12-16) | Yes |
+|Gemma 4 E4B (documented alternative, `gemma4:e4b`) | Product text | Apache 2.0 (Google, from Gemma 4 onward; earlier Gemma versions use different terms) | Yes |
+|Qwen2.5-7B-Instruct (previous default, still installed) | Product text | Apache 2.0 | Yes |
 |Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
 |wrangler | Deploying the storefront and store to Cloudflare Pages; local runtime for tests | MIT / Apache 2.0 | Yes |
+|Playwright (Python) + Chromium | Payhip upload helper on the owner's laptop | Apache 2.0 (Playwright), BSD-style (Chromium) | Yes |
 |PayPal JavaScript SDK (loaded from paypal.com) | PayPal checkout buttons on the storefront | PayPal developer and user agreements | Official integration |
 |PayPal REST APIs (Orders v2, Webhooks v1) | Server-side payment capture and webhook verification | PayPal developer agreement | Official integration |
+|Bluesky AT Protocol API (bsky.social) | Free promotional posts from the owner's labelled bot account | Bluesky terms of service and community guidelines | Official API |
 |Cloudflare Pages, D1, Workers KV (free plan) | Hosting the store, database and product files | Cloudflare terms (free plan, no card) | Yes |
 
-Ifyou change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B) use a different licence from the 7B model.
+If you change the default model, record its licence here first. Some models (e.g. Qwen2.5-3B, -72B, Gemma 1-3, Llama) use licences with extra conditions. Never pick an Ollama `-cloud` model: YieldFlow refuses them.
 
 ## Data sources
 

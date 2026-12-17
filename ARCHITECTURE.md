@@ -20,7 +20,7 @@ _Updated 2026-12-16 for Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS
         research engine (weekly) ──► opportunities DB      _worker.js  (/api/*, /d/* only)
              ▲ Wikimedia · MediaWiki · Open Library · HN     POST /api/orders ─────► PayPal Orders v2
         briefs/*.toml ──► ingest (evidence required)         POST /api/orders/:id/capture (verified)
-        new ──► generated   Ollama (local)                   GET /d/<token>  ◄── KV: product PDFs
+        new ──► generated   Ollama (local, Qwen3.5-4B)       GET /d/<token>  ◄── KV: product PDFs
             ──► rendered    reportlab PDFs, Pillow images    POST /api/webhooks/paypal ◄── PayPal
             ──► qa_passed / qa_failed                        POST /api/webhooks/payhip ◄── Payhip
             ──► awaiting_publish  listing-queue/<id>/        D1: products, orders, sales ledger,
@@ -40,7 +40,9 @@ _Updated 2026-12-16 for Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS
 | `db.py` | SQLite schema: `control`, `signals`, `products`, `events`. WAL mode with `synchronous=FULL`. |
 | `control.py` | Global pause and resume. |
 | `briefs.py` | Parses and validates briefs. Evidence is required, and a price requires a `price_source`. |
-| `llm.py` | `OllamaClient`, localhost only, JSON mode. `LLM` protocol for swapping the model runtime. |
+| `llm.py` | `OllamaClient`: localhost only, refuses Ollama cloud models, JSON-schema outputs, per-task settings, timeouts, retries with backoff, wait-for-server, model check and auto-download. `LLMUnavailable` pauses a run without failing products. `LLM` protocol for swapping the runtime. |
+| `ai_tasks.py` | Grounded analysis jobs (demand ranking, opportunity verdict, price explanation, ad copy). Numbers must come from the input. |
+| `bench.py` | `yieldflow llm-bench`: measures speed, CPU, RAM, GPU and quality gates on real inputs. |
 | `generator.py` | Prompt and schema validation for product content, with up to 2 corrective retries. The model never produces statistics or demand estimates. |
 | `render/pdf.py` | Checklist PDF in US Letter and A4, standard fonts, atomic write. |
 | `render/images.py` | 1600×1200 cover, 1080² square and 1000×1500 pin. Deterministic artwork, no stock or AI images. |
@@ -59,6 +61,10 @@ _Updated 2026-12-16 for Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS
 | `research/dashboard.py` | Local HTML dashboard of opportunities, evidence and sources. |
 | `pricing.py` | Price decision: override → competitor prices → owner default → fallback. Records the case used. Estimates payout after fees. |
 | `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/comps/reprice/research/opportunities/dashboard/store/sales/deploy-site`. |
+
+## Local AI runtime
+
+Ollama runs as a system service on the laptop, bound to `127.0.0.1:11434`, with `OLLAMA_NO_CLOUD=1`, one model loaded at a time, and starts at boot (`deploy/setup-local-ai.sh`). Default model Qwen 3.5 4B (Apache 2.0). Details and measurements: `docs/LOCAL_AI.md`. YieldFlow never needs Claude or any paid AI service at runtime.
 
 ## Pause, shutdown and resume
 
@@ -102,7 +108,7 @@ Re-check before building each integration.
 
 - **Phase 3, own store and sales ledger:** built (see `docs/PAYMENTS.md`). Next: a first real sandbox purchase once the owner has connected PayPal and Cloudflare.
 - **Phase 4, research engine:** built (see `docs/RESEARCH.md`). Possible later sources, each only if its terms permit: Google Trends (if alpha access is granted), Stack Exchange, Hacker News, YouTube Data API (free quota), Bluesky search, and the site's own Cloudflare Web Analytics. Collectors write to `signals`. Candidate scoring cites signal IDs, and briefs are generated from candidates that clear thresholds.
-- **Phase 5, marketing:** a Bluesky adapter (AT Protocol, account labelled as automated) and a Pinterest adapter (official API after Standard approval). Both are rate-limited and pause-aware. SEO pages are built per product.
+- **Phase 5, marketing:** built (see `docs/MARKETING.md`). `marketing/bluesky.py` (AT Protocol, account self-labelled `bot`) and `marketing.run_marketing` (rate-limited, pause-aware, owner switch, posts recorded in `marketing_posts`), plus SEO tags, sitemap and robots.txt from `storefront.build`. A Pinterest adapter waits on Standard access approval.
 - **Phase 6, learning:** a funnel per product (views → Payhip clicks → sales). Configurable rules decide when to revise or unlist, and winning traits feed back into scoring.
 
 ## Security requirements

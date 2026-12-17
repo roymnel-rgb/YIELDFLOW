@@ -8,6 +8,9 @@ A local-first pipeline for a zero-cost digital product business. It researches d
 - What comes next: [IMPLEMENTATION_ROADMAP.md](IMPLEMENTATION_ROADMAP.md)
 - How market research works and its limits: [docs/RESEARCH.md](docs/RESEARCH.md)
 - Store, PayPal payments, delivery and security: [docs/PAYMENTS.md](docs/PAYMENTS.md)
+- Payhip upload helper: [docs/PAYHIP_HELPER.md](docs/PAYHIP_HELPER.md)
+- Free marketing: [docs/MARKETING.md](docs/MARKETING.md)
+- Local AI (Ollama, model choice, benchmarks): [docs/LOCAL_AI.md](docs/LOCAL_AI.md)
 - Rules for AI development sessions: [CLAUDE.md](CLAUDE.md)
 
 ```bash
@@ -17,4 +20,5 @@ yieldflow run                   # one resumable pass (the timer does this automa
 yieldflow store status          # what your own store still needs, in plain English
 yieldflow sales --sync          # real sales, fees, refunds and disputes
 yieldflow pause / resume        # stops new work; sales and downloads continue
+yieldflow llm-check             # local AI health check (Ollama, model, test answer)
 ```

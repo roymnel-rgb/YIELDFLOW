@@ -50,7 +50,7 @@ class FakeLLM:
         self.calls = 0
         self.unique_titles = unique_titles
 
-    def generate_json(self, prompt, system):
+    def generate_json(self, prompt, system, **kwargs):
         self.calls += 1
         if self.responses:
             r = self.responses.pop(0)

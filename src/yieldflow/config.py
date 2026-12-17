@@ -16,13 +16,16 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
+# Chosen by benchmark on the owner's laptop (docs/LOCAL_AI.md). Apache 2.0.
+DEFAULT_MODEL = "qwen3.5:4b"
+
 DEFAULT_CONFIG = """\
 # YieldFlow configuration. This file lives outside the git repository.
 
 [llm]
 # Local Ollama server. No paid AI APIs are supported, by design.
 base_url = "http://127.0.0.1:11434"
-model = "qwen2.5:7b-instruct"
+model = "%(model)s"
 timeout_seconds = 900
 
 [store]
@@ -94,6 +97,16 @@ route_to_payhip_countries = [
 # Download links last this many days and allow this many downloads.
 download_days = 7
 max_downloads = 10
+
+[marketing]
+# Free organic marketing on Bluesky (official API, account self-labelled as a
+# bot). Posting is public, so it stays off until you switch it on. Only
+# products that can really be bought are promoted (on Payhip, or on your own
+# store once it takes live payments).
+enabled = false
+posts_per_day = 1
+# Promote each product again at most this often.
+repost_days = 30
 """
 
 EU_UK = [
@@ -106,7 +119,7 @@ EU_UK = [
 class Config:
     home: Path
     llm_base_url: str = "http://127.0.0.1:11434"
-    llm_model: str = "qwen2.5:7b-instruct"
+    llm_model: str = DEFAULT_MODEL
     llm_timeout: int = 900
     store_name: str = "YieldFlow Printables"
     currency: str = "USD"
@@ -118,6 +131,9 @@ class Config:
     route_to_payhip_countries: list = field(default_factory=lambda: list(EU_UK))
     download_days: int = 7
     max_downloads: int = 10
+    marketing_enabled: bool = False
+    marketing_posts_per_day: int = 1
+    marketing_repost_days: int = 30
     fallback_price: float = 3.99
     min_price: float = 2.99
     max_price: float = 9.99
@@ -179,7 +195,7 @@ def init_home(home: Path | None = None) -> Path:
         (home / sub).mkdir(parents=True, exist_ok=True)
     cfg = home / "config.toml"
     if not cfg.exists():
-        cfg.write_text(DEFAULT_CONFIG)
+        cfg.write_text(DEFAULT_CONFIG.replace("%(model)s", DEFAULT_MODEL))
     secrets = home / "secrets.toml"
     if not secrets.exists():
         secrets.write_text("# Local secrets. Never commit or share this file.\n")
@@ -206,7 +222,7 @@ def load(home: Path | None = None) -> Config:
     return Config(
         home=home,
         llm_base_url=llm.get("base_url", "http://127.0.0.1:11434"),
-        llm_model=llm.get("model", "qwen2.5:7b-instruct"),
+        llm_model=llm.get("model", DEFAULT_MODEL),
         llm_timeout=int(llm.get("timeout_seconds", 900)),
         store_name=store.get("name", "YieldFlow Printables"),
         currency=store.get("currency", "USD"),
@@ -218,6 +234,9 @@ def load(home: Path | None = None) -> Config:
         route_to_payhip_countries=[str(c).upper() for c in payments.get("route_to_payhip_countries", EU_UK)],
         download_days=int(payments.get("download_days", 7)),
         max_downloads=int(payments.get("max_downloads", 10)),
+        marketing_enabled=raw.get("marketing", {}).get("enabled", False) is True,
+        marketing_posts_per_day=int(raw.get("marketing", {}).get("posts_per_day", 1)),
+        marketing_repost_days=int(raw.get("marketing", {}).get("repost_days", 30)),
         fallback_price=float(pricing_cfg.get("fallback_price", 3.99)),
         min_price=float(pricing_cfg.get("min_price", 2.99)),
         max_price=float(pricing_cfg.get("max_price", 9.99)),

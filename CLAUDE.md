@@ -96,8 +96,13 @@ YieldFlow must eventually be capable of:
    replace underperformers, learn from real results.
 6. **Publishing:** Payhip's API cannot create products, so YieldFlow builds an
    automated **listing-preparation queue** (files, title, description, price,
-   cover, promo material) for a quick manual publish. Never automate the Payhip
-   dashboard with a headless browser or session cookies.
+   cover, promo material). **Owner change, 2026-12-17:** the owner asked for
+   browser automation of the Payhip upload. Payhip's terms (last updated
+   2018-02-19) have no clause against automated access. The helper
+   (`publishing/payhip_browser.py`, `docs/PAYHIP_HELPER.md`) runs only on the
+   owner's laptop in a visible browser that he signed into himself. It never
+   handles his password, never solves CAPTCHAs, and by default leaves the final
+   click to him. Never run it from the cloud or with copied session cookies.
 7. **Checkout and delivery:** Payhip, via its official embed buttons
    (`payhip.js`) on the YieldFlow storefront.
 7b. **Own store (owner request, 2026-12-16, Phase 3):** YieldFlow also runs
@@ -121,6 +126,11 @@ YieldFlow must eventually be capable of:
     account authorisation, legal decisions, security permissions or business
     information only he holds. The priority is a working product on the market
     quickly, not extra configuration.
+
+10b. **Marketing:** Bluesky posting is an owner switch (`[marketing]
+    enabled`, default off) and uses an app password from `secrets.toml`.
+    The account is self-labelled `bot`; it only posts, never replies,
+    follows or DMs. Never promote a sandbox store.
 
 11. **Pricing and topics (owner request):** price products automatically,
     below real competitor prices where known, so they can compete for

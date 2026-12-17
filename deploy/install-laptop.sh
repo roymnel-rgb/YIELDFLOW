@@ -16,15 +16,26 @@ python3 -m venv "$VENV"
 "$VENV/bin/pip" install "$REPO_DIR"
 "$VENV/bin/yieldflow" init
 
-# Local AI model (free, runs on this laptop). About 4.7 GB, downloaded once.
-MODEL="qwen2.5:7b-instruct"
-if command -v ollama >/dev/null 2>&1; then
+# Payhip upload helper (free, Apache 2.0): a browser YieldFlow can fill in
+# Payhip's product form with. About 150 MB, downloaded once. Optional: if this
+# fails, the manual Payhip steps still work.
+if "$VENV/bin/pip" install "$REPO_DIR[payhip]" >/dev/null && "$VENV/bin/python" -m playwright install chromium; then
+  echo "Payhip upload helper ready (first time: yieldflow payhip signin)."
+else
+  echo "NOTE: the Payhip upload helper could not be installed; the manual Payhip steps still work."
+fi
+
+# Local AI model (free, runs on this laptop), as set in ~/yieldflow-data/config.toml.
+MODEL="$("$VENV/bin/python" -c 'from yieldflow import config; print(config.load().llm_model)')"
+if command -v ollama >/dev/null 2>&1 && curl -fsS -m 5 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
   if ! ollama list 2>/dev/null | grep -q "^$MODEL"; then
     echo "Downloading the local AI model ($MODEL)... this can take a while."
     ollama pull "$MODEL"
   fi
 else
-  echo "NOTE: Ollama is not installed. Install it from https://ollama.com/download/linux, then run: ollama pull $MODEL"
+  echo "NOTE: Ollama is not installed or not running. Set it up with:"
+  echo "  sudo $REPO_DIR/deploy/setup-local-ai.sh"
+  echo "(YieldFlow downloads the model $MODEL by itself once Ollama runs.)"
 fi
 
 mkdir -p "$HOME/.config/systemd/user"

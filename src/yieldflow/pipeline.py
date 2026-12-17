@@ -24,7 +24,7 @@ from . import control, generator, pricing, qa, storefront
 from .briefs import Brief, load_dir
 from .config import Config
 from .db import log_event, now
-from .llm import LLM
+from .llm import LLM, LLMUnavailable
 from .publishing.payhip import PayhipManualPublisher
 from .render import images, pdf
 
@@ -240,6 +240,13 @@ def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequeste
             break
         try:
             step(conn, cfg, llm, row)
+        except LLMUnavailable as exc:
+            # Ollama is down or the model is missing: not the product's fault,
+            # so no attempt is used up. The next timer run tries again.
+            with conn:
+                log_event(conn, row["id"], "llm_unavailable", str(exc)[:500])
+            summary["llm_unavailable"] = str(exc)
+            break
         except Exception as exc:  # recorded, retried next pass, failed after MAX_ATTEMPTS
             _fail(conn, row["id"], exc)
         summary["steps"] += 1
@@ -277,4 +284,4 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
     pp = cfg.secrets.get("paypal", {})
     if pp.get(f"{cfg.paypal_env}_client_id"):
         payments = {"client_id": pp[f"{cfg.paypal_env}_client_id"], "env": cfg.paypal_env}
-    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments)
+    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments, cfg.store_url)

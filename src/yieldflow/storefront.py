@@ -105,8 +105,35 @@ def _banner(payments: dict | None) -> str:
     return ""
 
 
-def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None) -> Path:
-    """payments: {"client_id": public PayPal client id, "env": "sandbox"|"live"} once the store is set up."""
+def _seo_head(site_url: str, pid: str, c: dict, price: float, currency: str, img_name: str) -> str:
+    """Open Graph tags (link previews) and schema.org Product data (search
+    results). Only real values: title, description, current price."""
+    if not site_url:
+        return ""
+    page = f"{site_url}/p/{pid}.html"
+    img = f"{site_url}/img/{img_name}"
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": c["title"],
+        "description": c["subtitle"],
+        "image": img,
+        "url": page,
+        "offers": {"@type": "Offer", "price": f"{price:.2f}", "priceCurrency": currency, "availability": "https://schema.org/InStock", "url": page},
+    }
+    ld_json = json.dumps(ld).replace("</", "<\\/")  # cannot close the script tag
+    return (
+        f'<link rel="canonical" href="{escape(page)}">\n'
+        f'<meta property="og:type" content="product"><meta property="og:title" content="{escape(c["title"])}">\n'
+        f'<meta property="og:description" content="{escape(c["subtitle"])}"><meta property="og:image" content="{escape(img)}">\n'
+        f'<meta property="og:url" content="{escape(page)}"><meta name="twitter:card" content="summary_large_image">\n'
+        f'<script type="application/ld+json">{ld_json}</script>\n'
+    )
+
+
+def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None, site_url: str = "") -> Path:
+    """payments: {"client_id": public PayPal client id, "env": "sandbox"|"live"} once the store is set up.
+    site_url: the public address (https://<project>.pages.dev) for link previews and the sitemap."""
     tmp = site_dir.with_name(site_dir.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -127,7 +154,7 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str, 
         desc = "".join(f"<p>{escape(par)}</p>" for par in c["listing"]["description"].split("\n") if par.strip())
         own = bool(p.get("store")) and bool(payments and payments.get("client_id"))
         key = escape(p["payhip_key"]) if p.get("payhip_key") else ""
-        head = (_paypal_head(payments, currency, "../") if own else "") + (payhip_head if key else "")
+        head = (_paypal_head(payments, currency, "../") if own else "") + (payhip_head if key else "") + _seo_head(site_url, pid, c, p["price"], currency, img_name)
         buy = ""
         if own:
             buy += f'<div id="paypal-buttons" data-product="{escape(pid)}"></div><div id="buy-msg" class="msg" hidden></div>'
@@ -164,6 +191,18 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str, 
         PAGE.format(title="Get your download again", meta="Download recovery", root="", store=escape(store_name), body=recover,
                     head='<meta name="robots" content="noindex"><script defer src="recover.js"></script>\n', banner=banner)
     )
+    test_store = bool(banner)
+    if site_url:
+        if test_store:
+            (tmp / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
+        else:
+            urls = [f"{site_url}/"] + [f"{site_url}/p/{p['id']}.html" for p in products]
+            (tmp / "sitemap.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                + "".join(f"  <url><loc>{escape(u)}</loc></url>\n" for u in urls)
+                + "</urlset>\n"
+            )
+            (tmp / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /d/\nDisallow: /api/\nSitemap: {site_url}/sitemap.xml\n")
     (tmp / "store.js").write_text(STORE_JS)
     (tmp / "recover.js").write_text(RECOVER_JS)
     (tmp / "products.json").write_text(json.dumps([{"id": p["id"], "payhip_key": p.get("payhip_key"), "store": bool(p.get("store"))} for p in products], indent=2))

@@ -30,6 +30,11 @@ Wikipedia page-view research writes evidence-backed briefs, up to 3 products a w
 - Prices sit below real competitor prices when known, within 2.99–9.99. Otherwise they use a labelled default. The owner can override any price.
 - Research ranks evergreen topics (steady readership all year) ahead of seasonal ones.
 
+## Phase 2d: Local AI infrastructure ✅ working on the laptop (2026-12-16)
+- Hardware inspected, model benchmarked and chosen (Qwen 3.5 4B, Apache 2.0), resilient local-only client, real integration tests passing.
+- Owner step left: `sudo ./deploy/setup-local-ai.sh` (one official Ollama, boot start, no cloud, NVIDIA driver). Then re-run `yieldflow llm-bench` to measure the GPU.
+- Research thresholds were recalibrated in Phase 4a (50 views/day floor). Next: wire `ai_tasks` (demand ranking, opportunity verdict) into research as a ranking aid, never as evidence.
+
 ## Phase 4a: Market research engine ✅ live-tested (2026-12-16)
 Discovery, deduplication, evidence from 4 permitted free sources (with URLs, timestamps and confidence), a transparent 0–100 score, rejection rules, a dashboard and auto-advance. Details and limitations are in `docs/RESEARCH.md`.
 
@@ -46,10 +51,9 @@ The owner asked for automatic publishing with PayPal and no subscriptions. Payhi
 - Candidate scoring with cited evidence, and auto-generated briefs from qualifying candidates.
 - Pricing tuned from YieldFlow's own sales history once it exists. A free, terms-compliant automated competitor-price source gets added if one appears.
 
-## Phase 5: Free organic marketing
-- SEO page for each product on the storefront.
-- Bluesky posting (labelled automated account) and Pinterest posting after Standard access approval.
-- Uses the promo text and images that are already generated.
+## Phase 5: Free organic marketing ✅ built, offline-tested (2026-12-17)
+- Done: SEO tags, Product JSON-LD, sitemap and robots.txt for the own store; Bluesky posting through the official API (account self-labelled `bot`, app password, 1 post a day, owner switch, off by default). See `docs/MARKETING.md`.
+- Next: first real Bluesky post once the owner adds the account. Pinterest only after Standard access approval.
 
 ## Phase 6: Learning loop
 - Funnel metrics per product. Configurable revise and unlist rules.

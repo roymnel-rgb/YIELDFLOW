@@ -45,6 +45,51 @@ Use 3 to 8 sections with 4 to 12 items each. Each item under 120 characters.
 """
 
 
+def _str() -> dict:
+    return {"type": "string"}
+
+
+# JSON schema passed to Ollama's structured-output mode: the model can only
+# produce this shape. Array sizes are enforced here; string lengths are checked
+# by ``normalise`` (cutting text mid-word inside the decoder reads badly).
+CONTENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": _str(),
+        "subtitle": _str(),
+        "intro": _str(),
+        "sections": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 8,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "heading": _str(),
+                    "items": {"type": "array", "minItems": 4, "maxItems": 12, "items": _str()},
+                },
+                "required": ["heading", "items"],
+            },
+        },
+        "listing": {
+            "type": "object",
+            "properties": {
+                "description": _str(),
+                "bullet_points": {"type": "array", "minItems": 3, "maxItems": 6, "items": _str()},
+                "tags": {"type": "array", "minItems": 3, "maxItems": 10, "items": _str()},
+            },
+            "required": ["description", "bullet_points", "tags"],
+        },
+        "promo": {
+            "type": "object",
+            "properties": {"short_post": _str(), "pin_title": _str(), "pin_description": _str()},
+            "required": ["short_post", "pin_title", "pin_description"],
+        },
+    },
+    "required": ["title", "subtitle", "intro", "sections", "listing", "promo"],
+}
+
+
 class ContentError(ValueError):
     pass
 
@@ -117,7 +162,7 @@ def generate(brief: Brief, llm: LLM, retries: int = 2) -> dict:
     last: Exception | None = None
     for _ in range(retries + 1):
         try:
-            return normalise(llm.generate_json(prompt, SYSTEM))
+            return normalise(llm.generate_json(prompt, SYSTEM, schema=CONTENT_SCHEMA, task="product"))
         except ContentError as exc:
             last = exc
             prompt = build_prompt(brief) + f"\nYour previous answer was rejected: {exc}. Fix it.\n"
