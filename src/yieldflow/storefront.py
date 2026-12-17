@@ -1,8 +1,9 @@
 """Static storefront for Cloudflare Pages (free plan, commercial use allowed).
 
-Only products the owner has marked as published on Payhip appear. Checkout and
-file delivery happen on Payhip through its official embed button, so buyers can
-purchase and download while the laptop is off.
+A product appears once it is published to YieldFlow's own store (PayPal
+checkout and instant download by the store worker) and/or on Payhip (official
+embed button). Both run on always-on hosting, so buyers can purchase and
+download while the laptop is off.
 """
 from __future__ import annotations
 
@@ -16,13 +17,12 @@ PAGE = """<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="{meta}">
-<script type="text/javascript" src="https://payhip.com/payhip.js"></script>
-<link rel="stylesheet" href="{root}style.css">
+{head}<link rel="stylesheet" href="{root}style.css">
 </head><body>
-<header><a class="brand" href="{root}index.html">{store}</a></header>
+{banner}<header><a class="brand" href="{root}index.html">{store}</a></header>
 <main>{body}</main>
 <footer>
-<p>Checkout, payment and instant download are handled securely by Payhip. Payments accepted via PayPal.</p>
+<p>Payments are processed securely by PayPal; we never see your card or bank details. Your download link appears straight after payment. Lost it? <a href="{root}recover.html">Get your download again</a>.</p>
 <p>Products are drafted with the help of a locally run AI model, then checked and formatted before publishing.</p>
 </footer>
 </body></html>
@@ -37,16 +37,84 @@ main{max-width:1040px;margin:0 auto;padding:28px 20px}.grid{display:grid;grid-te
 .buy{display:inline-block;margin:18px 0;padding:12px 22px;background:#2F5D62;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}
 footer{max-width:1040px;margin:40px auto;padding:0 20px;color:#5E6B70;font-size:.9rem}
 .empty{color:#5E6B70}
+.banner{background:#fff4d6;border-bottom:1px solid #e8d48a;padding:10px 24px;font-weight:600}
+#paypal-buttons{max-width:360px;margin:18px 0}.msg{padding:12px 16px;border-radius:8px;background:#eef5f5;margin:12px 0}
+.alt{font-size:.92rem;color:#5E6B70}form.recover label{display:block;margin:10px 0}form.recover input{padding:8px;width:100%;max-width:360px}
+"""
+
+STORE_JS = """
+(function () {
+  var box = document.getElementById("paypal-buttons");
+  if (!box || !window.paypal) return;
+  var pid = box.getAttribute("data-product");
+  var msg = document.getElementById("buy-msg");
+  var claims = {};
+  function show(html) { msg.innerHTML = html; msg.hidden = false; }
+  fetch("/api/products/" + pid).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
+    if (p) { var el = document.getElementById("price"); if (el) el.textContent = p.price + " " + p.currency; }
+  }).catch(function () {});
+  paypal.Buttons({
+    style: { layout: "vertical", label: "buynow" },
+    createOrder: function () {
+      return fetch("/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ product_id: pid }) })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Could not start checkout"); claims[j.id] = j.claim; return j.id; }); });
+    },
+    onApprove: function (data, actions) {
+      return fetch("/api/orders/" + encodeURIComponent(data.orderID) + "/capture", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ claim: claims[data.orderID] }) })
+        .then(function (r) { return r.json().then(function (j) {
+          if (j.download_url) { show('Payment complete. <a href="' + j.download_url + '"><strong>Download your files</strong></a>. Your PayPal order ID is ' + data.orderID + "; keep it to download again later."); window.location.href = j.download_url; return; }
+          if (j.restart) return actions.restart();
+          if (j.region && j.payhip_url) { show(j.error + ' <a href="' + j.payhip_url + '">Continue on Payhip</a>.'); return; }
+          show(j.message || j.error || "Something went wrong.");
+        }); });
+    },
+    onError: function () { show("PayPal checkout could not be completed. You have not been charged. Please try again."); }
+  }).render("#paypal-buttons");
+})();
+"""
+
+RECOVER_JS = """
+(function () {
+  var f = document.getElementById("recover"); var out = document.getElementById("recover-msg");
+  f.addEventListener("submit", function (e) {
+    e.preventDefault();
+    fetch("/api/recover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ order_id: f.order_id.value, email: f.email.value }) })
+      .then(function (r) { return r.json(); }).then(function (j) {
+        out.hidden = false;
+        if (j.download_url) { out.innerHTML = '<a href="' + j.download_url + '"><strong>Download your files</strong></a>'; }
+        else { out.textContent = j.error || "Not found."; }
+      });
+  });
+})();
 """
 
 
-def build(products: list[dict], site_dir: Path, store_name: str, currency: str) -> Path:
+def _paypal_head(payments: dict | None, currency: str, root: str) -> str:
+    if not payments or not payments.get("client_id"):
+        return ""
+    cid = escape(payments["client_id"])
+    return (
+        f'<script src="https://www.paypal.com/sdk/js?client-id={cid}&currency={escape(currency)}&intent=capture&components=buttons"></script>\n'
+        f'<script defer src="{root}store.js"></script>\n'
+    )
+
+
+def _banner(payments: dict | None) -> str:
+    if payments and payments.get("client_id") and payments.get("env") != "live":
+        return '<div class="banner">Test store: payments use the PayPal sandbox, so nothing here is really sold.</div>'
+    return ""
+
+
+def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None) -> Path:
+    """payments: {"client_id": public PayPal client id, "env": "sandbox"|"live"} once the store is set up."""
     tmp = site_dir.with_name(site_dir.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp)
     (tmp / "p").mkdir(parents=True)
     (tmp / "img").mkdir()
     (tmp / "style.css").write_text(CSS)
+    banner = _banner(payments)
+    payhip_head = '<script type="text/javascript" src="https://payhip.com/payhip.js"></script>\n'
 
     cards = []
     for p in products:
@@ -57,16 +125,25 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str) 
         price = f"{p['price']:.2f} {currency}"
         bullets = "".join(f"<li>{escape(b)}</li>" for b in c["listing"]["bullet_points"])
         desc = "".join(f"<p>{escape(par)}</p>" for par in c["listing"]["description"].split("\n") if par.strip())
-        key = escape(p["payhip_key"])
+        own = bool(p.get("store")) and bool(payments and payments.get("client_id"))
+        key = escape(p["payhip_key"]) if p.get("payhip_key") else ""
+        head = (_paypal_head(payments, currency, "../") if own else "") + (payhip_head if key else "")
+        buy = ""
+        if own:
+            buy += f'<div id="paypal-buttons" data-product="{escape(pid)}"></div><div id="buy-msg" class="msg" hidden></div>'
+            if key:
+                buy += f'<p class="alt">Prefer Payhip? <a href="https://payhip.com/b/{key}">Buy on Payhip</a> (buyers in the EU and UK are sent there automatically).</p>'
+        elif key:
+            buy = f'<a href="https://payhip.com/b/{key}" class="payhip-buy-button buy" data-theme="none" data-product="{key}">Buy now</a>'
         body = f"""<article class="product">
 <h1>{escape(c['title'])}</h1><p>{escape(c['subtitle'])}</p>
 <img src="../img/{img_name}" alt="{escape(c['title'])} cover">
-<p class="price">{price}</p>
-<a href="https://payhip.com/b/{key}" class="payhip-buy-button buy" data-theme="none" data-product="{key}">Buy now</a>
+<p class="price" id="price">{price}</p>
+{buy}
 {desc}<h2>What's inside</h2><ul>{bullets}</ul>
-<p>Format: printable PDF, US Letter and A4.</p></article>"""
+<p>Format: printable PDF, US Letter and A4. Instant download after payment.</p></article>"""
         (tmp / "p" / f"{pid}.html").write_text(
-            PAGE.format(title=escape(c["title"]), meta=escape(c["subtitle"]), root="../", store=escape(store_name), body=body)
+            PAGE.format(title=escape(c["title"]), meta=escape(c["subtitle"]), root="../", store=escape(store_name), body=body, head=head, banner=banner)
         )
         cards.append(
             f'<a class="card" href="p/{pid}.html"><img src="img/{img_name}" alt=""><div>'
@@ -75,9 +152,21 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str) 
 
     grid = f'<div class="grid">{"".join(cards)}</div>' if cards else '<p class="empty">New products are on the way.</p>'
     (tmp / "index.html").write_text(
-        PAGE.format(title=escape(store_name), meta=escape(f"Printable checklists from {store_name}"), root="", store=escape(store_name), body=f"<h1>{escape(store_name)}</h1>{grid}")
+        PAGE.format(title=escape(store_name), meta=escape(f"Printable checklists from {store_name}"), root="", store=escape(store_name),
+                    body=f"<h1>{escape(store_name)}</h1>{grid}", head="", banner=banner)
     )
-    (tmp / "products.json").write_text(json.dumps([{"id": p["id"], "payhip_key": p["payhip_key"]} for p in products], indent=2))
+    recover = """<h1>Get your download again</h1>
+<p>Enter the PayPal order ID from your PayPal receipt and the email address of your PayPal account.</p>
+<form id="recover" class="recover"><label>PayPal order ID<br><input name="order_id" required autocomplete="off"></label>
+<label>PayPal email<br><input name="email" type="email" required></label><button class="buy" type="submit">Get my download</button></form>
+<div id="recover-msg" class="msg" hidden></div><p class="alt">Bought on Payhip? Use the link in your Payhip receipt email.</p>"""
+    (tmp / "recover.html").write_text(
+        PAGE.format(title="Get your download again", meta="Download recovery", root="", store=escape(store_name), body=recover,
+                    head='<meta name="robots" content="noindex"><script defer src="recover.js"></script>\n', banner=banner)
+    )
+    (tmp / "store.js").write_text(STORE_JS)
+    (tmp / "recover.js").write_text(RECOVER_JS)
+    (tmp / "products.json").write_text(json.dumps([{"id": p["id"], "payhip_key": p.get("payhip_key"), "store": bool(p.get("store"))} for p in products], indent=2))
     if site_dir.exists():
         shutil.rmtree(site_dir)
     tmp.rename(site_dir)

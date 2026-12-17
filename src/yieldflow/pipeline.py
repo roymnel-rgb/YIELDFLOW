@@ -269,7 +269,12 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
                 "content": json.loads(r["content_json"]),
                 "price": r["price"],
                 "payhip_key": r["payhip_key"],
+                "store": r["store_published_at"] is not None,
                 "cover_path": _files(cfg, r["id"])["cover"],
             }
         )
-    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency)
+    payments = None
+    pp = cfg.secrets.get("paypal", {})
+    if pp.get(f"{cfg.paypal_env}_client_id"):
+        payments = {"client_id": pp[f"{cfg.paypal_env}_client_id"], "env": cfg.paypal_env}
+    return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments)
