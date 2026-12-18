@@ -41,6 +41,8 @@ fi
 mkdir -p "$HOME/.config/systemd/user"
 cp "$REPO_DIR/deploy/systemd/yieldflow.service" "$REPO_DIR/deploy/systemd/yieldflow.timer" "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
+# Lets approved Payhip uploads open YieldFlow's browser window from the timer.
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY 2>/dev/null || true
 systemctl --user enable --now yieldflow.timer
 
 mkdir -p "$HOME/.local/bin"
@@ -48,3 +50,5 @@ ln -sf "$VENV/bin/yieldflow" "$HOME/.local/bin/yieldflow"
 echo
 echo "Installed. Try:  yieldflow status"
 echo "YieldFlow will now research, create and price products by itself. Check progress with: yieldflow status"
+echo "Controls: yieldflow start | pause | resume | stop.  Dashboard: yieldflow ops --open"
+echo "Nothing is published until you approve it: yieldflow listings, then yieldflow approve <product>"

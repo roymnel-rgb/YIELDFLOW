@@ -264,6 +264,10 @@ test("admin API requires the token and validates input", async () => {
   assert.equal(bad.status, 400);
   const notPdf = await t.adminCall("PUT", "/api/admin/files/x-1/x.pdf", { body: new TextEncoder().encode("hello") });
   assert.equal(notPdf.status, 400);
+  const notZip = await t.adminCall("PUT", "/api/admin/files/x-1/x.zip", { body: PDF_BYTES });
+  assert.equal(notZip.status, 400);
+  const zip = await t.adminCall("PUT", "/api/admin/files/x-1/x-editable.zip", { body: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]) });
+  assert.equal(zip.status, 200);
   const price = await t.adminCall("PUT", "/api/admin/products/x-1", { body: { title: "X", price: "-1", currency: "USD" } });
   assert.equal(price.status, 400);
 });

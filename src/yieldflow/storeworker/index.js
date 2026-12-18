@@ -18,7 +18,10 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024; // Workers KV value limit
 const MAX_GRANTS_PER_SALE = 5;
 const MAX_RECOVER_ATTEMPTS = 10;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
-const FILE_RE = /^[a-z0-9][a-z0-9._-]{0,120}\.pdf$/;
+const FILE_RE = /^[a-z0-9][a-z0-9._-]{0,120}\.(pdf|zip)$/;
+// Only these file types are sold; each must start with its format's magic bytes.
+const FILE_TYPES = { pdf: { type: "application/pdf", magic: [0x25, 0x50, 0x44, 0x46, 0x2d] }, zip: { type: "application/zip", magic: [0x50, 0x4b, 0x03, 0x04] } };
+const fileType = (name) => FILE_TYPES[String(name).split(".").pop()];
 
 export default {
   fetch(request, env, ctx) {
@@ -262,7 +265,7 @@ async function downloadFile(ctx, token, index) {
   if (!obj) return html(page("File missing", "<p>Sorry, that file is temporarily unavailable. Please try again later.</p>"), 404);
   return new Response(obj, {
     headers: {
-      "content-type": "application/pdf",
+      "content-type": (fileType(file.name) || FILE_TYPES.pdf).type,
       "content-disposition": `attachment; filename="${file.name}"`,
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
@@ -477,8 +480,8 @@ async function admin(ctx, request, sub, url) {
     if (!ID_RE.test(r[1]) || !FILE_RE.test(r[2])) throw new HttpError(400, "bad file path");
     const data = await request.arrayBuffer();
     if (data.byteLength === 0 || data.byteLength > MAX_FILE_BYTES) throw new HttpError(413, "file must be 1 byte to 25 MiB");
-    const head = new TextDecoder().decode(new Uint8Array(data.slice(0, 5)));
-    if (head !== "%PDF-") throw new HttpError(400, "only PDF files are accepted");
+    const head = new Uint8Array(data.slice(0, 5));
+    if (!fileType(r[2]).magic.every((b, i) => head[i] === b)) throw new HttpError(400, "only real PDF or ZIP files are accepted");
     await ctx.env.FILES.put(`file/${r[1]}/${r[2]}`, data);
     return json({ ok: true, bytes: data.byteLength });
   }

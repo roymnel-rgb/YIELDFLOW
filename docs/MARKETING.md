@@ -52,3 +52,20 @@ product with neither is never posted. A sandbox test store is never promoted.
 
 Every post is recorded in the `marketing_posts` table and the event log. The
 global pause flag stops posting.
+
+## Metricool (posting plan file)
+
+_Added 2026-12-18 at the owner's request. Code: `src/yieldflow/marketing/metricool.py`._
+
+What Metricool allows (checked 2026-12-18):
+- Its API is only on the paid Advanced and Custom plans ([Plans, add-ons and API access](https://help.metricool.com/plans-add-ons-and-api-access-explained-xux1u)).
+- Its [terms](https://metricool.com/legal-terms) (section 2.8) say integration is done only through the API or iFrame, and 6.4 bans scraping. So YieldFlow does not drive Metricool's website with a browser.
+- The Free plan schedules up to 20 posts a month and the planner can import a CSV ([How to schedule posts in batch with a CSV file](https://help.metricool.com/how-to-schedule-posts-in-batch-with-a-csv-file-3zwxj)). Metricool's MCP connector works on Free too, but only from AI apps such as Claude, which would make YieldFlow depend on Claude.
+
+So YieldFlow writes `~/yieldflow-data/metricool/metricool-posts-<date>.csv` every 25 days (job `metricool_export`, or `yieldflow metricool` now). The owner uploads it. Until then nothing is posted, and posts are drafts by default.
+
+Limits: at most one post a day, at most `posts_per_month` (default 12, capped at 20), and each product at most once every `[marketing] repost_days` counting Bluesky and Metricool together. Only products with a real buy link are included, never a sandbox store. Images: the own store's cover URL once the store is live, otherwise none. Columns follow Metricool's template annex; if `~/yieldflow-data/metricool-template.csv` exists, its exact header row is used. Exported rows are kept in `scheduled_posts` with status `exported` (they are not proof of posting).
+
+## Advertising
+
+YieldFlow never buys advertising. There is no paid-ads code, and the browser engine blocks advertising, boosting and billing pages on every site (`docs/BROWSER_AUTOMATION.md`).

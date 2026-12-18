@@ -6,6 +6,8 @@ Every input that ends up in a product, or that the product pipeline depends on, 
 |---|---|---|---|
 |reportlab | PDF rendering | BSD | Yes |
 |Pillow | Cover and promo images | MIT-CMU (HPND) | Yes |
+|python-docx (+ lxml) | Editable Word (DOCX) products | MIT (python-docx), BSD (lxml) | Yes |
+|openpyxl | Excel (XLSX) tracker products | MIT | Yes |
 |Helvetica (PDF standard 14 font) | Product PDFs (not embedded) | Built into PDF readers | Yes |
 |DejaVu Sans (system font, if installed) | Cover and promo images | Bitstream Vera / DejaVu licence | Yes |
 |Ollama | Local model runtime | MIT | Yes |
@@ -14,7 +16,7 @@ Every input that ends up in a product, or that the product pipeline depends on, 
 |Qwen2.5-7B-Instruct (previous default, still installed) | Product text | Apache 2.0 | Yes |
 |Payhip `payhip.js` embed | Buy buttons on storefront | Payhip terms of service | Official integration |
 |wrangler | Deploying the storefront and store to Cloudflare Pages; local runtime for tests | MIT / Apache 2.0 | Yes |
-|Playwright (Python) + Chromium | Payhip upload helper on the owner's laptop | Apache 2.0 (Playwright), BSD-style (Chromium) | Yes |
+|Playwright (Python) + Chromium | Browser engine and Payhip upload helper on the owner's laptop | Apache 2.0 (Playwright), BSD-style (Chromium) | Yes |
 |PayPal JavaScript SDK (loaded from paypal.com) | PayPal checkout buttons on the storefront | PayPal developer and user agreements | Official integration |
 |PayPal REST APIs (Orders v2, Webhooks v1) | Server-side payment capture and webhook verification | PayPal developer agreement | Official integration |
 |Bluesky AT Protocol API (bsky.social) | Free promotional posts from the owner's labelled bot account | Bluesky terms of service and community guidelines | Official API |

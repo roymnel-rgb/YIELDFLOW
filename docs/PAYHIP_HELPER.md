@@ -8,10 +8,11 @@ Payhip's public API manages only coupons and licence keys ([API reference](https
 
 ## What it does
 
-`yieldflow payhip upload [product ...] [--auto]`
+`yieldflow payhip upload [product ...] [--auto]` by hand, or automatically after `yieldflow approve <product>` (the publish job uses auto mode, because the approval is the owner's check).
 
-1. It opens a **visible** Chromium window with its own profile at `~/yieldflow-data/payhip-browser/` (mode 700).
-2. If Payhip asks for a sign-in, the helper waits up to 10 minutes for the owner to sign in by hand. It never types, stores or reads a password, and never solves a CAPTCHA or bot check.
+1. It opens a **visible** Chromium window with YieldFlow's profile at `~/yieldflow-data/browser-profile/` (mode 700; the older `payhip-browser/` folder is adopted automatically), through the guarded engine described in `docs/BROWSER_AUTOMATION.md`.
+2. If Payhip asks for a sign-in, a CAPTCHA or a 2-step code, the helper notifies the owner and waits up to 10 minutes. It never types, stores or reads a password, and never solves a CAPTCHA or bot check. If nobody comes, the publish job waits in "needs you".
+2b. Before adding a product it checks the owner's Payhip product list. If a product with the same title is already there, it stops and asks the owner instead of adding a duplicate.
 3. For each product waiting for Payhip, it goes to Products → Add new product → Digital Product, attaches the two PDFs and the cover, and fills in the title, price and description from the listing package.
 4. **Review mode (default):** the owner checks the form and clicks Add Product. **`--auto`:** the helper clicks it.
 5. It reads the new `https://payhip.com/b/...` link from the page and calls `mark_published()`, so the storefront, the store's EU/UK routing and the reports pick it up.

@@ -55,6 +55,16 @@ The owner asked for automatic publishing with PayPal and no subscriptions. Payhi
 - Done: SEO tags, Product JSON-LD, sitemap and robots.txt for the own store; Bluesky posting through the official API (account self-labelled `bot`, app password, 1 post a day, owner switch, off by default). See `docs/MARKETING.md`.
 - Next: first real Bluesky post once the owner adds the account. Pinterest only after Standard access approval.
 
+## Phase 6a: Autonomous operation and browser automation ✅ built, offline-tested (2026-12-18)
+Owner request of 2026-12-18. Audit found the store, PayPal checkout, delivery, research, local AI, Payhip helper and Bluesky in place, so they were kept and built on. Built in this order, each with tests:
+1. Operations core: persistent job queue, retries with back-off and limits, crash recovery, START / PAUSE / RESUME / STOP (`docs/OPERATIONS.md`).
+2. Browser engine: Playwright (chosen over Claude in Chrome: free, runs without Claude), private profile, human-check hand-off, money/ads page block, prompt-injection-proof design (`docs/BROWSER_AUTOMATION.md`). Payhip helper moved onto it.
+3. Publishing: approval queue, marketplace adapter registry (own store, Payhip), duplicate guards, live-page verification.
+4. Product formats: DOCX, XLSX, CSV and ZIP next to the PDFs, with functionality and originality checks.
+5. Marketing: Metricool CSV posting plan within the Free plan (API is paid; terms forbid other integration).
+6. Operations dashboard.
+- **Next (needs the owner):** sign in once with `yieldflow payhip signin`, approve the first product and watch its upload; confirm `payhip_selectors.toml` labels. Optionally enable Metricool and import the first file.
+
 ## Phase 6: Learning loop
 - Funnel metrics per product. Configurable revise and unlist rules.
 - More product types (spreadsheet templates, planners) chosen by real performance.

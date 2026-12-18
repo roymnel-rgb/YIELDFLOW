@@ -108,7 +108,7 @@ def test_auto_mode_fills_everything_saves_and_records_link(cfg, conn):
     assert results[0].url == "https://payhip.com/b/TeSt1"
     assert fake.saved["title"] == "Moving House Checklist"
     assert fake.saved["price"] == "4.00"
-    assert fake.saved["files"] == "moving-house-a4.pdf,moving-house-us-letter.pdf"
+    assert fake.saved["files"] == "moving-house-a4.pdf,moving-house-editable-bundle.zip,moving-house-us-letter.pdf"
     assert fake.saved["cover"] == "1"
     assert "printable moving house checklist" in fake.saved["desc"]
     row = conn.execute("SELECT stage, payhip_url, payhip_key FROM products WHERE id = ?", (pid,)).fetchone()
@@ -170,3 +170,31 @@ def test_selector_override_file_fixes_a_renamed_button(cfg, conn):
     finally:
         up.__exit__(None, None, None)
     assert results[0].status == "uploaded"
+
+
+def test_duplicate_title_on_payhip_is_not_added_again(cfg, conn):
+    pid = _queued(cfg, conn)
+    fake = FakePayhip()
+    global PRODUCTS
+    listed = PRODUCTS.replace("</body>", "<ul><li>Moving House Checklist</li></ul></body>")
+    original, PRODUCTS = PRODUCTS, listed
+    up = _uploader(cfg, fake)
+    try:
+        results = pb.upload_queue(conn, cfg, uploader=up)
+    finally:
+        up.__exit__(None, None, None)
+        PRODUCTS = original
+    assert results[0].status == "duplicate"
+    assert fake.saved is None
+    assert conn.execute("SELECT stage FROM products WHERE id = ?", (pid,)).fetchone()["stage"] == "awaiting_publish"
+
+
+def test_payout_pages_are_blocked_on_payhip(cfg, conn):
+    fake = FakePayhip()
+    up = _uploader(cfg, fake)
+    try:
+        page = up.page()
+        with pytest.raises(Exception):
+            up._engine.goto(page, "https://payhip.com/settings/payouts")
+    finally:
+        up.__exit__(None, None, None)

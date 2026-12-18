@@ -3,8 +3,10 @@
 Payhip's public API (checked 2026-12-16) only covers coupons and licence keys,
 so products cannot be created programmatically. Instead, every QA-passed
 product gets a self-contained folder with the files, images and copy-paste
-text needed for a ~2 minute manual publish. YieldFlow never automates the
-Payhip dashboard with a headless browser or session cookies.
+text needed for a ~2 minute manual publish. Since 2026-12-17 the owner's
+upload helper (payhip_browser.py) can fill Payhip's form from this folder in
+a visible browser he signed into himself; never headless in production and
+never with copied session cookies.
 """
 from __future__ import annotations
 
@@ -41,8 +43,9 @@ class PayhipManualPublisher:
             shutil.rmtree(tmp)
         (tmp / "upload-these-files").mkdir(parents=True)
         (tmp / "images").mkdir()
-        for key in ("pdf_letter", "pdf_a4"):
-            shutil.copy2(files[key], tmp / "upload-these-files" / Path(files[key]).name)
+        for key in ("pdf_letter", "pdf_a4", "zip"):
+            if key in files and Path(files[key]).is_file():
+                shutil.copy2(files[key], tmp / "upload-these-files" / Path(files[key]).name)
         shutil.copy2(files["cover"], tmp / "images" / "cover-1600x1200.png")
         shutil.copy2(files["square"], tmp / "images" / "promo-square-1080.png")
         shutil.copy2(files["pin"], tmp / "images" / "promo-pin-1000x1500.png")
@@ -50,7 +53,11 @@ class PayhipManualPublisher:
         listing = content["listing"]
         description = listing["description"].strip() + "\n\nWhat's inside:\n" + "\n".join(
             f"- {b}" for b in listing["bullet_points"]
-        ) + "\n\nFormat: printable PDF in US Letter and A4 sizes. Instant download after purchase.\n\n" + AI_NOTE
+        ) + "\n\nFormat: " + (
+            "printable PDF in US Letter and A4 sizes, plus an editable bundle (Word document, Excel progress tracker and CSV list)."
+            if "zip" in files and Path(files["zip"]).is_file()
+            else "printable PDF in US Letter and A4 sizes."
+        ) + " Instant download after purchase.\n\n" + AI_NOTE
         data = {
             "product_id": pid,
             "platform": "payhip",

@@ -1,0 +1,172 @@
+"""Approval-gated publishing, duplicate guards and verification (fake marketplaces: TEST FIXTURE)."""
+from __future__ import annotations
+
+import urllib.error
+
+import pytest
+from conftest import FakeLLM, write_brief
+
+from yieldflow import config, ops, pipeline
+from yieldflow.publishing import marketplaces as mk
+
+
+class FakeMarketplace:
+    """TEST FIXTURE: records publish calls, returns a fixed outcome."""
+
+    def __init__(self, name="payhip", state="published", url="https://payhip.com/b/TeSt1", raise_owner=False):
+        self.name, self.state, self.url, self.raise_owner = name, state, url, raise_owner
+        self.calls = []
+
+    def available(self, cfg):
+        return True
+
+    def publish(self, conn, cfg, ids, log=print):
+        self.calls.append(list(ids))
+        if self.raise_owner:
+            raise ops.OwnerNeeded("sign in to Payhip")
+        out = []
+        for pid in ids:
+            if self.state == "published" and self.name == "payhip":
+                pipeline.mark_published(conn, cfg, pid, self.url)
+            out.append(mk.Outcome(pid, self.state, self.url if self.state == "published" else None, "detail"))
+        return out
+
+
+def _ready(cfg, conn, pid="moving-house"):
+    write_brief(cfg, pid)
+    pipeline.run_once(conn, cfg, FakeLLM())
+    mk.ensure_listings(conn, cfg)
+    return pid
+
+
+def _state(conn, pid, mp="payhip"):
+    return conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
+
+
+def test_nothing_is_published_without_approval(cfg, conn):
+    pid = _ready(cfg, conn)
+    fake = FakeMarketplace()
+    assert mk.publish_approved(conn, cfg, {"payhip": fake}) == {}
+    assert fake.calls == []
+    assert _state(conn, pid)["state"] == "pending_approval"
+
+
+def test_approve_publish_verify(cfg, conn):
+    pid = _ready(cfg, conn)
+    assert mk.approve(conn, cfg, pid) == ["payhip"]
+    fake = FakeMarketplace()
+    mk.publish_approved(conn, cfg, {"payhip": fake})
+    row = _state(conn, pid)
+    assert fake.calls == [[pid]]
+    assert (row["state"], row["url"], row["external_key"]) == ("published", "https://payhip.com/b/TeSt1", "TeSt1")
+    # never published twice
+    mk.publish_approved(conn, cfg, {"payhip": fake})
+    assert fake.calls == [[pid]]
+    # verification reads the public page and looks for the title
+    out = mk.verify_published(conn, cfg, fetch=lambda url: (200, "<h1>Moving House Checklist</h1>"))
+    assert out["verified"] == [f"payhip:{pid}"]
+    assert _state(conn, pid)["state"] == "verified"
+
+
+def test_verification_failures_are_retried_then_flagged(cfg, conn):
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid)
+    mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace()})
+    for _ in range(mk.MAX_VERIFY_ATTEMPTS - 1):
+        mk.verify_published(conn, cfg, fetch=lambda url: (404, ""))
+        assert _state(conn, pid)["state"] == "published"
+    mk.verify_published(conn, cfg, fetch=lambda url: (200, "some other product"))
+    row = _state(conn, pid)
+    assert row["state"] == "failed" and "did not show the title" in row["last_error"]
+
+
+def test_offline_verification_costs_nothing(cfg, conn):
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid)
+    mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace()})
+
+    def offline(url):
+        raise urllib.error.URLError("no network")
+
+    assert mk.verify_published(conn, cfg, fetch=offline)["unreachable"] == [pid]
+    assert _state(conn, pid)["attempts"] == 0
+
+
+def test_reject_and_owner_needed(cfg, conn):
+    pid = _ready(cfg, conn)
+    assert mk.reject(conn, cfg, pid) == ["payhip"]
+    assert _state(conn, pid)["state"] == "rejected"
+    mk.approve(conn, cfg, pid)
+    with pytest.raises(ops.OwnerNeeded):
+        mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace(raise_owner=True)})
+    assert _state(conn, pid)["state"] == "waiting_owner"
+    # approving again after signing in puts it back in the queue
+    assert mk.approve(conn, cfg, pid) == ["payhip"]
+
+
+def test_duplicate_found_waits_for_owner(cfg, conn):
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid)
+    mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace(state="waiting_owner")})
+    assert _state(conn, pid)["state"] == "waiting_owner"
+
+
+def test_failures_retry_then_fail(cfg, conn):
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid)
+    fake = FakeMarketplace(state="failed")
+    for _ in range(3):
+        mk.publish_approved(conn, cfg, {"payhip": fake})
+    assert len(fake.calls) == 3
+    assert _state(conn, pid)["state"] == "failed"
+
+
+def test_already_live_products_are_adopted_not_republished(cfg, conn):
+    write_brief(cfg)
+    pipeline.run_once(conn, cfg, FakeLLM())
+    pipeline.mark_published(conn, cfg, "moving-house", "https://payhip.com/b/AbC1")
+    mk.ensure_listings(conn, cfg)
+    row = _state(conn, "moving-house")
+    assert row["state"] == "published" and row["url"] == "https://payhip.com/b/AbC1"
+
+
+def test_own_store_auto_publish_counts_as_approval(home, conn):
+    (home / "config.toml").write_text(
+        (home / "config.toml").read_text().replace('pages_project = ""', 'pages_project = "my-shop"').replace(
+            "auto_publish = false", "auto_publish = true"))
+    cfg = config.load(home)
+    pid = _ready(cfg, conn)
+    assert _state(conn, pid, "store")["state"] == "approved"
+    assert _state(conn, pid, "payhip")["state"] == "pending_approval"
+    fake = FakeMarketplace("store", url="https://my-shop.pages.dev/p/moving-house.html")
+    mk.publish_approved(conn, cfg, {"store": fake, "payhip": FakeMarketplace()})
+    assert fake.calls == [[pid]]
+    assert _state(conn, pid, "payhip")["state"] == "pending_approval"
+
+
+def test_unknown_marketplace_and_product(cfg, conn):
+    pid = _ready(cfg, conn)
+    with pytest.raises(ValueError):
+        mk.approve(conn, cfg, pid, "etsy")
+    with pytest.raises(KeyError):
+        mk.approve(conn, cfg, "nope")
+
+
+def test_payhip_without_desktop_asks_for_owner(cfg, conn, monkeypatch):
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    with pytest.raises(ops.OwnerNeeded):
+        mk.publish_approved(conn, cfg)
+    assert _state(conn, pid)["state"] == "waiting_owner"
+
+
+def test_cli_approve_and_listings(cfg, conn, capsys):
+    from yieldflow import cli
+
+    _ready(cfg, conn)
+    cli.main(["listings"])
+    assert "pending_approval" in capsys.readouterr().out
+    cli.main(["approve", "moving-house", "--marketplace", "payhip"])
+    assert "Approved for payhip" in capsys.readouterr().out

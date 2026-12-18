@@ -45,7 +45,23 @@ def _pdf_pages(path: Path) -> int:
     return len(re.findall(rb"/Type\s*/Page[^s]", data))
 
 
-def run(content: dict, files: dict, price: float | None, evidence_count: int, existing_titles: set[str]) -> dict:
+# Originality: share of 5-word sequences this product has in common with any
+# other product in the catalogue. Above this, it's too close to sell twice.
+MAX_OVERLAP = 0.35
+
+
+def _shingles(content: dict, n: int = 5) -> set[tuple[str, ...]]:
+    words = re.findall(r"[a-z0-9']+", " ".join(t for _, t in _all_text(content) if _ != "promo").lower())
+    return {tuple(words[i:i + n]) for i in range(max(0, len(words) - n + 1))}
+
+
+def overlap(a: dict, b: dict) -> float:
+    sa, sb = _shingles(a), _shingles(b)
+    return len(sa & sb) / len(sa) if sa else 0.0
+
+
+def run(content: dict, files: dict, price: float | None, evidence_count: int, existing_titles: set[str],
+        others: list[dict] | None = None) -> dict:
     checks = []
     texts = _all_text(content)
 
@@ -81,5 +97,22 @@ def run(content: dict, files: dict, price: float | None, evidence_count: int, ex
             with Image.open(p) as im:
                 ok = im.size == dims
         checks.append(_check(f"{key} image {dims[0]}x{dims[1]}", ok, p.name))
+
+    worst = max((overlap(content, o) for o in (others or [])), default=0.0)
+    checks.append(_check(f"original (<= {MAX_OVERLAP:.0%} shared wording with other products)", worst <= MAX_OVERLAP,
+                         f"closest match shares {worst:.0%}"))
+
+    # Editable formats must open and contain the same, complete content.
+    if files.get("docx"):
+        from .render import office
+
+        for key, fn in (("docx", office.check_docx), ("xlsx", office.check_xlsx), ("csv", office.check_csv)):
+            p = Path(files[key])
+            ok, detail = fn(p, content) if p.is_file() else (False, "missing")
+            checks.append(_check(f"{key} opens and matches content", ok, detail))
+        p = Path(files["zip"])
+        members = [Path(files[k]).name for k in ("docx", "xlsx", "csv")]
+        ok, detail = office.check_zip(p, members) if p.is_file() else (False, "missing")
+        checks.append(_check("zip bundle complete", ok, detail))
 
     return {"passed": all(c["ok"] for c in checks), "checks": checks}

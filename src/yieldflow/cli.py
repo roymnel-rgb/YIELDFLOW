@@ -5,7 +5,7 @@ import argparse
 import json
 import sys
 
-from . import config, control, deploy, pipeline, store, store_setup
+from . import autopilot, config, control, deploy, ops, pipeline, store, store_setup
 from .research import dashboard as research_dashboard
 from .research.engine import check_sources, run_research
 from .db import connect, log_event
@@ -28,7 +28,13 @@ def cmd_init(args):
 def cmd_status(args):
     cfg, conn = _ctx()
     st = control.status(conn)
-    print(f"Paused: {'YES' if st['paused'] else 'no'}" + (f" ({st['reason']})" if st["reason"] else ""))
+    print(f"YieldFlow is {st['state'].upper()}" + (f" ({st['reason']})" if st["reason"] else ""))
+    jc = ops.counts(conn)
+    if jc.get("waiting_owner") or jc.get("failed"):
+        print(f"Jobs needing you: {jc.get('waiting_owner', 0)} waiting, {jc.get('failed', 0)} failed (yieldflow jobs)")
+    pending = conn.execute("SELECT COUNT(*) n FROM listings WHERE state = 'pending_approval'").fetchone()["n"]
+    if pending:
+        print(f"Listings waiting for your approval: {pending} (yieldflow listings)")
     rows = conn.execute("SELECT stage, COUNT(*) n FROM products GROUP BY stage ORDER BY stage").fetchall()
     for r in rows:
         print(f"  {r['stage']:<17} {r['n']}")
@@ -85,8 +91,43 @@ def cmd_pause(args):
 
 def cmd_resume(args):
     _, conn = _ctx()
-    control.resume(conn)
-    print("Resumed.")
+    try:
+        control.resume(conn)
+    except control.ControlError as exc:
+        sys.exit(str(exc))
+    print("Resumed. Work continues on the next run (within 30 minutes), or run: yieldflow run")
+
+
+def _systemctl(*args) -> bool:
+    """Best effort: talk to the laptop's systemd user timer if it is installed."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=20).returncode == 0
+    except Exception:
+        return False
+
+
+def cmd_start(args):
+    _, conn = _ctx()
+    control.start(conn)
+    timer = _systemctl("enable", "--now", "yieldflow.timer")
+    kicked = _systemctl("start", "--no-block", "yieldflow.service")
+    print("Started. YieldFlow runs every 30 minutes and after every boot." if timer else
+          "Started. (The automatic timer isn't installed; run deploy/install-laptop.sh, or `yieldflow run` by hand.)")
+    if kicked:
+        print("A run has begun in the background.")
+
+
+def cmd_stop(args):
+    _, conn = _ctx()
+    control.stop(conn, args.reason)
+    stopped = _systemctl("stop", "yieldflow.service")
+    print("Stopped. Work in progress was checkpointed" + (" and the running pass was ended" if stopped else "") +
+          ". Your shops keep selling and delivering. Start again with: yieldflow start")
 
 
 def cmd_run(args):
@@ -95,48 +136,99 @@ def cmd_run(args):
     stop = pipeline.StopRequested().install()
     try:
         with pipeline.single_instance(cfg.lock_path):
-            try:
-                research = run_research(conn, cfg)
-            except Exception as exc:  # research problems never block production
-                research = {"error": str(exc)}
-            summary = pipeline.run_once(conn, cfg, llm, stop, max_steps=args.max_steps)
-            summary["research"] = research
-            if not summary["paused"] and cfg.marketing_enabled:
-                from . import marketing
-
-                try:
-                    summary["marketing"] = marketing.run_marketing(conn, cfg)
-                except Exception as exc:  # marketing problems never block production
-                    summary["marketing"] = f"failed: {exc}"
-                    with conn:
-                        log_event(conn, None, "marketing_failed", str(exc)[:500])
-            if store.ready(cfg) and not summary["paused"]:
-                # Own store: push price changes, publish new products if the owner
-                # turned on auto_publish, and copy the sales ledger.
-                try:
-                    client = store.StoreClient.from_config(cfg)
-                    summary["store"] = store.sync_products(conn, cfg, client, include_pending=cfg.auto_publish)
-                    summary["sales_synced"] = store.sync_sales(conn, client)
-                    pipeline.rebuild_site(conn, cfg)
-                except Exception as exc:  # the store keeps selling regardless
-                    summary["store"] = f"failed: {exc}"
-                    with conn:
-                        log_event(conn, None, "store_sync_failed", str(exc)[:500])
-            try:
-                research_dashboard.build(conn, cfg)
-            except Exception:
-                pass
-            if not summary["paused"]:
-                try:
-                    summary["deploy"] = deploy.deploy(cfg)
-                except Exception as exc:
-                    summary["deploy"] = f"failed: {exc}"
-                    with conn:
-                        log_event(conn, None, "deploy_failed", str(exc)[:500])
+            summary = autopilot.run(conn, autopilot.Ctx(cfg, llm, stop), max_jobs=args.max_steps)
     except pipeline.AlreadyRunning as exc:
         print(exc)
         return
-    print(json.dumps(summary, indent=2))
+    print(json.dumps(summary, indent=2, default=str))
+
+
+def cmd_jobs(args):
+    _, conn = _ctx()
+    if args.action == "retry":
+        print("Queued again." if ops.retry(conn, args.id) else "Only failed or waiting jobs can be retried.")
+        return
+    if args.action == "cancel":
+        print("Cancelled." if ops.cancel(conn, args.id) else "That job can't be cancelled (running or finished).")
+        return
+    rows = conn.execute(
+        "SELECT * FROM jobs WHERE state NOT IN ('done', 'cancelled') OR id IN (SELECT id FROM jobs ORDER BY id DESC LIMIT 10)"
+        " ORDER BY id DESC LIMIT 50").fetchall()
+    if not rows:
+        print("No jobs yet. They appear after the first `yieldflow run`.")
+    for r in rows:
+        extra = f"  {r['last_error'][:120]}" if r["last_error"] and r["state"] != "done" else ""
+        print(f"{r['id']:>5} {r['state']:<14} {r['key']:<28} next {r['next_run_at']}{extra}")
+
+
+def cmd_listings(args):
+    from .publishing import marketplaces
+
+    cfg, conn = _ctx()
+    marketplaces.ensure_listings(conn, cfg)
+    rows = marketplaces.summary(conn)
+    if not rows:
+        print("No finished products yet.")
+    for r in rows:
+        line = f"{r['product_id']:<36} {r['marketplace']:<7} {r['state']:<17} {r['url'] or ''}"
+        if r["last_error"] and r["state"] not in ("verified",):
+            line += f"\n{'':45}{r['last_error'][:150]}"
+        print(line)
+    if any(r["state"] == "pending_approval" for r in rows):
+        print("\nCheck each product's folder in listing-queue/, then: yieldflow approve <product> [--marketplace payhip|store]")
+
+
+def cmd_approve(args):
+    from .publishing import marketplaces
+
+    cfg, conn = _ctx()
+    try:
+        fn = marketplaces.approve if args.cmd == "approve" else marketplaces.reject
+        done = fn(conn, cfg, args.id, args.marketplace)
+    except (KeyError, ValueError) as exc:
+        sys.exit(str(exc))
+    if not done:
+        print("Nothing changed (already published, or not waiting for a decision).")
+    elif args.cmd == "approve":
+        print(f"Approved for {', '.join(done)}. It is published on the next run; run `yieldflow publish` to do it now.")
+    else:
+        print(f"Rejected for {', '.join(done)}.")
+
+
+def cmd_publish(args):
+    """Publish approved listings now (from the desktop, so the browser can open)."""
+    from .publishing import marketplaces
+
+    cfg, conn = _ctx()
+    if control.is_paused(conn):
+        sys.exit("YieldFlow is paused or stopped. Resume or start it first.")
+    try:
+        out = marketplaces.publish_approved(conn, cfg)
+    except ops.OwnerNeeded as exc:
+        sys.exit(f"Waiting for you: {exc}")
+    print(json.dumps(out, indent=2, default=str))
+
+
+def cmd_ops(args):
+    from . import ops_dashboard
+
+    cfg, conn = _ctx()
+    path = ops_dashboard.build(conn, cfg)
+    print(f"Operations dashboard: {path}")
+    if args.open:
+        import subprocess
+
+        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cmd_metricool(args):
+    from .marketing import metricool
+
+    cfg, conn = _ctx()
+    out = metricool.export(conn, cfg)
+    print(json.dumps(out, indent=2))
+    if out.get("file"):
+        print("Upload it in Metricool: Planner -> the import (CSV) option. Posts arrive as drafts unless you set draft = false.")
 
 
 def cmd_retry(args):
@@ -357,8 +449,27 @@ def main(argv=None):
     s = sub.add_parser("pause", help="stop starting new work (sales continue)")
     s.add_argument("--reason", default="owner request")
     s.set_defaults(func=cmd_pause)
-    sub.add_parser("resume", help="resume work").set_defaults(func=cmd_resume)
-    s = sub.add_parser("run", help="process briefs until the queue is empty (resumable)")
+    sub.add_parser("resume", help="resume work after pause").set_defaults(func=cmd_resume)
+    sub.add_parser("start", help="START YieldFlow (and its 30-minute timer) from any state").set_defaults(func=cmd_start)
+    s = sub.add_parser("stop", help="STOP all work safely until `yieldflow start` (sales continue)")
+    s.add_argument("--reason", default="owner request")
+    s.set_defaults(func=cmd_stop)
+    s = sub.add_parser("jobs", help="job queue: list | retry ID | cancel ID")
+    s.add_argument("action", nargs="?", default="list", choices=["list", "retry", "cancel"])
+    s.add_argument("id", nargs="?", type=int)
+    s.set_defaults(func=cmd_jobs)
+    sub.add_parser("listings", help="where each product is listed and what waits for approval").set_defaults(func=cmd_listings)
+    for name, text in (("approve", "approve a product for publishing"), ("reject", "don't publish a product")):
+        s = sub.add_parser(name, help=text)
+        s.add_argument("id")
+        s.add_argument("--marketplace", default="all", help="payhip, store or all (default)")
+        s.set_defaults(func=cmd_approve)
+    sub.add_parser("publish", help="publish approved listings now").set_defaults(func=cmd_publish)
+    s = sub.add_parser("ops", help="write the operations dashboard (products, listings, marketing, sales, errors)")
+    s.add_argument("--open", action="store_true")
+    s.set_defaults(func=cmd_ops)
+    sub.add_parser("metricool", help="write a Metricool CSV posting plan now").set_defaults(func=cmd_metricool)
+    s = sub.add_parser("run", help="one autonomous pass: research, produce, publish, market, sync (resumable)")
     s.add_argument("--max-steps", type=int, default=1000)
     s.set_defaults(func=cmd_run)
     s = sub.add_parser("retry", help="retry a failed product")
