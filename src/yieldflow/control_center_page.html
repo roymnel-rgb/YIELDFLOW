@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YieldFlow Control Center</title>
+<style>
+:root{--ink:#1f2a2d;--muted:#5E6B70;--line:#dfe6e7;--bg:#f6f8f8;--card:#fff;--brand:#2F5D62;--ok:#2e7d4f;--warn:#8A6D1F;--bad:#9b4b3b;--track:#e6eced}
+@media (prefers-color-scheme: dark){:root{--ink:#e3e9ea;--muted:#9aa7ab;--line:#2c3638;--bg:#151b1c;--card:#1d2526;--brand:#5fa3a9;--ok:#5cbf84;--warn:#d8b25a;--bad:#e0877a;--track:#2c3638}}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.45}
+header{background:var(--brand);color:#fff;padding:12px 20px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+header h1{margin:0;font-size:1.25rem}#state{font-weight:700;padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.18)}
+#controls{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--ink);padding:8px 12px;font:inherit;cursor:pointer}
+nav button[aria-selected=true]{border-bottom-color:var(--brand);font-weight:700}
+nav .n{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;background:var(--warn);color:#fff;font-size:.78rem;margin-left:4px}
+main{max-width:1200px;margin:0 auto;padding:16px}
+.tab{display:none}.tab.on{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;min-width:0}
+section.wide{grid-column:1/-1}h2{font-size:1rem;margin:0 0 8px;color:var(--brand)}h3{font-size:1rem;margin:4px 0}
+.muted{color:var(--muted)}.small{font-size:.85rem}.err{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
+button.b{font:inherit;padding:6px 12px;border-radius:7px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.b.primary{background:var(--brand);border-color:var(--brand);color:#fff}button.b.danger{border-color:var(--bad);color:var(--bad)}
+header button.b{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.4);color:#fff}
+button.b:disabled{opacity:.5;cursor:default}
+.item{padding:10px 0;border-top:1px solid var(--line)}.item:first-child{border-top:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar{height:12px;background:var(--track);border-radius:6px;overflow:hidden;margin:4px 0}.bar>i{display:block;height:100%;background:var(--brand)}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:.82rem;border:1px solid var(--line)}
+.pill.attn{border-color:var(--warn);color:var(--warn)}.pill.good{border-color:var(--ok);color:var(--ok)}.pill.bad{border-color:var(--bad);color:var(--bad)}
+.product{display:grid;grid-template-columns:220px 1fr;gap:14px}@media (max-width:700px){.product{grid-template-columns:1fr}}
+.product img{width:100%;border-radius:8px;border:1px solid var(--line)}
+.desc{white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:8px 10px;max-height:220px;overflow:auto;font-size:.92rem}
+.viewer{width:100%;height:70vh;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+.mkt{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}
+input[type=text]{font:inherit;padding:6px 8px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-width:220px;flex:1}
+pre.sheet{white-space:pre-wrap;font-size:.85rem;background:var(--bg);padding:8px;border-radius:8px;max-height:260px;overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:4px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
+.feed div{padding:4px 0;border-top:1px solid var(--line);font-size:.9rem}.feed time{color:var(--muted);display:inline-block;min-width:140px;margin-right:8px}
+.advice{font-size:.88rem;margin-top:2px}.advice::before{content:"What to do: ";font-weight:600}
+#toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(680px,92vw);padding:10px 16px;border-radius:10px;background:var(--ink);color:var(--bg);display:none;z-index:5}
+#toast.bad{background:var(--bad);color:#fff}
+#conn{position:fixed;bottom:10px;right:12px;font-size:.8rem;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
+a{color:var(--brand)}.cards{display:flex;flex-wrap:wrap;gap:10px}.card{flex:1;min-width:130px;background:var(--bg);border-radius:8px;padding:8px 10px}.card b{display:block;font-size:1.3rem}
+</style>
+</head>
+<body>
+<header>
+  <h1>YieldFlow Control Center</h1><span id="state">loading…</span>
+  <div id="controls">
+    <button class="b" data-act="start">Start</button>
+    <button class="b" data-act="pause">Pause</button>
+    <button class="b" data-act="resume">Resume</button>
+    <button class="b" data-act="stop" data-confirm="Stop YieldFlow? Work in progress is saved and your shops keep selling.">Stop</button>
+    <button class="b" data-act="run_now">Run now</button>
+  </div>
+</header>
+<nav role="tablist">
+  <button data-tab="home" aria-selected="true">Overview<span class="n" id="n-needs" hidden></span></button>
+  <button data-tab="review">Review &amp; approve<span class="n" id="n-review" hidden></span></button>
+  <button data-tab="publish">Publish</button>
+  <button data-tab="prices">Prices</button>
+  <button data-tab="sales">Sales</button>
+  <button data-tab="problems">Problems<span class="n" id="n-problems" hidden></span></button>
+</nav>
+<main>
+  <div class="tab on" id="tab-home">
+    <section class="wide"><h2>What YieldFlow is doing</h2><div id="now"></div><div id="worker" class="muted small"></div><div id="progress"></div></section>
+    <section><h2>Needs you</h2><div id="needs"></div></section>
+    <section><h2>At a glance</h2><div id="glance" class="cards"></div><p id="mode" class="small"></p></section>
+    <section class="wide"><h2>Recent activity</h2><div id="activity" class="feed"></div></section>
+  </div>
+  <div class="tab" id="tab-review">
+    <section class="wide"><h2>Review products before anything is published</h2>
+      <p class="muted small">Open the PDF, read the title, price and description, then approve or reject each place it would be sold. Nothing is published without your approval.</p>
+      <div id="review"></div></section>
+  </div>
+  <div class="tab" id="tab-publish">
+    <section class="wide"><h2>Automatic uploads (official APIs)</h2>
+      <p class="muted small">Sends only listings you approved, to marketplaces YieldFlow can reach through an official API (your own store; Gumroad when installed). It also happens by itself on each run.</p>
+      <div class="row"><button class="b primary" data-act="publish_now">Publish approved now</button></div></section>
+    <section class="wide"><h2>Copy-paste helper (uploads you do by hand)</h2>
+      <p class="muted small">Payhip's login blocks automated browsers and Ko-fi forbids robots, so these are uploaded by you in your normal browser. Copy each field, upload the files from the folder, then paste the product link here.</p>
+      <div id="manual"></div></section>
+  </div>
+  <div class="tab" id="tab-prices">
+    <section class="wide"><h2>Prices</h2>
+      <p class="muted small">Type real prices you saw for similar products (Etsy, Gumroad…); YieldFlow prices just below them, within your limits. Or set your own price. Products already live on Payhip keep their Payhip price until you change it there.</p>
+      <div id="prices"></div></section>
+  </div>
+  <div class="tab" id="tab-sales">
+    <section><h2>Real sales</h2><div id="sales-real"></div></section>
+    <section><h2>Test sales (PayPal sandbox, not real money)</h2><div id="sales-test"></div></section>
+    <section class="wide"><div class="row"><button class="b primary" data-act="sync_sales">Fetch latest sales</button><span id="synced" class="muted small"></span></div></section>
+  </div>
+  <div class="tab" id="tab-problems">
+    <section class="wide"><h2>Waiting or failed work</h2><div id="jobs"></div></section>
+    <section class="wide"><h2>Recent problems</h2><div id="problems" class="feed"></div></section>
+  </div>
+</main>
+<div id="toast" role="status"></div>
+<div id="conn" class="muted">connecting…</div>
+<script>
+"use strict";
+const TOKEN = "__TOKEN__";
+// Every value from the database is set with textContent, never as HTML.
+function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined&&text!==null)e.textContent=String(text);return e;}
+function put(id, nodes){document.getElementById(id).replaceChildren(...nodes);}
+function when(ts){if(!ts)return "";return new Date(ts).toLocaleString(undefined,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});}
+function empty(t){return [el("p","muted",t)];}
+function btn(label, cls, fn){const b=el("button","b "+(cls||""),label);b.type="button";b.addEventListener("click",fn);return b;}
+function link(url, text){const a=el("a",null,text||url);if(/^https:\/\//.test(url)){a.href=url;a.target="_blank";a.rel="noopener noreferrer";}return a;}
+function fileUrl(pid, path){return "/file/"+encodeURIComponent(pid)+"/"+path.split("/").map(encodeURIComponent).join("/")+"?t="+encodeURIComponent(TOKEN);}
+function advice(text){return text?el("div","advice",text):null;}
+
+let toastTimer=null;
+function toast(msg, bad){const t=document.getElementById("toast");t.textContent=msg;t.className=bad?"bad":"";t.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display="none";},bad?12000:6000);}
+
+async function api(path){const r=await fetch(path,{headers:{"X-YieldFlow-Token":TOKEN},cache:"no-store"});if(!r.ok)throw new Error((await r.text())||r.status);return r.json();}
+async function act(body, button){
+  if(button){button.disabled=true;}
+  try{
+    const r=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json","X-YieldFlow-Token":TOKEN},body:JSON.stringify(body)});
+    const j=await r.json();toast(j.message,!j.ok);
+  }catch(e){toast("The Control Center isn't answering. Reopen it from the app menu.",true);}
+  finally{if(button)button.disabled=false;refresh();loadProducts();}
+}
+function copy(text, what){navigator.clipboard.writeText(text).then(()=>toast(what+" copied. Paste it with Ctrl+V."),()=>toast("Couldn't copy; select the text and press Ctrl+C.",true));}
+
+// header controls and tabs
+document.querySelectorAll("[data-act]").forEach(b=>b.addEventListener("click",()=>{
+  if(b.dataset.confirm&&!window.confirm(b.dataset.confirm))return;act({action:b.dataset.act},b);}));
+document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x===b));
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on",t.id==="tab-"+b.dataset.tab));}));
+function badge(id,n){const e=document.getElementById(id);e.hidden=!n;e.textContent=n||"";}
+
+// ---------------------------------------------------------------- overview
+function renderOverview(o){
+  const s=o.monitor;
+  const st=document.getElementById("state");st.textContent=s.state_text;
+  st.style.background={running:"rgba(46,125,79,.55)",paused:"rgba(138,109,31,.75)",stopped:"rgba(155,75,59,.8)"}[s.state]||"";
+  const can={start:s.state!=="running",pause:s.state==="running",resume:s.state==="paused",stop:s.state!=="stopped",run_now:s.state==="running"&&!s.worker.busy};
+  document.querySelectorAll("#controls [data-act]").forEach(b=>{b.disabled=!can[b.dataset.act];});
+  const w=s.worker;let now;
+  if(w.current&&!w.current.interrupted)now=["Now: ",el("b",null,w.current.label)];
+  else if(w.current)now=[el("span","warn","Now: "+w.current.label+" was interrupted (laptop off or restarted); it resumes on the next run")];
+  else if(w.busy)now=["Now: starting a run"];else now=["Now: idle, waiting for the next run"];
+  put("now",now.map(x=>typeof x==="string"?document.createTextNode(x):x));
+  document.getElementById("worker").textContent=w.jobs_queued+" job(s) queued"+(w.next_scheduled_run?" · next run "+w.next_scheduled_run:"");
+  put("progress",s.progress.map(p=>{const d=el("div","item");d.append(el("div",null,p.label+"  "+(p.total?p.done+"/"+p.total:p.done+" done")+(p.state!=="running"?" ("+p.state+")":"")));
+    const b=el("div","bar");const i=el("i");i.style.width=(p.percent===null?30:Math.min(100,p.percent))+"%";b.append(i);d.append(b);if(p.detail)d.append(el("div","muted small",p.detail));return d;}));
+  put("needs",s.needs_you.length?s.needs_you.map(n=>{const d=el("div","item");d.append(el("div","warn",n.what));if(n.detail)d.append(el("div","muted small",n.detail));return d;}):empty("Nothing needs you right now."));
+  badge("n-needs",s.needs_you.length);
+  const pend=s.products.filter(p=>p.command&&p.command.startsWith("yieldflow approve")).length;
+  const real=o.sales.real;const net=Object.entries(real.currencies).map(([c,t])=>t.net+" "+c).join(", ")||"no data";
+  put("glance",[["products made",Object.values(s.product_counts).reduce((a,b)=>a+b,0)],["waiting for approval",pend],["real sales",real.count||"no data"],["real net earnings",net],["problems, 24 h",s.errors_24h]]
+    .map(([k,v])=>{const c=el("div","card");c.append(el("b",null,v),document.createTextNode(k));return c;}));
+  const m=document.getElementById("mode");m.replaceChildren();
+  m.append(o.settings.payments==="live"?el("span","ok","Your own store takes REAL payments. "):el("span","warn","Your own store is in TEST mode (PayPal sandbox): no real money. "));
+  m.append(document.createTextNode("Going live needs two switches in config.toml that only you change; this window never touches them. "+
+    (o.settings.require_approval?"Every product needs your approval before it is published.":"Approval before publishing is switched off in config.toml.")));
+  put("activity",s.activity.length?s.activity.slice(0,15).map(a=>{const d=el("div",a.level==="error"?"err":(a.level==="attention"?"warn":""));d.append(el("time",null,when(a.at)),document.createTextNode(a.text));return d;}):empty("Nothing has happened yet."));
+  // sales
+  function salesBox(id, r, label){
+    if(!r.count){put(id,empty("no data: no "+label+" recorded yet"));return;}
+    const t=el("table");const h=el("tr");["Currency","Sales","Gross","Fees","Refunded","Net"].forEach(x=>h.append(el("th",null,x)));t.append(h);
+    for(const [c,v] of Object.entries(r.currencies)){const tr=el("tr");[c,v.sales,v.gross,v.fees+(v.fees_unknown?" + unknown":""),v.refunded,v.net].forEach(x=>tr.append(el("td",null,x)));t.append(tr);}
+    const out=[t];if(r.attention.length)out.push(el("p","warn",r.attention.length+" sale(s) need attention: "+r.attention.map(a=>a.channel+" "+a.status).join(", ")));
+    put(id,out);}
+  salesBox("sales-real",o.sales.real,"real sales");salesBox("sales-test",o.sales.test,"test sales");
+  document.getElementById("synced").textContent=o.sales.last_synced_at?"Last fetched "+when(o.sales.last_synced_at):(o.settings.store_ready?"Not fetched yet":"Your own store isn't set up yet, so there is nothing to fetch.");
+  // problems
+  put("jobs",o.jobs.length?o.jobs.map(j=>{const d=el("div","item");d.append(el("div",j.state==="failed"?"err":"warn",j.what+(j.state==="failed"?" failed":" is waiting for you")));
+    if(j.problem)d.append(el("div","muted small",j.problem));const a=advice(j.advice);if(a)d.append(a);
+    d.append(btn("Retry","",e=>act({action:"retry_job",job_id:j.id},e.target)));return d;}):empty("Nothing is waiting or failed."));
+  put("problems",o.problems.length?o.problems.map(p=>{const d=el("div",p.level==="error"?"err":"warn");d.append(el("time",null,when(p.at)),document.createTextNode(p.text));const a=advice(p.advice);if(a)d.append(a);return d;}):empty("No problems recorded."));
+  badge("n-problems",o.jobs.length);
+}
+
+// ---------------------------------------------------------------- products
+const open={};
+function productCard(p, mode){
+  const box=el("div","item product");
+  const left=el("div");const cover=p.files.find(f=>f.kind==="image"&&/cover/.test(f.name))||p.files.find(f=>f.kind==="image");
+  if(cover){const img=el("img");img.alt="Cover of "+p.title;img.src=fileUrl(p.id,cover.path);left.append(img);}
+  const pdfs=p.files.filter(f=>f.kind==="pdf");
+  const viewerSlot=el("div");
+  pdfs.forEach(f=>left.append(el("div",null),btn("View "+f.name,"",()=>{
+    if(open[p.id]===f.path){delete open[p.id];viewerSlot.replaceChildren();return;}
+    open[p.id]=f.path;const fr=el("iframe","viewer");fr.title=f.name;fr.src=fileUrl(p.id,f.path);viewerSlot.replaceChildren(fr);})));
+  if(open[p.id]){const fr=el("iframe","viewer");fr.src=fileUrl(p.id,open[p.id]);viewerSlot.append(fr);}
+  const right=el("div");
+  right.append(el("h3",null,p.title));
+  right.append(el("div",null,(p.price!=null?p.price.toFixed(2)+" "+p.currency:"no price")+(p.price_source?"  ·  "+p.price_source:"")+(p.net_estimate?"  ·  about "+Number(p.net_estimate).toFixed(2)+" to you per Payhip sale":"")));
+  if(p.problem){right.append(el("div","err",p.problem));const a=advice(p.advice);if(a)right.append(a);right.append(btn("Retry this product","",e=>act({action:"retry_product",id:p.id},e.target)));}
+  if(mode==="review"){
+    if(p.description)right.append(el("div","desc",p.description));
+    if(p.tags.length)right.append(el("div","muted small","Tags: "+p.tags.join(", ")));
+    const failed=p.qa.filter(c=>!c.ok);if(p.qa.length)right.append(el("div",failed.length?"err small":"ok small",failed.length?"Quality check: "+failed.map(c=>c.name).join(", ")+" failed":"Quality check: all "+p.qa.length+" checks passed"));
+    p.listings.forEach(l=>{const m=el("div","mkt row");m.append(el("b",null,l.name),el("span","pill "+({pending_approval:"attn",waiting_owner:"attn",verified:"good",published:"good",failed:"bad",rejected:"bad"}[l.state]||""),l.state_text));
+      if(l.url)m.append(link(l.url,"open"));
+      if(l.can_approve)m.append(btn("Approve","primary",e=>act({action:"approve",id:p.id,marketplace:l.marketplace},e.target)));
+      if(l.can_reject)m.append(btn("Reject","danger",e=>act({action:"reject",id:p.id,marketplace:l.marketplace},e.target)));
+      if(l.problem)m.append(el("div","muted small",l.problem));const a=advice(l.advice);if(a)m.append(a);right.append(m);});
+    if(!p.listings.length&&!p.problem)right.append(el("div","muted small","No marketplaces to approve for yet (they appear after the next run)."));
+  }
+  box.append(left,right);const wrap=el("div");wrap.append(box,viewerSlot);return wrap;
+}
+function manualCard(p){
+  const wrap=el("div","item");wrap.append(el("h3",null,p.title));
+  const fields=[["Title",p.title],["Price",p.price!=null?p.price.toFixed(2):""],["Description",p.description],["Tags",p.tags.join(", ")]];
+  const r=el("div","row");fields.forEach(([k,v])=>{if(v)r.append(btn("Copy "+k.toLowerCase(),"",()=>copy(v,k)));});
+  r.append(btn("Open the files folder","",e=>act({action:"open_folder",id:p.id},e.target)));wrap.append(r);
+  p.sheets.forEach(s=>{const l=p.listings.find(x=>x.marketplace===s.marketplace);
+    const done=l&&(l.state==="published"||l.state==="verified");const m=el("div","mkt");
+    m.append(el("b",null,s.name+": "),el("span",done?"ok":"muted",done?"recorded as live":(l?l.state_text:"not listed yet")));
+    if(done&&l.url)m.append(document.createTextNode(" "),link(l.url,"open"));
+    const d=el("details");d.append(el("summary",null,"Step-by-step instructions ("+s.file+")"),el("pre","sheet",s.text));m.append(d);
+    if(!done){const f=el("div","row");const i=el("input");i.type="text";i.placeholder="Paste the "+s.name+" product link here";
+      f.append(i,btn("It's live: save link","primary",e=>act({action:"record_link",id:p.id,marketplace:s.marketplace,url:i.value},e.target)));m.append(f);}
+    wrap.append(m);});
+  return wrap;
+}
+function priceCard(p){
+  const d=el("div","item");d.append(el("h3",null,p.title));
+  d.append(el("div",null,"Now: "+(p.price!=null?p.price.toFixed(2)+" "+p.currency:"no price")+" ("+(p.price_source||"no source")+")"));
+  if(p.competitor_prices.length)d.append(el("div","muted small","Competitor prices you entered: "+p.competitor_prices.map(c=>Number(c.price).toFixed(2)).join(", ")));
+  const a=el("div","row");const ci=el("input");ci.type="text";ci.placeholder="Competitor prices you saw, e.g. 4.99 3.50 6.00";const cu=el("input");cu.type="text";cu.placeholder="Page where you saw them (optional, https://…)";
+  a.append(ci,cu,btn("Save competitor prices","primary",e=>act({action:"comps",id:p.id,prices:ci.value,url:cu.value},e.target)));
+  const b=el("div","row");const pi=el("input");pi.type="text";pi.placeholder="Your own price, e.g. 4.50";
+  b.append(pi,btn("Set my price","",e=>act({action:"reprice",id:p.id,price:pi.value},e.target)));
+  d.append(a,b);return d;
+}
+let products=[];
+async function loadProducts(){
+  try{products=await api("/api/products");}catch(e){return;}
+  const review=products.filter(p=>p.listings.some(l=>l.can_approve||l.state==="approved")||p.problem);
+  put("review",review.length?review.map(p=>productCard(p,"review")):empty("Nothing to review. New products appear here after they pass the quality check."));
+  badge("n-review",products.filter(p=>p.listings.some(l=>l.state==="pending_approval")).length);
+  const manual=products.filter(p=>p.sheets.length&&p.stage!=="failed"&&p.stage!=="qa_failed");
+  put("manual",manual.length?manual.map(manualCard):empty("No copy-paste uploads are prepared yet."));
+  const priced=products.filter(p=>p.stage==="awaiting_publish"||p.stage==="published");
+  put("prices",priced.length?priced.map(priceCard):empty("No finished products yet."));
+}
+async function refresh(){
+  const c=document.getElementById("conn");
+  try{const o=await api("/api/overview");renderOverview(o);c.textContent="live · "+new Date().toLocaleTimeString();c.className="muted";}
+  catch(e){c.textContent="not connected: reopen YieldFlow Control Center from the app menu";c.className="err";}
+}
+refresh();loadProducts();setInterval(refresh,3000);setInterval(()=>{if(!document.querySelector("input:focus"))loadProducts();},30000);
+</script>
+</body>
+</html>

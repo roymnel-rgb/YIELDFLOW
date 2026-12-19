@@ -65,6 +65,19 @@ def start(conn: sqlite3.Connection) -> None:
     _set(conn, 0, "running", None, "started")
 
 
+def systemctl(*args: str) -> bool:
+    """Best effort: talk to the laptop's systemd user timer/service if installed."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        return subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=20).returncode == 0
+    except Exception:
+        return False
+
+
 def status(conn: sqlite3.Connection) -> dict:
     row = dict(conn.execute("SELECT paused, reason, changed_at FROM control WHERE id = 1").fetchone())
     row["state"] = state(conn)

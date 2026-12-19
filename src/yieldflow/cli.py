@@ -99,16 +99,7 @@ def cmd_resume(args):
 
 
 def _systemctl(*args) -> bool:
-    """Best effort: talk to the laptop's systemd user timer if it is installed."""
-    import shutil
-    import subprocess
-
-    if not shutil.which("systemctl"):
-        return False
-    try:
-        return subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=20).returncode == 0
-    except Exception:
-        return False
+    return control.systemctl(*args)
 
 
 def cmd_start(args):
@@ -230,6 +221,14 @@ def cmd_monitor(args):
         monitor.run_web(cfg, port=args.port, open_browser=not args.no_open)
     else:
         monitor.run_terminal(cfg, interval=args.interval, once=args.once)
+
+
+def cmd_center(args):
+    from . import control_center
+
+    cfg = config.load()
+    connect(cfg.db_path).close()  # create or upgrade the database once
+    control_center.run(cfg, port=args.port, open_browser=not args.no_open)
 
 
 def cmd_metricool(args):
@@ -488,6 +487,10 @@ def main(argv=None):
     s.add_argument("--once", action="store_true", help="print one snapshot and exit")
     s.add_argument("--interval", type=float, default=2.0, help="seconds between terminal refreshes")
     s.set_defaults(func=cmd_monitor)
+    s = sub.add_parser("center", help="open the YieldFlow Control Center: start/stop, approve products, publish, prices, sales, problems")
+    s.add_argument("--port", type=int, default=8770, help="port on this laptop (default 8770)")
+    s.add_argument("--no-open", action="store_true", help="don't open a window")
+    s.set_defaults(func=cmd_center)
     sub.add_parser("metricool", help="write a Metricool CSV posting plan now").set_defaults(func=cmd_metricool)
     s = sub.add_parser("run", help="one autonomous pass: research, produce, publish, market, sync (resumable)")
     s.add_argument("--max-steps", type=int, default=1000)
