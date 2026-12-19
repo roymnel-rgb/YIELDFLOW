@@ -48,6 +48,8 @@ _Updated 2026-12-18 for Phase 6a (job queue, approvals, browser engine, editable
 | `render/images.py` | 1600×1200 cover, 1080² square and 1000×1500 pin. Deterministic artwork, no stock or AI images. |
 | `qa.py` | Gate checks (see DEVELOPMENT_STATUS). |
 | `publishing/payhip.py` | `PayhipManualPublisher`: listing package plus Payhip link parsing. |
+| `publishing/gumroad.py` | Gumroad official API client (GET-only allowlist): find products by title, verify, copy sales into `marketplace_sales`. |
+| `publishing/manual_listing.py` | Upload sheets for marketplaces whose terms forbid robots (Gumroad, Ko-fi); link checks for `yieldflow listed`. See `docs/MARKETPLACES.md`. |
 | `storefront.py` | Static site containing published products only: PayPal buttons (own store), Payhip buttons, recovery page, and a test-store banner in sandbox. |
 | `deploy.py` | Cloudflare Pages deploy through the official wrangler CLI. Runs only when the content hash changes. With the store set up, it delegates to `store_setup.deploy`. |
 | `storeworker/` | The store itself (JavaScript, runs on Cloudflare): `index.js` (routes, checkout, delivery, webhooks, admin API), `paypal.js` (Orders v2 and webhook verification), `util.js`, `schema.sql` (D1). |

@@ -34,6 +34,7 @@ PERIODIC = [
     ops.Periodic("publish", every_s=60, priority=30),
     ops.Periodic("verify_listings", every_s=3600, priority=35),
     ops.Periodic("store_sync", every_s=60, priority=40, max_attempts=5),
+    ops.Periodic("gumroad_sales", every_s=3600, priority=45, max_attempts=5),
     ops.Periodic("marketing", every_s=3600, priority=50),
     ops.Periodic("metricool_export", every_s=24 * 3600, priority=55),
     ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
@@ -82,6 +83,23 @@ def h_store_sync(conn, ctx: Ctx, payload):
     return out
 
 
+def h_gumroad_sales(conn, ctx: Ctx, payload):
+    """Copy Gumroad sales of YieldFlow's products (official API, read-only)."""
+    from .publishing import gumroad
+
+    client = ctx.extra.get("gumroad")
+    if client is None:
+        if not gumroad.token(ctx.cfg):
+            return "skipped: no Gumroad token"
+        client = gumroad.GumroadClient.from_config(ctx.cfg)
+    try:
+        return {"sales_synced": gumroad.sync_sales(conn, client)}
+    except gumroad.GumroadError as exc:
+        raise ops.OwnerNeeded(str(exc)) if "refused the access token" in str(exc) else ops.Retry(str(exc), after_s=3600)
+    except OSError as exc:  # offline (URLError is an OSError)
+        raise ops.Retry(f"Gumroad not reachable: {exc}", after_s=3600)
+
+
 def h_marketing(conn, ctx: Ctx, payload):
     if not ctx.cfg.marketing_enabled:
         return "skipped: marketing is off"
@@ -115,6 +133,7 @@ HANDLERS = {
     "publish": h_publish,
     "verify_listings": h_verify,
     "store_sync": h_store_sync,
+    "gumroad_sales": h_gumroad_sales,
     "marketing": h_marketing,
     "metricool_export": h_metricool,
     "deploy_site": h_deploy,
