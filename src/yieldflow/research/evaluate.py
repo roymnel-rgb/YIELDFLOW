@@ -33,7 +33,8 @@ RESTRICTED_RE = re.compile(
 # (trademark / copyright / personality-rights risk).
 RISKY_CATEGORY_RE = re.compile(
     r"\b(births|deaths|living people|companies|brands|trademarks|products introduced|video games|films|"
-    r"television series|albums|songs|novels|comics|fictional|software|websites|musical groups|sports teams)\b",
+    r"television series|albums|songs|novels|comics|fictional|software|websites|musical groups|"
+    r"(?:hockey|football|soccer|baseball|basketball|rugby|cricket|league|sports?) (?:teams|clubs|franchises))\b",
     re.IGNORECASE,
 )
 

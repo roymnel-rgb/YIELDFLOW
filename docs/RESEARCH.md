@@ -59,6 +59,7 @@ Feed: `https://trends.google.com/trending/rss?geo=US` (`[research] google_trends
 - **Discovery.** Trending terms, busiest first, are mapped to a Wikipedia article. Terms that are restricted, people, brands, teams, films and other creative works, or ambiguous titles are dropped before they become candidates (at most 10 terms checked, at most 3 kept). Survivors are measured like any other idea.
 - **Must be evergreen.** A trending search is usually a news spike. An idea that came from the feed is rejected unless its 12-month Wikipedia seasonality is at or below `max_seasonality` (1.6).
 - **No score points, no confidence.** For every evaluated idea, YieldFlow notes whether it is trending right now (`trending_now` evidence, low confidence). It appears under "Search trends" in the evaluation but adds nothing to the score or confidence, because a one-day snapshot says little about steady demand.
+- **First live read (2026-12-19).** 10 trending searches, all sport, TV, weather or people. Three became ideas (Philadelphia Flyers, Mock draft, Winter storm warning) and all three were rejected as not evergreen (busiest month 2.8x to 3.9x the median). "Philadelphia Flyers" also showed that team categories such as "National Hockey League teams" must count as brands, which is now the case.
 - **What the feed is not.** It gives no history and no interest for a chosen keyword, so it cannot replace Google Trends Explore or measure seasonality.
 
 **Rejection rules:**

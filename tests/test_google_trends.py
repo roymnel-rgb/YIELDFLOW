@@ -161,3 +161,14 @@ def test_trends_can_be_switched_off(home, monkeypatch):
     engine.run_research(conn, cfg, http, TODAY)
     assert not any("trends.google.com" in u for u in http.urls)
     assert not conn.execute("SELECT 1 FROM opportunity_evidence WHERE metric = 'trending_now'").fetchone()
+
+
+def test_sports_team_categories_count_as_brands():
+    # Found in the first live feed read (2026-12-19): "flyers" mapped to an NHL team whose
+    # categories say "National Hockey League teams", not "sports teams".
+    from yieldflow.research.evaluate import RISKY_CATEGORY_RE
+
+    for c in ("National Hockey League teams", "Ice hockey clubs established in 1967", "Sports teams in Ohio"):
+        assert RISKY_CATEGORY_RE.search(c)
+    for c in ("Weather warnings and advisories", "Home improvement", "Book clubs"):
+        assert not RISKY_CATEGORY_RE.search(c)
