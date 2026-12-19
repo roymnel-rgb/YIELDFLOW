@@ -101,6 +101,7 @@ Only Wikipedia, Open Library and Hacker News numbers were used. Nothing in this 
 
 ## Change log
 
+- 2026-12-19, assessment only (no code change): `docs/BUSINESS_BUYERS.md` costs out selling to enterprises/government (verdict: not now) and $29–$99 business toolkits (verdict: one $0 test product), with sourced fees and listings.
 - 2026-12-19: live business monitor (owner request): `yieldflow monitor` (terminal) and `yieldflow monitor --web` (local page, app-menu launcher), live progress from research, production and uploads, `operations.html` reloads every minute. 14 new tests.
 
 - 2026-12-18, Phase 6a: autonomous operation and browser automation (owner request). Job queue with retries and crash recovery, START/PAUSE/RESUME/STOP, approval-gated publishing with duplicate guards and verification, reusable guarded Playwright engine (Payhip helper moved onto it), DOCX/XLSX/CSV/ZIP formats with functionality and originality QA, Metricool CSV plan, operations dashboard. Own store accepts ZIP downloads. `yieldflow run` now runs the job queue (`autopilot.run`). 62 new tests.
