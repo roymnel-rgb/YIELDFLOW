@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
-from .. import ops
+from .. import ops, progress
 from ..config import Config
 from ..db import log_event, now
 
@@ -205,42 +205,63 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print)
     adapters = adapters or {}
     summary: dict = {}
     owner_needed = None
+    work: dict[str, list[str]] = {}
     for mp in enabled(cfg):
         ids = [r["product_id"] for r in conn.execute(
             "SELECT l.product_id FROM listings l JOIN products p ON p.id = l.product_id"
             " WHERE l.marketplace = ? AND l.state = 'approved' AND p.stage IN ('awaiting_publish', 'published')"
             " ORDER BY l.approved_at, l.product_id", (mp,))]
-        if not ids:
-            continue
-        adapter = adapters.get(mp) or ADAPTERS[mp]()
-        if not adapter.available(cfg):
-            summary[mp] = "skipped: not set up yet"
-            continue
-        try:
-            outcomes = adapter.publish(conn, cfg, ids, log=log)
-        except ops.OwnerNeeded as exc:
-            with conn:
-                for pid in ids:
-                    _upsert(conn, pid, mp, "waiting_owner", last_error=str(exc)[:1000])
-            owner_needed = owner_needed or exc
-            summary[mp] = f"waiting for you: {exc}"
-            continue
-        with conn:
-            for o in outcomes:
-                if o.state == "published":
-                    key = o.url.rstrip("/").rsplit("/", 1)[-1] if o.url and mp == "payhip" else None
-                    _upsert(conn, o.product_id, mp, "published", url=o.url, external_key=key, published_at=now(), last_error=None)
-                elif o.state == "waiting_owner":
-                    _upsert(conn, o.product_id, mp, "waiting_owner", last_error=o.detail[:1000])
-                else:
-                    row = conn.execute("SELECT attempts FROM listings WHERE product_id = ? AND marketplace = ?", (o.product_id, mp)).fetchone()
-                    attempts = row["attempts"] + 1
-                    _upsert(conn, o.product_id, mp, "failed" if attempts >= 3 else "approved", attempts=attempts, last_error=o.detail[:1000])
-                log_event(conn, o.product_id, f"listing:{mp}:{o.state}", o.url or o.detail[:300])
-        summary[mp] = [o.__dict__ for o in outcomes]
+        if ids:
+            work[mp] = ids
+    if not work:
+        return summary
+    total = sum(len(v) for v in work.values())
+    progress.begin(conn, "publish", "Uploading approved products", total)
+    done = 0
+    try:
+        for mp, ids in work.items():
+            progress.update(conn, "publish", detail=f"{MARKET_NAMES.get(mp, mp)}: {len(ids)} product(s)")
+            owner_needed = _publish_one(conn, cfg, mp, ids, adapters, log, summary) or owner_needed
+            done += len(ids)
+            progress.update(conn, "publish", done=done)
+    finally:
+        progress.finish(conn, "publish", "waiting for you" if owner_needed else f"{done} of {total} handled")
     if owner_needed is not None:
         raise owner_needed
     return summary
+
+
+MARKET_NAMES = {"payhip": "Payhip", "store": "Your own store"}
+
+
+def _publish_one(conn, cfg: Config, mp: str, ids: list[str], adapters: dict, log, summary: dict):
+    """Publish one marketplace's approved listings; returns OwnerNeeded if it needs the owner."""
+    adapter = adapters.get(mp) or ADAPTERS[mp]()
+    if not adapter.available(cfg):
+        summary[mp] = "skipped: not set up yet"
+        return None
+    try:
+        outcomes = adapter.publish(conn, cfg, ids, log=log)
+    except ops.OwnerNeeded as exc:
+        with conn:
+            for pid in ids:
+                _upsert(conn, pid, mp, "waiting_owner", last_error=str(exc)[:1000])
+        summary[mp] = f"waiting for you: {exc}"
+        return exc
+    with conn:
+        for o in outcomes:
+            if o.state == "published":
+                key = o.url.rstrip("/").rsplit("/", 1)[-1] if o.url and mp == "payhip" else None
+                _upsert(conn, o.product_id, mp, "published", url=o.url, external_key=key, published_at=now(), last_error=None)
+            elif o.state == "waiting_owner":
+                _upsert(conn, o.product_id, mp, "waiting_owner", last_error=o.detail[:1000])
+            else:
+                row = conn.execute("SELECT attempts FROM listings WHERE product_id = ? AND marketplace = ?", (o.product_id, mp)).fetchone()
+                attempts = row["attempts"] + 1
+                _upsert(conn, o.product_id, mp, "failed" if attempts >= 3 else "approved", attempts=attempts, last_error=o.detail[:1000])
+            log_event(conn, o.product_id, f"listing:{mp}:{o.state}", o.url or o.detail[:300])
+    summary[mp] = [o.__dict__ for o in outcomes]
+    return None
 
 
 def fetch_page(url: str, timeout: float = 30) -> tuple[int, str]:

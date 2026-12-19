@@ -47,8 +47,22 @@ systemctl --user enable --now yieldflow.timer
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/yieldflow" "$HOME/.local/bin/yieldflow"
+
+# App-menu entry for the live monitor (opens a read-only page on this laptop).
+mkdir -p "$HOME/.local/share/applications"
+cat > "$HOME/.local/share/applications/yieldflow-monitor.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=YieldFlow Monitor
+Comment=Watch what YieldFlow is doing: progress, products, demand, uploads, sales
+Exec=$VENV/bin/yieldflow monitor --web
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Office;Monitor;
+DESKTOP
 echo
 echo "Installed. Try:  yieldflow status"
 echo "YieldFlow will now research, create and price products by itself. Check progress with: yieldflow status"
 echo "Controls: yieldflow start | pause | resume | stop.  Dashboard: yieldflow ops --open"
+echo "Watch it work live: open 'YieldFlow Monitor' from the app menu, or type: yieldflow monitor"
 echo "Nothing is published until you approve it: yieldflow listings, then yieldflow approve <product>"

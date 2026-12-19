@@ -192,6 +192,21 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     created_at TEXT NOT NULL
 );
 
+-- Live progress of whatever YieldFlow is doing right now (progress.py), read
+-- by the monitor (monitor.py). Counts are real work items (opportunities
+-- checked, product stages done, uploads), never estimates.
+CREATE TABLE IF NOT EXISTS progress (
+    task TEXT PRIMARY KEY,             -- research | produce | publish ...
+    label TEXT NOT NULL,               -- plain English, e.g. "Checking market demand"
+    done INTEGER NOT NULL DEFAULT 0,
+    total INTEGER,                     -- NULL while the amount of work is unknown
+    detail TEXT,                       -- the item being worked on now
+    state TEXT NOT NULL,               -- running | finished | interrupted
+    started_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,

@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
-from . import control, deploy, ops, pipeline, store
+from . import control, deploy, ops, pipeline, progress, store
 from .config import Config
 from .db import log_event
 
@@ -125,6 +125,7 @@ HANDLERS = {
 def run(conn: sqlite3.Connection, ctx: Ctx, max_jobs: int = 100) -> dict:
     """One pass. Caller must hold ``pipeline.single_instance``."""
     recovered = ops.recover(conn)
+    progress.interrupt_all(conn)  # we hold the lock, so nothing is really running
     st = control.state(conn)
     if st != "running":
         # Dashboards still refresh so the owner sees why nothing happens.
