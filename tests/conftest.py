@@ -63,6 +63,15 @@ class FakeLLM:
         return out
 
 
+@pytest.fixture(autouse=True)
+def no_desktop_notifications(monkeypatch):
+    """Tests run on the owner's laptop: one once told him "YieldFlow needs you" (2026-12-18)."""
+    import shutil
+
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda cmd, *a, **k: None if cmd == "notify-send" else real(cmd, *a, **k))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("YIELDFLOW_HOME", str(tmp_path / "data"))

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import sqlite3
 import urllib.error
 import urllib.request
@@ -78,7 +77,7 @@ class OwnStoreMarketplace:
 
 
 class PayhipMarketplace:
-    """Payhip: no API for products, so the guarded browser helper adds them."""
+    """Payhip: no API for products and it refuses automated browsers, so the owner adds them."""
     name = "payhip"
 
     def __init__(self, uploader=None):
@@ -90,8 +89,9 @@ class PayhipMarketplace:
     def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
         from . import payhip_browser as pb
 
-        if self.uploader is None and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            raise ops.OwnerNeeded("Payhip uploads need the desktop. Run `yieldflow publish` while you're logged in.")
+        if self.uploader is None:
+            # Payhip refuses automated browsers (docs/PAYHIP_HELPER.md), so never open one.
+            return [Outcome(pid, "waiting_owner", detail=pb.manual_steps(pid)) for pid in ids]
         try:
             results = pb.upload_queue(conn, cfg, ids=ids, mode="auto", uploader=self.uploader, log=log)
         except pb.PayhipOwnerNeeded as exc:

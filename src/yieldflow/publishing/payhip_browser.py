@@ -1,4 +1,8 @@
-"""Payhip upload helper: fills in Payhip's "add product" form for the owner.
+"""NOT USED since 2026-12-18: Payhip refuses automated browsers, so nothing in
+YieldFlow opens this any more (docs/PAYHIP_HELPER.md). Kept, with its tests, in
+case Payhip ever allows it.
+
+Payhip upload helper: fills in Payhip's "add product" form for the owner.
 
 The owner chose this on 2026-12-17 to remove the manual Payhip step. Why it is
 done in a browser: Payhip's public API cannot create products (it covers only
@@ -67,6 +71,10 @@ UPLOAD_CLOSED = (
     "yieldflow mark-published {pid} <its link>\n"
     "Otherwise try again with: yieldflow payhip upload {pid}   or add it yourself with: yieldflow paste {pid}"
 )
+
+
+def manual_steps(pid: str) -> str:
+    return f"Add it to Payhip in your normal browser with: yieldflow paste {pid}"
 
 
 def load_selectors(home: Path | None = None) -> dict:

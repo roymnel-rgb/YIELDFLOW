@@ -152,14 +152,26 @@ def test_unknown_marketplace_and_product(cfg, conn):
         mk.approve(conn, cfg, "nope")
 
 
-def test_payhip_without_desktop_asks_for_owner(cfg, conn, monkeypatch):
+def test_payhip_never_opens_a_browser(cfg, conn, monkeypatch):
+    from yieldflow.publishing import payhip_browser as pb
+
     pid = _ready(cfg, conn)
     mk.approve(conn, cfg, pid)
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    with pytest.raises(ops.OwnerNeeded):
-        mk.publish_approved(conn, cfg)
-    assert _state(conn, pid)["state"] == "waiting_owner"
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(pb, "PayhipUploader", lambda *a, **k: pytest.fail("opened the Payhip browser"))
+    mk.publish_approved(conn, cfg)  # no OwnerNeeded: the job finishes instead of waiting
+    row = _state(conn, pid)
+    assert row["state"] == "waiting_owner" and f"yieldflow paste {pid}" in row["last_error"]
+    assert mk.publish_approved(conn, cfg) == {}  # and is not tried again
+
+
+def test_payhip_command_only_explains(capsys, monkeypatch):
+    from yieldflow import cli
+    from yieldflow.publishing import payhip_browser as pb
+
+    monkeypatch.setattr(pb, "PayhipUploader", lambda *a, **k: pytest.fail("opened the Payhip browser"))
+    cli.main(["payhip", "signin"])
+    assert "yieldflow paste" in capsys.readouterr().out
 
 
 def test_cli_approve_and_listings(cfg, conn, capsys):
