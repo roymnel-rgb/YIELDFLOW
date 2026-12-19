@@ -208,7 +208,7 @@ def test_dashboard_plain_english_and_no_demo_data(home, monkeypatch):
 
 def test_registry_documents_excluded_sources():
     names = {s.name: s for s in sources.REGISTRY}
-    for excluded in ("Google Trends", "Reddit Data API", "Etsy Open API v3", "eBay Browse API", "Stack Exchange API"):
+    for excluded in ("Google Trends API / Explore page", "Reddit Data API", "Etsy Open API v3", "eBay Browse API", "Stack Exchange API"):
         assert names[excluded].used is False and names[excluded].notes
 
 

@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
     problem_basis TEXT NOT NULL,       -- curated | template (both are hypotheses, not evidence)
     product_type TEXT NOT NULL,
     sections_hint_json TEXT NOT NULL DEFAULT '[]',
-    origin TEXT NOT NULL,              -- seed | related:<opportunity id>
+    origin TEXT NOT NULL,              -- seed | related:<opportunity id> | trends:<geo>
     status TEXT NOT NULL,              -- new | evaluated | qualified | rejected | queued | error
     score REAL,
     confidence TEXT,
