@@ -198,3 +198,17 @@ def test_payout_pages_are_blocked_on_payhip(cfg, conn):
             up._engine.goto(page, "https://payhip.com/settings/payouts")
     finally:
         up.__exit__(None, None, None)
+
+
+def test_refusal_page_stops_at_once_with_manual_steps(tmp_path):
+    """TEST FIXTURE of the Cloudflare page Payhip showed on 2026-12-19."""
+    import time
+
+    with pb.PayhipUploader(tmp_path / "p", pb.load_selectors(), headless=True, executable_path=_chromium(),
+                           sign_in_wait_s=60, log=lambda m: None) as up:
+        up.context.route("https://payhip.com/**", lambda r: r.fulfill(
+            status=403, content_type="text/html", body="<h1>Sorry, you have been blocked</h1><h2>You are unable to access payhip.com</h2>"))
+        start = time.time()
+        with pytest.raises(pb.PayhipOwnerNeeded, match="mark-published"):
+            up.ensure_signed_in(up.page())
+        assert time.time() - start < 30

@@ -100,6 +100,8 @@ Only Wikipedia, Open Library and Hacker News numbers were used. Nothing in this 
 
 ## Change log
 
+- 2026-12-19: **Payhip browser automation does not work in practice.** Payhip's Cloudflare protection refused the first real sign-in from YieldFlow's browser (`docs/PAYHIP_HELPER.md`). The helper now recognises the refusal and stops (`engine.BLOCKED_TEXT_RE`). Payhip products are added by hand and recorded with `mark-published`, which now also settles the listing; `verify_published` no longer marks a listing failed when the site refuses automated checks. The own store is the only fully automatic sales channel.
+
 - 2026-12-18, first full cycle on the owner's laptop with Phase 6a installed. Three real products (camping, home maintenance, time management; made by qwen3.5:4b on 2026-12-17) are rebuilt with editable files, pass QA and wait for the owner's approval; nothing is published. Fixes found by running it for real:
   - Demand figures were means, inflated by isolated traffic spikes ("Home improvement": mean 1,289/day, typical day 86). `research/sources.py` now uses medians. Scores recorded earlier are too high for spiky topics.
   - Rejected topics are now re-measured when stale, and `yieldflow research` re-measures everything (`engine.run_research`). Live run: 30 topics, 17 qualified, 11 rejected.

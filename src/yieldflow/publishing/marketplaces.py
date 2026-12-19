@@ -265,6 +265,9 @@ def verify_published(conn, cfg: Config, adapters=None, fetch=fetch_page) -> dict
         except (urllib.error.URLError, OSError) as exc:  # offline: try next time, no penalty
             out["unreachable"].append(r["product_id"])
             continue
+        if status in (403, 429, 503):  # the site refuses automated checks (Payhip does): says nothing about the listing
+            out["unreachable"].append(r["product_id"])
+            continue
         ok = status == 200 and bool(r["title"]) and (r["title"] in body or html.escape(r["title"]) in body)
         with conn:
             if ok:

@@ -2,6 +2,12 @@
 
 _Added 2026-12-17 at the owner's request. Code: `src/yieldflow/publishing/payhip_browser.py`. Page labels: `src/yieldflow/publishing/payhip_selectors.toml`._
 
+## Status: refused by Payhip at sign-in (2026-12-19)
+
+On the first real attempt the login page loaded, but submitting it in YieldFlow's browser returned Cloudflare's "Sorry, you have been blocked" page 16 seconds later. Payhip's login page opened normally in another browser on the same connection, so it isn't a block on the owner's internet address. The likely cause is that Payhip's protection recognises an automated browser; only Payhip can confirm that (Ray ID a6c2dacb1916c025). Plain scripted requests get the same refusal.
+
+YieldFlow does not disguise its browser to get past this. The helper now stops at once and points to the manual steps: add the product in a normal browser with `PUBLISH-ON-PAYHIP.md`, then run `yieldflow mark-published`. Treat everything below as built but not usable on Payhip unless Payhip allows it.
+
 ## Why a browser helper
 
 Payhip's public API manages only coupons and licence keys ([API reference](https://payhip.com/api-reference), checked 2026-12-16), so there is no official way to create a product by code. Payhip's [terms of service](https://payhip.com/terms) (last updated 19 February 2018) contain no clause about automated access. The owner asked for the upload to be automated, so YieldFlow fills in Payhip's normal "add product" form the way a person would.

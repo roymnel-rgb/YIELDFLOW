@@ -170,3 +170,18 @@ def test_cli_approve_and_listings(cfg, conn, capsys):
     assert "pending_approval" in capsys.readouterr().out
     cli.main(["approve", "moving-house", "--marketplace", "payhip"])
     assert "Approved for payhip" in capsys.readouterr().out
+
+
+def test_manual_payhip_publish_settles_listing_and_refused_check_is_no_failure(cfg, conn):
+    from conftest import FakeLLM, write_brief
+    from yieldflow import pipeline
+    from yieldflow.publishing import marketplaces as m
+
+    write_brief(cfg)
+    pipeline.run_once(conn, cfg, FakeLLM())
+    m.ensure_listings(conn, cfg)
+    pipeline.mark_published(conn, cfg, "moving-house", "https://payhip.com/b/AbC1")
+    for _ in range(m.MAX_VERIFY_ATTEMPTS + 1):
+        m.verify_published(conn, cfg, fetch=lambda url: (403, ""))
+    row = conn.execute("SELECT * FROM listings WHERE marketplace = 'payhip'").fetchone()
+    assert row["state"] == "published" and row["url"] == "https://payhip.com/b/AbC1"

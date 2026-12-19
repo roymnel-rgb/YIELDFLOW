@@ -41,6 +41,13 @@ class PayhipHelperError(RuntimeError):
     pass
 
 
+BLOCKED_HELP = (
+    "Payhip's security service refused YieldFlow's browser, so it can't add products there. Add the product in your "
+    "normal browser with the steps in its PUBLISH-ON-PAYHIP.md (in ~/yieldflow-data/listing-queue/), then run: "
+    "yieldflow mark-published <product> <its link>"
+)
+
+
 class PayhipOwnerNeeded(PayhipHelperError):
     """Sign-in, CAPTCHA or 2-step check that only the owner can do."""
 
@@ -157,16 +164,18 @@ class PayhipUploader:
         try:
             self._engine.wait_for_human(page, self._signed_in, "Payhip", wait_s=self.sign_in_wait_s)
         except HumanCheck as exc:
+            if exc.kind == "blocked":
+                raise PayhipOwnerNeeded(BLOCKED_HELP) from exc
             raise PayhipOwnerNeeded("Not signed in to Payhip in time (sign-in, CAPTCHA or 2-step check). "
                                     "Run `yieldflow payhip signin` when you're ready.") from exc
 
     def _human_pause(self, page) -> None:
         """A CAPTCHA or 2-step check mid-way: hand over to the owner."""
-        if detect_human_check(page) in ("captcha", "two_factor"):
+        if detect_human_check(page) in ("blocked", "captcha", "two_factor"):
             try:
                 self._engine.wait_for_human(page, lambda p: True, "Payhip", wait_s=self.sign_in_wait_s)
             except HumanCheck as exc:
-                raise PayhipOwnerNeeded(str(exc)) from exc
+                raise PayhipOwnerNeeded(BLOCKED_HELP if exc.kind == "blocked" else str(exc)) from exc
 
     def already_listed(self, page, title: str) -> bool:
         """Duplicate guard: is a product with exactly this title on the products page?"""
