@@ -64,6 +64,14 @@ max_seasonality = 1.6
 min_score = 60
 # Move qualifying opportunities into production automatically.
 auto_advance = true
+# Google Trends "Trending now" RSS (Google's own export, cited as "Data source:
+# Google Trends"). Read once per run. Trending searches are mostly news, sport
+# and celebrities, so ideas from it must pass every normal check AND be
+# evergreen to qualify. It never adds score points.
+google_trends = true
+trends_geo = "US"
+# At most this many new ideas per run come from trending searches.
+max_trend_candidates = 3
 # Politeness: at most this many new topics are investigated per run.
 max_new_candidates_per_run = 15
 # Keeps the manual Payhip publishing step manageable.
@@ -179,6 +187,9 @@ class Config:
     max_new_products_per_week: int = 3
     research_interval_days: int = 7
     research_contact: str = ""
+    research_google_trends: bool = True
+    research_trends_geo: str = "US"
+    max_trend_candidates: int = 3
     secrets: dict = field(default_factory=dict)
 
     @property
@@ -290,5 +301,8 @@ def load(home: Path | None = None) -> Config:
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
         research_interval_days=int(research.get("interval_days", 7)),
         research_contact=str(research.get("contact", "")),
+        research_google_trends=bool(research.get("google_trends", True)),
+        research_trends_geo=str(research.get("trends_geo", "US")),
+        max_trend_candidates=int(research.get("max_trend_candidates", 3)),
         secrets=secrets,
     )

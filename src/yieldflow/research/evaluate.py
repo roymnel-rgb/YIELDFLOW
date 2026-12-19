@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 
 from .. import pricing
 from ..config import Config
-from .sources import Evidence
+from .sources import TRENDS_SOURCE, Evidence
 
 # Topics needing professional advice or carrying legal/safety risk.
 RESTRICTED_RE = re.compile(
@@ -33,7 +33,8 @@ RESTRICTED_RE = re.compile(
 # (trademark / copyright / personality-rights risk).
 RISKY_CATEGORY_RE = re.compile(
     r"\b(births|deaths|living people|companies|brands|trademarks|products introduced|video games|films|"
-    r"television series|albums|songs|novels|comics|fictional|software|websites|musical groups|sports teams)\b",
+    r"television series|albums|songs|novels|comics|fictional|software|websites|musical groups|"
+    r"(?:hockey|football|soccer|baseball|basketball|rugby|cricket|league|sports?) (?:teams|clubs|franchises))\b",
     re.IGNORECASE,
 )
 
@@ -102,7 +103,11 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
     elif views.value < cfg.research_min_daily_views:
         ev.rejection_reasons.append(
             f"Insufficient evidence of demand: {views.value:,.0f} views/day is below the {cfg.research_min_daily_views:,.0f} minimum")
-    observed_sources = {e.source for e in evidence if e.kind == "observed" and e.value is not None}
+    # The trending-now signal is a snapshot of news-driven spikes: it is shown, but it
+    # never counts towards confidence or the score.
+    observed_sources = {e.source for e in evidence
+                        if e.kind == "observed" and e.value is not None and e.source != TRENDS_SOURCE}
+    trend = _metric(evidence, "trending_now")
     if len(observed_sources) < 2:
         ev.rejection_reasons.append("Insufficient evidence: fewer than 2 independent sources returned data")
 
@@ -158,6 +163,13 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
 
     ev.score = round(sum(x.points for x in f), 1)
 
+    # Ideas that came from a trending search must prove they are not a news spike.
+    if str(opp.get("origin") or "").startswith("trends:") and evergreen is not True:
+        ev.rejection_reasons.append(
+            "Came from a trending search but is not evergreen: " + (
+                f"busiest month is {season.value:.2f}x the median (limit {cfg.max_seasonality})" if season and season.value
+                else "seasonality unknown"))
+
     # ---------------- confidence
     n_obs = len(observed_sources)
     ev.confidence = "high" if n_obs >= 3 else "medium" if n_obs == 2 else "low"
@@ -169,7 +181,10 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
         "Customer problem": {"value": opp.get("problem", ""), "basis": opp.get("problem_basis", "estimate")},
         "Target audience": {"value": opp.get("audience", ""), "basis": opp.get("problem_basis", "estimate")},
         "Evidence of demand": {"value": views.detail if views else "no data", "basis": "observed" if views else "no data"},
-        "Search trends": {"value": (momentum.detail if momentum else "no data") + " (Wikipedia readership, used in place of Google Trends, which is not openly available)", "basis": "observed" if momentum else "no data"},
+        "Search trends": {"value": (momentum.detail if momentum else "no data")
+                          + " (Wikipedia readership: Google's search-interest history is not openly available)"
+                          + (f" Google Trends now: {trend.detail}" if trend else ""),
+                          "basis": "observed" if momentum or trend else "no data"},
         "Competition": {"value": books.detail if books else "no data", "basis": "observed" if books else "no data"},
         "Existing product pricing": {"value": "No permitted automatic source. Owner can add real prices with 'yieldflow comps'.", "basis": "no data"},
         "Customer dissatisfaction": {"value": "No permitted source for public reviews (Amazon and Etsy forbid collection).", "basis": "no data"},

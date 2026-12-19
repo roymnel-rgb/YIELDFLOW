@@ -331,6 +331,8 @@ def cmd_research(args):
           f"{len(out['advanced'])} sent to production.")
     if out["errors"]:
         print(f"{len(out['errors'])} source problems (see dashboard).")
+    if out.get("trending_searches"):
+        print(f"Google Trends: {out['trending_searches']} trending searches read (Data source: Google Trends).")
     print(f"Dashboard: {path}")
 
 
