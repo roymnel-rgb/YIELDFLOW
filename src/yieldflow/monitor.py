@@ -325,7 +325,8 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
     sales = {"count": live["count"], "currencies": {c: {"sales": t["sales"], "gross": _money(t["gross"]), "fees": _money(t["fees"]),
                                                        "fees_unknown": t["fees_unknown"], "refunded": _money(t["refunded"]), "net": _money(t["net"])}
                                                    for c, t in live["currencies"].items()},
-             "attention": len(live["attention"]), "test_sales": store.report(conn, "sandbox")["count"]}
+             "attention": len(live["attention"]), "test_sales": store.report(conn, "sandbox")["count"],
+             "recent_test_sales": store.test_sales(conn)}
 
     # Needs you
     needs = []
@@ -501,6 +502,8 @@ def render_text(snap: dict, width: int = 100, color: bool = False, tick: int = 0
         out.append(c(f"  {s['attention']} sale(s) need attention: yieldflow sales", "33"))
     if s["test_sales"]:
         out.append(c(f"  plus {s['test_sales']} PayPal sandbox test sale(s): test money, not counted", "2"))
+        for t in s["recent_test_sales"]:
+            out.append(c("    TEST " + _cut(store.test_sale_text(t), w - 10), "2"))
 
     head(f"Needs you ({len(snap['needs_you'])})")
     if not snap["needs_you"]:

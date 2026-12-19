@@ -15,7 +15,7 @@ YieldFlow's rules forbid depending on a subscription, and the owner wants infras
 
 ## When the browser is used at all
 
-Only when (1) the platform has no official API for the job, and (2) its terms don't forbid automated use. Today that is one job: adding products on Payhip (Payhip's API covers only coupons and licence keys; its terms, last updated 2018-02-19, have no clause on automated access). Re-check a platform's terms before adding a browser adapter for it.
+Only when (1) the platform has no official API for the job, and (2) its terms don't forbid automated use. **Today that is no job at all:** Payhip was the only one, and it refuses automated browsers, so it was switched off on 2026-12-18 ([PAYHIP_HELPER.md](PAYHIP_HELPER.md)). The engine and its safety rules stay for any future platform that allows it. Re-check a platform's terms before adding a browser adapter for it.
 
 Not automated by browser, on purpose:
 - **Metricool.** Its terms (section 2.8) allow integration only through its API or iFrame, and the API needs a paid plan. YieldFlow writes a CSV for Metricool's own import screen instead (`docs/MARKETING.md`).

@@ -137,6 +137,8 @@ def test_sales_sync_and_report_keep_test_money_separate(conn):
     text = store.format_report(rep)
     assert "REAL sales: 4" in text and "Needs your attention" in text
     assert store.report(conn, "sandbox")["count"] == 1
+    (t,) = store.test_sales(conn)  # only the sandbox one, with amount, product and time
+    assert t["amount"] == "4.99 USD" and t["title"] == "moving-house" and "2026" in t["at"]
 
     # a later refund updates the existing row instead of adding a sale
     fake.ledger[0] = _sale(1, status="refunded", refunded=499)

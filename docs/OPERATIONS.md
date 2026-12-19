@@ -42,7 +42,7 @@ A failing job is retried with growing waits (2, 4, 8 minutes... up to 6 hours), 
 
 ## Approvals
 
-Every finished product gets a listing per marketplace (Payhip, and your own store once it exists), waiting for your approval. `yieldflow listings` shows them. Look at the product's folder in `~/yieldflow-data/listing-queue/`, then `yieldflow approve <product>` (or `--marketplace payhip`), or `yieldflow reject <product>`. The next run publishes it; `yieldflow publish` does it now. Your own store's `auto_publish = true` counts as approval for the own store only. Setting `[publishing] require_approval = false` turns approvals off; it is on by default and YieldFlow never changes it.
+Every finished product gets a listing per marketplace (Payhip, and your own store once it exists), waiting for your approval. `yieldflow listings` shows them. Look at the product's folder in `~/yieldflow-data/listing-queue/`, then `yieldflow approve <product>` (or `--marketplace payhip`), or `yieldflow reject <product>`. The next run publishes it; `yieldflow publish` does it now. Payhip is the exception: you add those yourself with `yieldflow paste <product>`. Your own store's `auto_publish = true` counts as approval for the own store only. Setting `[publishing] require_approval = false` turns approvals off; it is on by default and YieldFlow never changes it.
 
 ## Live monitor (watch it work)
 

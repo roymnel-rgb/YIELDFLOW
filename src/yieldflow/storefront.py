@@ -168,7 +168,7 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str, 
 <p class="price" id="price">{price}</p>
 {buy}
 {desc}<h2>What's inside</h2><ul>{bullets}</ul>
-<p>Format: printable PDF, US Letter and A4. Instant download after payment.</p></article>"""
+<p>Format: printable PDF (US Letter and A4) plus an editable Word, Excel and CSV bundle. Instant download after payment.</p></article>"""
         (tmp / "p" / f"{pid}.html").write_text(
             PAGE.format(title=escape(c["title"]), meta=escape(c["subtitle"]), root="../", store=escape(store_name), body=body, head=head, banner=banner)
         )

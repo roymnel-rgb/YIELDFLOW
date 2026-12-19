@@ -22,7 +22,7 @@ def http():
 
 def test_wikimedia_pageviews_live(http):
     pv = sources.pageviews(http, "Job_interview")
-    assert pv.recent_avg > 0 and len(pv.monthly) == 12 and pv.seasonality is not None
+    assert pv.recent_daily > 0 and len(pv.monthly) == 12 and pv.seasonality is not None
 
 
 def test_mediawiki_live(http):

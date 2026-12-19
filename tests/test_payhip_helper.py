@@ -198,3 +198,40 @@ def test_payout_pages_are_blocked_on_payhip(cfg, conn):
             up._engine.goto(page, "https://payhip.com/settings/payouts")
     finally:
         up.__exit__(None, None, None)
+
+
+def test_refusal_page_stops_at_once_with_manual_steps(tmp_path):
+    """TEST FIXTURE of the Cloudflare page Payhip showed on 2026-12-19."""
+    import time
+
+    with pb.PayhipUploader(tmp_path / "p", pb.load_selectors(), headless=True, executable_path=_chromium(),
+                           sign_in_wait_s=60, log=lambda m: None) as up:
+        up.context.route("https://payhip.com/**", lambda r: r.fulfill(
+            status=403, content_type="text/html", body="<h1>Sorry, you have been blocked</h1><h2>You are unable to access payhip.com</h2>"))
+        start = time.time()
+        with pytest.raises(pb.PayhipOwnerNeeded, match="mark-published"):
+            up.ensure_signed_in(up.page())
+        assert time.time() - start < 30
+
+
+@pytest.mark.parametrize("step", ["signin", "upload"])
+def test_closing_the_window_gives_a_plain_message(cfg, conn, monkeypatch, step):
+    real = pb.PayhipUploader
+    up_kwargs = dict(headless=True, executable_path=_chromium(), sign_in_wait_s=60)
+
+    class Closing(real):
+        def ensure_signed_in(self, page):
+            self.context.close()  # the owner closes the window
+            page.wait_for_timeout(1000)
+
+    monkeypatch.setattr(pb, "PayhipUploader", lambda *a, **k: Closing(*a, **{**k, **up_kwargs}))
+    if step == "signin":
+        with pytest.raises(pb.PayhipWindowClosed, match="Nothing was lost"):
+            pb.sign_in_only(cfg, log=lambda m: None)
+        return
+    write_brief(cfg)
+    pipeline.run_once(conn, cfg, FakeLLM())
+    with pytest.raises(pb.PayhipWindowClosed, match="yieldflow paste moving-house"):
+        pb.upload_queue(conn, cfg, log=lambda m: None)
+    row = conn.execute("SELECT stage, payhip_url FROM products").fetchone()
+    assert row["stage"] == "awaiting_publish" and row["payhip_url"] is None

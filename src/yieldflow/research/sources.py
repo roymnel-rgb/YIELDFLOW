@@ -110,16 +110,18 @@ PAGEVIEWS = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.
 @dataclass
 class Pageviews:
     article: str
-    recent_avg: float
-    previous_avg: float
-    monthly: list[int] = field(default_factory=list)
+    # Typical (median) views per day. Not the mean: single days of 3,000-30,000
+    # views on a 70-a-day article were seen live, and would fake demand.
+    recent_daily: float
+    previous_daily: float
+    monthly: list[float] = field(default_factory=list)
     url: str = ""
     retrieved_at: str = ""
     period: str = ""
 
     @property
     def momentum(self) -> float:
-        return self.recent_avg / self.previous_avg if self.previous_avg else 0.0
+        return self.recent_daily / self.previous_daily if self.previous_daily else 0.0
 
     @property
     def seasonality(self) -> float | None:
@@ -140,15 +142,16 @@ def pageviews(http: Http, article: str, today: date | None = None) -> Pageviews:
         ts = item["timestamp"]
         views[date(int(ts[:4]), int(ts[4:6]), int(ts[6:8]))] = int(item["views"])
 
-    def total(a, b):
-        return sum(v for d, v in views.items() if a <= d <= b)
+    def typical(a, b):
+        """Median views per day from a to b; days without data count as 0."""
+        return statistics.median(views.get(a + timedelta(days=i), 0) for i in range((b - a).days + 1))
 
     split = end - timedelta(days=59)
-    monthly = [total(end - timedelta(days=30 * i + 29), end - timedelta(days=30 * i)) for i in range(11, -1, -1)]
+    monthly = [typical(end - timedelta(days=30 * i + 29), end - timedelta(days=30 * i)) for i in range(11, -1, -1)]
     return Pageviews(
         article=article,
-        recent_avg=total(split, end) / 60,
-        previous_avg=total(split - timedelta(days=60), split - timedelta(days=1)) / 60,
+        recent_daily=typical(split, end),
+        previous_daily=typical(split - timedelta(days=60), split - timedelta(days=1)),
         monthly=monthly,
         url=f"https://pageviews.wmcloud.org/?project=en.wikipedia.org&pages={title}&range=last-year",
         retrieved_at=f.retrieved_at,
@@ -159,16 +162,16 @@ def pageviews(http: Http, article: str, today: date | None = None) -> Pageviews:
 def pageview_evidence(pv: Pageviews) -> list[Evidence]:
     name = pv.article.replace("_", " ")
     out = [
-        Evidence("Wikimedia Pageviews", "observed", "daily_views_60d", round(pv.recent_avg, 1),
-                 f"Wikipedia article '{name}' averaged {pv.recent_avg:,.0f} human views/day over the last 60 days.",
+        Evidence("Wikimedia Pageviews", "observed", "daily_views_60d", round(pv.recent_daily, 1),
+                 f"Wikipedia article '{name}' had a typical (median) {pv.recent_daily:,.0f} human views/day over the last 60 days.",
                  pv.url, pv.retrieved_at, "high"),
         Evidence("Wikimedia Pageviews", "observed", "momentum", round(pv.momentum, 3),
-                 f"Last 60 days vs the 60 before: {pv.recent_avg:,.0f}/day vs {pv.previous_avg:,.0f}/day.",
+                 f"Typical day in the last 60 days vs the 60 before: {pv.recent_daily:,.0f}/day vs {pv.previous_daily:,.0f}/day.",
                  pv.url, pv.retrieved_at, "high"),
     ]
     s = pv.seasonality
     out.append(Evidence("Wikimedia Pageviews", "observed", "seasonality", round(s, 3) if s else None,
-                        (f"Busiest 30-day block was {s:.2f}x the median block over {pv.period}." if s
+                        (f"A typical day in the busiest 30-day block had {s:.2f}x the views of the median block over {pv.period}." if s
                          else "Under a year of data: seasonality unknown."),
                         pv.url, pv.retrieved_at, "high" if s else "low"))
     return out

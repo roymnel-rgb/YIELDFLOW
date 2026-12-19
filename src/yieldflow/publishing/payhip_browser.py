@@ -1,4 +1,8 @@
-"""Payhip upload helper: fills in Payhip's "add product" form for the owner.
+"""NOT USED since 2026-12-18: Payhip refuses automated browsers, so nothing in
+YieldFlow opens this any more (docs/PAYHIP_HELPER.md). Kept, with its tests, in
+case Payhip ever allows it.
+
+Payhip upload helper: fills in Payhip's "add product" form for the owner.
 
 The owner chose this on 2026-12-17 to remove the manual Payhip step. Why it is
 done in a browser: Payhip's public API cannot create products (it covers only
@@ -35,14 +39,42 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-from ..browser.engine import INSTALL_HINT, BrowserEngine, BrowserError, HumanCheck, detect_human_check, profile_dir
+from ..browser.engine import INSTALL_HINT, BrowserEngine, BrowserError, HumanCheck, detect_human_check, profile_dir, window_closed
 
 class PayhipHelperError(RuntimeError):
     pass
 
 
+BLOCKED_HELP = (
+    "Payhip's security service refused YieldFlow's browser, so it can't add products there. Add the product in your "
+    "normal browser with the steps in its PUBLISH-ON-PAYHIP.md (in ~/yieldflow-data/listing-queue/), then run: "
+    "yieldflow mark-published <product> <its link>"
+)
+
+
 class PayhipOwnerNeeded(PayhipHelperError):
     """Sign-in, CAPTCHA or 2-step check that only the owner can do."""
+
+
+class PayhipWindowClosed(PayhipOwnerNeeded):
+    """The owner closed YieldFlow's browser window."""
+
+
+SIGN_IN_CLOSED = (
+    "The YieldFlow browser window was closed, so sign-in stopped. Nothing was lost and nothing was uploaded.\n"
+    "Payhip has been refusing this window, so the easier way is: yieldflow paste <product>\n"
+    "To try the window again: yieldflow payhip signin"
+)
+UPLOAD_CLOSED = (
+    "The YieldFlow browser window was closed, so the upload stopped. Your product files are safe.\n"
+    "If 'Add Product' had already been clicked, check your Payhip products first. If it's there, run: "
+    "yieldflow mark-published {pid} <its link>\n"
+    "Otherwise try again with: yieldflow payhip upload {pid}   or add it yourself with: yieldflow paste {pid}"
+)
+
+
+def manual_steps(pid: str) -> str:
+    return f"Add it to Payhip in your normal browser with: yieldflow paste {pid}"
 
 
 def load_selectors(home: Path | None = None) -> dict:
@@ -157,16 +189,18 @@ class PayhipUploader:
         try:
             self._engine.wait_for_human(page, self._signed_in, "Payhip", wait_s=self.sign_in_wait_s)
         except HumanCheck as exc:
+            if exc.kind == "blocked":
+                raise PayhipOwnerNeeded(BLOCKED_HELP) from exc
             raise PayhipOwnerNeeded("Not signed in to Payhip in time (sign-in, CAPTCHA or 2-step check). "
                                     "Run `yieldflow payhip signin` when you're ready.") from exc
 
     def _human_pause(self, page) -> None:
         """A CAPTCHA or 2-step check mid-way: hand over to the owner."""
-        if detect_human_check(page) in ("captcha", "two_factor"):
+        if detect_human_check(page) in ("blocked", "captcha", "two_factor"):
             try:
                 self._engine.wait_for_human(page, lambda p: True, "Payhip", wait_s=self.sign_in_wait_s)
             except HumanCheck as exc:
-                raise PayhipOwnerNeeded(str(exc)) from exc
+                raise PayhipOwnerNeeded(BLOCKED_HELP if exc.kind == "blocked" else str(exc)) from exc
 
     def already_listed(self, page, title: str) -> bool:
         """Duplicate guard: is a product with exactly this title on the products page?"""
@@ -230,6 +264,8 @@ class PayhipUploader:
         except PayhipHelperError:
             raise
         except Exception as exc:  # page changed, element missing, timeout...
+            if window_closed(exc):
+                raise PayhipWindowClosed(UPLOAD_CLOSED.format(pid=listing.product_id)) from None
             res.status = "failed"
             res.detail = f"{type(exc).__name__}: {str(exc)[:400]}"
             shot = listing.folder / "payhip-helper-error.png"
@@ -244,7 +280,14 @@ class PayhipUploader:
 def sign_in_only(cfg, log=print) -> None:
     """Open the helper's browser so the owner can sign in to Payhip once."""
     with PayhipUploader(profile_dir(cfg.home), load_selectors(cfg.home), log=log) as up:
-        up.ensure_signed_in(up.page())
+        try:
+            up.ensure_signed_in(up.page())
+        except PayhipHelperError:
+            raise
+        except Exception as exc:
+            if window_closed(exc):
+                raise PayhipWindowClosed(SIGN_IN_CLOSED) from None
+            raise
         log("Signed in. YieldFlow's Payhip browser will remember this.")
 
 

@@ -16,6 +16,7 @@ import sqlite3
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from . import __version__
@@ -246,6 +247,23 @@ def report(conn: sqlite3.Connection, env: str = "live") -> dict:
             p["refunds"] += 1
     attention = [dict(r) for r in rows if r["status"] in ATTENTION]
     return {"env": env, "currencies": by_ccy, "products": products, "attention": attention, "count": len(rows)}
+
+
+def test_sales(conn: sqlite3.Connection, limit: int = 5) -> list[dict]:
+    """The latest PayPal sandbox purchases. Test money: never part of earnings."""
+    rows = conn.execute(
+        "SELECT s.*, json_extract(p.content_json, '$.title') AS title FROM sales s LEFT JOIN products p ON p.id = s.product_id"
+        " WHERE s.env = 'sandbox' ORDER BY s.created_at DESC LIMIT ?", (limit,)).fetchall()
+    out = []
+    for r in rows:
+        when = datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone()
+        out.append({"title": r["title"] or r["product_id"] or "(unknown)", "amount": f"{r['gross_cents'] / 100:,.2f} {r['currency']}",
+                    "at": when.strftime("%d %b %Y, %H:%M"), "status": r["status"]})
+    return out
+
+
+def test_sale_text(t: dict) -> str:
+    return f"{t['amount']}  {t['title']}  {t['at']}  ({t['status']})"
 
 
 def format_report(rep: dict) -> str:

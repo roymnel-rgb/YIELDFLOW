@@ -317,7 +317,7 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         return out
     http = http or PoliteHttp(contact=cfg.research_contact)
     try:
-        return _run(conn, cfg, http, today, out)
+        return _run(conn, cfg, http, today, out, force)
     except BaseException as exc:
         progress.finish(conn, "research", f"stopped by a problem: {exc}")
         raise
@@ -328,16 +328,19 @@ def _title(conn, oid: str) -> str:
     return row["title"] if row else oid
 
 
-def _run(conn: sqlite3.Connection, cfg: Config, http: Http, today: date | None, out: dict) -> dict:
+def _run(conn: sqlite3.Connection, cfg: Config, http: Http, today: date | None, out: dict,
+         force: bool = False) -> dict:
     progress.begin(conn, "research", "Checking market demand", None,
                    "Looking for new product ideas (Wikipedia, Open Library, Hacker News, Google Trends)")
     feed = trending(conn, cfg, http, out["errors"])
     out["trending_searches"] = len(feed.items) if feed else 0
     out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run, feed)
-    stale = (datetime.now(timezone.utc) - timedelta(days=cfg.research_interval_days)).isoformat(timespec="seconds")
+    max_age = timedelta(0) if force else timedelta(days=cfg.research_interval_days)
+    stale = (datetime.now(timezone.utc) - max_age).isoformat(timespec="seconds")
     todo = [r["id"] for r in conn.execute(
-        "SELECT id FROM opportunities WHERE status = 'new' OR (status IN ('evaluated', 'qualified') AND "
-        "(last_evaluated IS NULL OR last_evaluated < ?)) ORDER BY first_seen LIMIT ?",
+        # Rejected topics are re-measured too: demand and the owner's thresholds change.
+        "SELECT id FROM opportunities WHERE last_evaluated IS NULL OR last_evaluated < ? "
+        "ORDER BY last_evaluated IS NOT NULL, last_evaluated, first_seen LIMIT ?",
         (stale, cfg.max_new_candidates_per_run * 2))]
     done = 0
     progress.update(conn, "research", done=0, total=len(todo), detail=f"{len(out['discovered'])} new idea(s) found; measuring demand")
@@ -384,7 +387,7 @@ def check_sources(http: Http | None = None) -> list[dict]:
     """One live request per source, to confirm each is reachable from this machine."""
     http = http or PoliteHttp()
     checks = [
-        ("Wikimedia Pageviews", lambda: sources.pageviews(http, "Checklist").recent_avg),
+        ("Wikimedia Pageviews", lambda: sources.pageviews(http, "Checklist").recent_daily),
         ("MediaWiki API", lambda: len(sources.related_articles(http, "Checklist", 3))),
         ("Open Library", lambda: sources.openlibrary_evidence(http, "checklist").value),
         ("Hacker News (Algolia)", lambda: sources.hackernews_evidence(http, "checklist").value),

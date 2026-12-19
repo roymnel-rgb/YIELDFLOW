@@ -190,6 +190,7 @@ def test_sales_only_real_money_counts(cfg, conn):
         sale(1, "sandbox")
     snap = monitor.snapshot(conn, cfg)
     assert snap["sales"]["count"] == 0 and snap["sales"]["test_sales"] == 1
+    assert "TEST 4.99 USD" in monitor.render_text(snap)
     with conn:
         sale(2, "live")
     s = monitor.snapshot(conn, cfg)["sales"]

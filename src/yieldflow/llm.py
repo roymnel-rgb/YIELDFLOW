@@ -18,11 +18,17 @@ Resilience:
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Protocol
+
+# Ollama's default (one thread per core) collapses when the owner is using the
+# laptop: its threads wait for each other. Measured 2026-12-18 with another
+# program busy: default 0.78 tokens/s, 6 threads 5.2, 4 threads 6.5.
+NUM_THREADS = min(4, os.cpu_count() or 4)
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 
@@ -222,6 +228,7 @@ class OllamaClient:
                 "num_predict": profile.num_predict,
                 "top_p": profile.top_p,
                 "repeat_penalty": profile.repeat_penalty,
+                "num_thread": NUM_THREADS,
             },
         }
         if "thinking" in self.capabilities():
