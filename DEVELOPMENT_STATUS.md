@@ -100,6 +100,7 @@ Only Wikipedia, Open Library and Hacker News numbers were used. Nothing in this 
 
 ## Change log
 
+- 2026-12-19: first product on the real test store (owner approved). Camping checklist published, page and PayPal buttons load, and a sandbox order was created through `/api/orders`. **Not yet tested:** paying, downloading, refunding (needs the owner's sandbox buyer login). Fixes: listings are verified after the store is deployed, not before; the store page now mentions the editable files. Added `yieldflow paste` (`publishing/paste_helper.py`, `docs/PASTE_HELPER.md`).
 - 2026-12-19: **Payhip browser automation does not work in practice.** Payhip's Cloudflare protection refused the first real sign-in from YieldFlow's browser (`docs/PAYHIP_HELPER.md`). The helper now recognises the refusal and stops (`engine.BLOCKED_TEXT_RE`). Payhip products are added by hand and recorded with `mark-published`, which now also settles the listing; `verify_published` no longer marks a listing failed when the site refuses automated checks. The own store is the only fully automatic sales channel.
 
 - 2026-12-18, first full cycle on the owner's laptop with Phase 6a installed. Three real products (camping, home maintenance, time management; made by qwen3.5:4b on 2026-12-17) are rebuilt with editable files, pass QA and wait for the owner's approval; nothing is published. Fixes found by running it for real:

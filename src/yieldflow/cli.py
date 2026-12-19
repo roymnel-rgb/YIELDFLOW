@@ -249,6 +249,24 @@ def cmd_mark_published(args):
     print(deploy.deploy(cfg))
 
 
+def cmd_paste(args):
+    from .publishing import paste_helper
+
+    cfg, conn = _ctx()
+    folder = cfg.queue_dir / args.id
+    if not (folder / "listing.json").exists():
+        sys.exit(f"No finished listing for {args.id!r}. See: yieldflow listings")
+
+    def on_link(url: str) -> str:
+        pipeline.mark_published(conn, cfg, args.id, url)
+        return "Saved. YieldFlow updates your store on its next run."
+
+    try:
+        paste_helper.show(folder, on_link)
+    except ImportError:
+        sys.exit("The helper window needs Tk. Install it once with: sudo apt install python3-tk")
+
+
 def cmd_set_price(args):
     import re
 
@@ -480,6 +498,9 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("url")
     s.set_defaults(func=cmd_mark_published)
+    s = sub.add_parser("paste", help="window that copies a product's title, price, description... for you to paste")
+    s.add_argument("id")
+    s.set_defaults(func=cmd_paste)
     s = sub.add_parser("set-price", help="optional: your default price when there is no competitor data")
     s.add_argument("price", type=float)
     s.set_defaults(func=cmd_set_price)
