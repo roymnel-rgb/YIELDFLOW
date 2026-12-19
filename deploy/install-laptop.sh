@@ -51,9 +51,23 @@ Icon=utilities-system-monitor
 Terminal=false
 Categories=Office;Monitor;
 DESKTOP
+# App-menu entry for the Control Center (start/stop, approvals, publishing, prices, sales).
+cat > "$HOME/.local/share/applications/yieldflow-control-center.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=YieldFlow Control Center
+Comment=Run YieldFlow: start or stop it, approve products, publish, set prices, see sales and problems
+Exec=$VENV/bin/yieldflow center
+Icon=preferences-system
+Terminal=false
+Categories=Office;
+StartupNotify=true
+DESKTOP
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 echo
 echo "Installed. Try:  yieldflow status"
 echo "YieldFlow will now research, create and price products by itself. Check progress with: yieldflow status"
 echo "Controls: yieldflow start | pause | resume | stop.  Dashboard: yieldflow ops --open"
+echo "Run the business without the terminal: open 'YieldFlow Control Center' from the app menu (or type: yieldflow center)"
 echo "Watch it work live: open 'YieldFlow Monitor' from the app menu, or type: yieldflow monitor"
 echo "Nothing is published until you approve it: yieldflow listings, then yieldflow approve <product>"
