@@ -19,7 +19,10 @@ Only when (1) the platform has no official API for the job, and (2) its terms do
 
 Not automated by browser, on purpose:
 - **Metricool.** Its terms (section 2.8) allow integration only through its API or iFrame, and the API needs a paid plan. YieldFlow writes a CSV for Metricool's own import screen instead (`docs/MARKETING.md`).
-- **Etsy, Reddit, X, Pinterest, PayPal account settings:** excluded on terms or cost (see `docs/RESEARCH.md`, `docs/MARKETING.md`).
+- **Gumroad.** Its terms (section 14) forbid automated software accessing its pages, and its official API can create, upload, cover and publish products, so YieldFlow uses the API only (`publishing/gumroad.py`, `docs/MARKETPLACES.md`).
+- **Ko-fi.** Its terms say "Bots or other automatic means must not be used to interact with Ko-fi". Upload sheet only; YieldFlow never opens or fetches Ko-fi pages.
+- **Facebook Marketplace:** Meta's commerce policies don't allow downloadable products at all.
+- **Etsy, Reddit, X, Pinterest, PayPal account settings:** excluded on terms or cost (see `docs/RESEARCH.md`, `docs/MARKETING.md`, `docs/MARKETPLACES.md`).
 
 ## Safety rules (enforced in code)
 

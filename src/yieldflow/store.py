@@ -228,6 +228,10 @@ ATTENTION = ("disputed", "mismatch", "pending")
 def report(conn: sqlite3.Connection, env: str = "live") -> dict:
     """Totals from real recorded transactions only. Amounts in cents."""
     rows = conn.execute("SELECT * FROM sales WHERE env = ?", (env,)).fetchall()
+    # Sales other marketplaces report through their official APIs (Gumroad).
+    rows += conn.execute(
+        "SELECT NULL AS store_sale_id, channel, external_id, product_id, gross_cents, currency, fee_cents,"
+        " refunded_cents, status FROM marketplace_sales WHERE env = ?", (env,)).fetchall()
     by_ccy: dict[str, dict] = {}
     products: dict[str, dict] = {}
     for r in rows:
@@ -276,7 +280,7 @@ def format_report(rep: dict) -> str:
     for ccy, t in rep["currencies"].items():
         lines.append(
             f"  {ccy}: gross {money(t['gross'])}, fees {money(t['fees'])}"
-            + (f" (+ unknown fees on {t['fees_unknown']} Payhip sales)" if t["fees_unknown"] else "")
+            + (f" (+ unknown fees on {t['fees_unknown']} sales)" if t["fees_unknown"] else "")
             + f", refunded {money(t['refunded'])}, net {money(t['net'])}"
         )
     for pid, p in sorted(rep["products"].items(), key=lambda kv: -kv[1]["sales"]):
@@ -284,5 +288,6 @@ def format_report(rep: dict) -> str:
     if rep["attention"]:
         lines.append("Needs your attention:")
         for a in rep["attention"]:
-            lines.append(f"  sale {a['store_sale_id']} ({a['channel']} {a['external_id']}): {a['status']}")
+            ref = f"sale {a['store_sale_id']} " if a["store_sale_id"] is not None else ""
+            lines.append(f"  {ref}({a['channel']} {a['external_id']}): {a['status']}")
     return "\n".join(lines)

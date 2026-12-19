@@ -423,6 +423,13 @@ def cmd_sales(args):
             print(f"Synced {n} transactions from your store.")
         except store.StoreError as exc:
             print(f"Could not sync: {exc}")
+        from .publishing import gumroad
+
+        if gumroad.token(cfg):
+            try:
+                print(f"Synced {gumroad.sync_sales(conn, gumroad.GumroadClient.from_config(cfg))} Gumroad sales.")
+            except (gumroad.GumroadError, OSError) as exc:
+                print(f"Could not fetch Gumroad sales: {exc}")
     print(store.format_report(store.report(conn, "live")))
     if args.test:
         print(store.format_report(store.report(conn, "sandbox")))
@@ -436,6 +443,36 @@ def cmd_sales(args):
 def cmd_payhip(args):
     print("Payhip blocks automated browsers, so YieldFlow no longer opens one.\n"
           "Sign in to Payhip in your normal browser and copy each product in with: yieldflow paste <product>")
+
+
+def cmd_listed(args):
+    """The owner uploaded a product by hand (Ko-fi) and records its link."""
+    from .publishing import marketplaces
+
+    cfg, conn = _ctx()
+    try:
+        url = marketplaces.record_manual(conn, cfg, args.id, args.marketplace, args.url)
+    except (KeyError, ValueError) as exc:
+        sys.exit(str(exc))
+    print(f"Recorded: {args.id} is on {marketplaces.MARKET_NAMES[args.marketplace]} at {url}.")
+
+
+def cmd_gumroad(args):
+    """Check the Gumroad connection (official API, read-only)."""
+    from .publishing import gumroad
+
+    cfg, conn = _ctx()
+    if not gumroad.token(cfg):
+        sys.exit("No Gumroad token yet. See SETUP_CHECKLIST.md (Gumroad) for the 2-minute steps.")
+    client = gumroad.GumroadClient.from_config(cfg)
+    try:
+        user = client.user()
+        products = client.products()
+        n = gumroad.sync_sales(conn, client)
+    except (gumroad.GumroadError, OSError) as exc:
+        sys.exit(f"Gumroad: {exc}")
+    print(f"Connected to Gumroad as {user.get('name') or user.get('url') or 'your account'}: "
+          f"{len(products)} product(s), {n} sale(s) of YieldFlow products copied.")
 
 
 def cmd_marketing(args):
@@ -480,7 +517,7 @@ def main(argv=None):
     for name, text in (("approve", "approve a product for publishing"), ("reject", "don't publish a product")):
         s = sub.add_parser(name, help=text)
         s.add_argument("id")
-        s.add_argument("--marketplace", default="all", help="payhip, store or all (default)")
+        s.add_argument("--marketplace", default="all", help="payhip, store, gumroad, kofi or all (default)")
         s.set_defaults(func=cmd_approve)
     sub.add_parser("publish", help="publish approved listings now").set_defaults(func=cmd_publish)
     s = sub.add_parser("ops", help="write the operations dashboard (products, listings, marketing, sales, errors)")
@@ -505,6 +542,12 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("--regenerate", action="store_true", help="regenerate content instead of re-running QA")
     s.set_defaults(func=cmd_retry)
+    s = sub.add_parser("listed", help="record a product you uploaded by hand: listed ID kofi|gumroad LINK")
+    s.add_argument("id")
+    s.add_argument("marketplace", choices=["kofi", "gumroad"])
+    s.add_argument("url")
+    s.set_defaults(func=cmd_listed)
+    sub.add_parser("gumroad", help="check the Gumroad connection and fetch Gumroad sales").set_defaults(func=cmd_gumroad)
     s = sub.add_parser("mark-published", help="record the Payhip link after publishing")
     s.add_argument("id")
     s.add_argument("url")

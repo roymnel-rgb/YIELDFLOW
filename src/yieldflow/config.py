@@ -109,6 +109,9 @@ max_downloads = 10
 [publishing]
 # Where finished products are listed. "store" = your own PayPal store (needs
 # [site] pages_project), "payhip" = Payhip via the upload helper.
+# "gumroad" switches itself on when secrets.toml has a [gumroad] access_token.
+# Add "kofi" to also get a Ko-fi upload sheet for each approved product
+# (Ko-fi does not handle sales tax/VAT for you: read docs/MARKETPLACES.md).
 marketplaces = ["payhip", "store"]
 # Nothing is published until you approve it: yieldflow approve <product>.
 # (auto_publish above still approves your own store automatically.)

@@ -39,6 +39,7 @@ JOB_TEXT = {
     "publish": "Uploading approved products",
     "verify_listings": "Checking listings are live",
     "store_sync": "Updating your store and fetching sales",
+    "gumroad_sales": "Fetching Gumroad sales",
     "marketing": "Posting free promotion",
     "metricool_export": "Writing the Metricool posting plan",
     "deploy_site": "Updating the website",
@@ -72,7 +73,7 @@ LISTING_TEXT = {
     "rejected": "rejected by you",
     "failed": "upload failed",
 }
-MARKETS = {"payhip": "Payhip", "store": "Own store"}
+MARKETS = {"payhip": "Payhip", "store": "Own store", "gumroad": "Gumroad", "kofi": "Ko-fi"}
 OPP_TEXT = {"queued": "in production", "qualified": "worth making", "evaluated": "not strong enough yet",
             "rejected": "rejected", "new": "waiting to be checked", "error": "could not be checked"}
 ERROR_KINDS = {"error", "job_error", "research_error", "store_sync_failed", "deploy_failed", "marketing_failed",

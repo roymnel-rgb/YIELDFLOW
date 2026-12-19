@@ -117,6 +117,25 @@ CREATE TABLE IF NOT EXISTS sales (
     synced_at TEXT NOT NULL
 );
 
+-- Sales reported by other marketplaces' official APIs (today: Gumroad's
+-- /v2/sales, publishing/gumroad.py). Same money columns as ``sales`` so the
+-- reports add them up together. No buyer names or emails are stored.
+CREATE TABLE IF NOT EXISTS marketplace_sales (
+    channel TEXT NOT NULL,               -- gumroad
+    external_id TEXT NOT NULL,           -- the marketplace's sale id
+    product_id TEXT,                     -- YieldFlow product (via listings.external_key)
+    external_product_id TEXT,
+    gross_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    fee_cents INTEGER,                   -- as reported by the marketplace
+    refunded_cents INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,                -- completed | refunded | partially_refunded | disputed
+    env TEXT NOT NULL DEFAULT 'live',
+    created_at TEXT NOT NULL,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (channel, external_id)
+);
+
 CREATE TABLE IF NOT EXISTS sale_events (
     store_event_id INTEGER PRIMARY KEY,
     store_sale_id INTEGER,
@@ -229,6 +248,9 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=FULL")  # durability over speed: laptop may lose power
     conn.executescript(SCHEMA)
     _add_columns(conn, "products", {"store_published_at": "TEXT", "store_files_hash": "TEXT", "store_synced": "TEXT"})
+    # Steps already done for a listing built through an API (Gumroad: created, files, cover), so a
+    # power cut mid-upload resumes instead of creating a second product.
+    _add_columns(conn, "listings", {"steps": "TEXT"})
     # START/STOP (ops.py): state is running | paused | stopped. "paused" stays
     # the single kill-switch flag every job checks; stop also sets it.
     _add_columns(conn, "control", {"state": "TEXT NOT NULL DEFAULT 'running'"})
