@@ -65,7 +65,7 @@ Buyer's browser                     Store worker (Cloudflare)                 Pa
 
 ## Tax routing
 
-PayPal doesn't collect sales tax or VAT. Payhip does collect EU and UK VAT. By default, buyers whose PayPal address is in the EU or UK are offered your Payhip page **before** any money is taken (`route_to_payhip_countries` in `config.toml`). Whether you owe tax elsewhere, such as US states or Canadian or Australian GST, is a legal question for you and an accountant. It is item 4 of `SETUP_CHECKLIST.md`. Routing uses the buyer's PayPal account country, which won't always match where they live.
+PayPal doesn't collect sales tax or VAT. Payhip does collect EU and UK VAT. By default, buyers whose PayPal address is in the EU or UK are offered your Payhip page **before** any money is taken (`route_to_payhip_countries` in `config.toml`). Since 1 July 2026 Payhip also collects US state sales tax as a marketplace facilitator (except Colorado, Missouri, Mississippi and Wyoming) and Canadian tax, but only on sales made through Payhip. On this store you are the seller. Whether you owe tax on it, in Georgia, other US states or elsewhere, is a question for you and an accountant: see [TAX_AND_LEGAL_GEORGIA.md](TAX_AND_LEGAL_GEORGIA.md) and item 4 of `SETUP_CHECKLIST.md`. Routing uses the buyer's PayPal account country, which won't always match where they live.
 
 ## Tests
 
