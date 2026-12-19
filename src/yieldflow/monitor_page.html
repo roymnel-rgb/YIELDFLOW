@@ -115,6 +115,7 @@ function render(s){
     for(const [c,v] of Object.entries(sa.currencies)){const tr=el("tr");for(const x of [c,v.sales,v.gross,v.fees+(v.fees_unknown?" + unknown":""),v.refunded,v.net])tr.append(el("td",null,x));t.append(tr);}out.push(t);}
   if(sa.attention)out.push(el("p","warn small",sa.attention+" sale(s) need attention: run yieldflow sales"));
   if(sa.test_sales)out.push(el("p","muted small","Plus "+sa.test_sales+" PayPal sandbox test sale(s): test money, not counted."));
+  for(const t of sa.recent_test_sales)out.push(el("div","muted small","TEST: "+t.amount+" · "+t.title+" · "+t.at+" ("+t.status+")"));
   put("sales", out);
 
   const feed=s.activity.map(a=>{const d=el("div",a.level==="error"?"err":(a.level==="attention"?"warn":""));d.append(el("time",null,when(a.at)),a.text);return d;});

@@ -143,6 +143,8 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
             p.append(f"<p class='note'>{len(live['attention'])} sale(s) need attention (dispute, mismatch or pending). Run <code>yieldflow sales</code>.</p>")
     if d["sandbox"]["count"]:
         p.append(f"<p class='muted'>Plus {d['sandbox']['count']} PayPal sandbox test sale(s): test money, not counted.</p>")
+        p.append(_table(["Test purchase", "Product", "When", "Status"],
+                        [[escape(t["amount"]), escape(t["title"]), escape(t["at"]), escape(t["status"])] for t in store.test_sales(conn)]))
 
     # jobs and errors
     p.append("<h2>Job queue</h2>" + _table(["State", "Jobs"], [[escape(k), str(v)] for k, v in sorted(d["jobs"].items())]))

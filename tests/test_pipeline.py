@@ -91,6 +91,14 @@ def test_qa_blocks_unsupported_claims(cfg, conn):
     assert failed == ["no unsupported claims"]
 
 
+def test_qa_blocks_calling_a_paid_product_free(cfg, conn):
+    bad = copy.deepcopy(GOOD_CONTENT)
+    bad["promo"]["short_post"] = "Keep your house running smoothly with our free printable maintenance checklist. Perfect for renters!"
+    write_brief(cfg)
+    pipeline.run_once(conn, cfg, FakeLLM([bad]))
+    assert stage(conn, "moving-house") == "qa_failed"
+
+
 def test_generator_retries_invalid_json_shape():
     bad = copy.deepcopy(GOOD_CONTENT)
     bad["sections"] = bad["sections"][:1]

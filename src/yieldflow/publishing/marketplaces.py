@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import sqlite3
 import urllib.error
 import urllib.request
@@ -90,7 +89,7 @@ class OwnStoreMarketplace:
 
 
 class PayhipMarketplace:
-    """Payhip: no API for products, so the guarded browser helper adds them."""
+    """Payhip: no API for products and it refuses automated browsers, so the owner adds them."""
     name = "payhip"
 
     def __init__(self, uploader=None):
@@ -102,8 +101,9 @@ class PayhipMarketplace:
     def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
         from . import payhip_browser as pb
 
-        if self.uploader is None and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            raise ops.OwnerNeeded("Payhip uploads need the desktop. Run `yieldflow publish` while you're logged in.")
+        if self.uploader is None:
+            # Payhip refuses automated browsers (docs/PAYHIP_HELPER.md), so never open one.
+            return [Outcome(pid, "waiting_owner", detail=pb.manual_steps(pid)) for pid in ids]
         try:
             results = pb.upload_queue(conn, cfg, ids=ids, mode="auto", uploader=self.uploader, log=log)
         except pb.PayhipOwnerNeeded as exc:
@@ -543,6 +543,15 @@ def verify_published(conn, cfg: Config, adapters=None, fetch=fetch_page) -> dict
                 continue
             ok = status == 200 and bool(r["title"]) and (r["title"] in body or html.escape(r["title"]) in body)
             why = f"public page answered {status}" + ("" if status != 200 else " but did not show the title")
+        try:
+            status, body = fetch(r["url"])
+        except (urllib.error.URLError, OSError) as exc:  # offline: try next time, no penalty
+            out["unreachable"].append(r["product_id"])
+            continue
+        if status in (403, 429, 503):  # the site refuses automated checks (Payhip does): says nothing about the listing
+            out["unreachable"].append(r["product_id"])
+            continue
+        ok = status == 200 and bool(r["title"]) and (r["title"] in body or html.escape(r["title"]) in body)
         with conn:
             if ok:
                 _upsert(conn, r["product_id"], r["marketplace"], "verified", verified_at=now(), last_error=None)

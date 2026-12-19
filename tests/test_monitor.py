@@ -77,9 +77,9 @@ def test_research_reports_progress_and_sources(home, monkeypatch):
     details = []
     real = engine.evaluate_one
 
-    def watch(conn_, cfg_, http_, oid, today=None):
+    def watch(conn_, cfg_, http_, oid, today=None, feed=None):
         details.append(_prog(conn, "research")["detail"])
-        return real(conn_, cfg_, http_, oid, today)
+        return real(conn_, cfg_, http_, oid, today, feed)
 
     monkeypatch.setattr(engine, "evaluate_one", watch)
     engine.run_research(conn, cfg, http, TODAY)
@@ -190,6 +190,7 @@ def test_sales_only_real_money_counts(cfg, conn):
         sale(1, "sandbox")
     snap = monitor.snapshot(conn, cfg)
     assert snap["sales"]["count"] == 0 and snap["sales"]["test_sales"] == 1
+    assert "TEST 4.99 USD" in monitor.render_text(snap)
     with conn:
         sale(2, "live")
     s = monitor.snapshot(conn, cfg)["sales"]

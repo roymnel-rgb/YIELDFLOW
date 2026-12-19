@@ -99,16 +99,7 @@ def cmd_resume(args):
 
 
 def _systemctl(*args) -> bool:
-    """Best effort: talk to the laptop's systemd user timer if it is installed."""
-    import shutil
-    import subprocess
-
-    if not shutil.which("systemctl"):
-        return False
-    try:
-        return subprocess.run(["systemctl", "--user", *args], capture_output=True, timeout=20).returncode == 0
-    except Exception:
-        return False
+    return control.systemctl(*args)
 
 
 def cmd_start(args):
@@ -190,13 +181,17 @@ def cmd_approve(args):
     if not done:
         print("Nothing changed (already published, or not waiting for a decision).")
     elif args.cmd == "approve":
-        print(f"Approved for {', '.join(done)}. It is published on the next run; run `yieldflow publish` to do it now.")
+        auto = [m for m in done if m != "payhip"]
+        if auto:
+            print(f"Approved for {', '.join(auto)}. It is published on the next run; run `yieldflow publish` to do it now.")
+        if "payhip" in done:
+            print(f"Approved for payhip. You add it there yourself, in your normal browser: yieldflow paste {args.id}")
     else:
         print(f"Rejected for {', '.join(done)}.")
 
 
 def cmd_publish(args):
-    """Publish approved listings now (from the desktop, so the browser can open)."""
+    """Publish approved listings now."""
     from .publishing import marketplaces
 
     cfg, conn = _ctx()
@@ -232,6 +227,14 @@ def cmd_monitor(args):
         monitor.run_terminal(cfg, interval=args.interval, once=args.once)
 
 
+def cmd_center(args):
+    from . import control_center
+
+    cfg = config.load()
+    connect(cfg.db_path).close()  # create or upgrade the database once
+    control_center.run(cfg, port=args.port, open_browser=not args.no_open)
+
+
 def cmd_metricool(args):
     from .marketing import metricool
 
@@ -258,6 +261,24 @@ def cmd_mark_published(args):
     key = pipeline.mark_published(conn, cfg, args.id, args.url)
     print(f"Marked {args.id} as live on Payhip (key {key}). Storefront rebuilt.")
     print(deploy.deploy(cfg))
+
+
+def cmd_paste(args):
+    from .publishing import paste_helper
+
+    cfg, conn = _ctx()
+    folder = cfg.queue_dir / args.id
+    if not (folder / "listing.json").exists():
+        sys.exit(f"No finished listing for {args.id!r}. See: yieldflow listings")
+
+    def on_link(url: str) -> str:
+        pipeline.mark_published(conn, cfg, args.id, url)
+        return "Saved. YieldFlow updates your store on its next run."
+
+    try:
+        paste_helper.show(folder, on_link)
+    except ImportError:
+        sys.exit("The helper window needs Tk. Install it once with: sudo apt install python3-tk")
 
 
 def cmd_set_price(args):
@@ -331,6 +352,8 @@ def cmd_research(args):
           f"{len(out['advanced'])} sent to production.")
     if out["errors"]:
         print(f"{len(out['errors'])} source problems (see dashboard).")
+    if out.get("trending_searches"):
+        print(f"Google Trends: {out['trending_searches']} trending searches read (Data source: Google Trends).")
     print(f"Dashboard: {path}")
 
 
@@ -410,32 +433,16 @@ def cmd_sales(args):
     print(store.format_report(store.report(conn, "live")))
     if args.test:
         print(store.format_report(store.report(conn, "sandbox")))
+    recent = store.test_sales(conn)
+    if recent:
+        print("\nTEST purchases (pretend money, not counted above), newest first:")
+        for t in recent:
+            print("  " + store.test_sale_text(t))
 
 
 def cmd_payhip(args):
-    from .publishing import payhip_browser as pb
-
-    cfg, conn = _ctx()
-    try:
-        if args.action == "signin":
-            pb.sign_in_only(cfg)
-            return
-        results = pb.upload_queue(conn, cfg, ids=args.ids or None, mode="auto" if args.auto else "review")
-    except pb.PayhipHelperError as exc:
-        sys.exit(str(exc))
-    if not results:
-        print("Nothing waiting for Payhip.")
-    for r in results:
-        line = f"{r.product_id}: {r.status}"
-        if r.url:
-            line += f" -> {r.url}"
-        if r.detail:
-            line += f"\n  {r.detail}"
-        if r.screenshot:
-            line += f"\n  screenshot: {r.screenshot}"
-        print(line)
-    if any(r.status == "failed" for r in results):
-        print("Payhip's page may have changed. The manual steps in each product's PUBLISH-ON-PAYHIP.md still work.")
+    print("Payhip blocks automated browsers, so YieldFlow no longer opens one.\n"
+          "Sign in to Payhip in your normal browser and copy each product in with: yieldflow paste <product>")
 
 
 def cmd_listed(args):
@@ -523,6 +530,10 @@ def main(argv=None):
     s.add_argument("--once", action="store_true", help="print one snapshot and exit")
     s.add_argument("--interval", type=float, default=2.0, help="seconds between terminal refreshes")
     s.set_defaults(func=cmd_monitor)
+    s = sub.add_parser("center", help="open the YieldFlow Control Center: start/stop, approve products, publish, prices, sales, problems")
+    s.add_argument("--port", type=int, default=8770, help="port on this laptop (default 8770)")
+    s.add_argument("--no-open", action="store_true", help="don't open a window")
+    s.set_defaults(func=cmd_center)
     sub.add_parser("metricool", help="write a Metricool CSV posting plan now").set_defaults(func=cmd_metricool)
     s = sub.add_parser("run", help="one autonomous pass: research, produce, publish, market, sync (resumable)")
     s.add_argument("--max-steps", type=int, default=1000)
@@ -541,6 +552,9 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("url")
     s.set_defaults(func=cmd_mark_published)
+    s = sub.add_parser("paste", help="window that copies a product's title, price, description... for you to paste")
+    s.add_argument("id")
+    s.set_defaults(func=cmd_paste)
     s = sub.add_parser("set-price", help="optional: your default price when there is no competitor data")
     s.add_argument("price", type=float)
     s.set_defaults(func=cmd_set_price)
@@ -574,7 +588,7 @@ def main(argv=None):
     s.add_argument("--sync", action="store_true", help="fetch the latest transactions from your store first")
     s.add_argument("--test", action="store_true", help="also show PayPal sandbox (test money) transactions")
     s.set_defaults(func=cmd_sales)
-    s = sub.add_parser("payhip", help="Payhip upload helper: signin | upload [ID...] [--auto]")
+    s = sub.add_parser("payhip", help="switched off: Payhip blocks automated browsers (use `paste`)")
     s.add_argument("action", choices=["signin", "upload"])
     s.add_argument("ids", nargs="*")
     s.add_argument("--auto", action="store_true", help="also click Add Product (default: you check and click it)")

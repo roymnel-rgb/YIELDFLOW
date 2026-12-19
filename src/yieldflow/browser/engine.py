@@ -59,6 +59,9 @@ TWO_FACTOR_TEXT_RE = re.compile(
     re.I,
 )
 HUMAN_TEXT_RE = re.compile(r"verify (?:that )?you are (?:a )?human|are you a robot|i'?m not a robot|checking your browser", re.I)
+# A refusal page (e.g. Cloudflare's), not a check the owner can complete. YieldFlow
+# stops there; it never disguises its browser to get past one.
+BLOCKED_TEXT_RE = re.compile(r"sorry, you have been blocked|you are unable to access|access denied", re.I)
 
 _DETECT_JS = """() => {
   const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
@@ -86,6 +89,11 @@ class HumanCheck(BrowserError):
         self.kind = kind
 
 
+def window_closed(exc: BaseException | None) -> bool:
+    """Was this Playwright error caused by the browser window being closed?"""
+    return type(exc).__name__ == "TargetClosedError" or "browser has been closed" in str(exc)
+
+
 def is_forbidden_url(url: str) -> bool:
     u = urllib.parse.urlsplit(url)
     if u.scheme in ("about", "data", "blob", "chrome"):
@@ -102,11 +110,13 @@ def host_allowed(url: str, allowed_hosts: list[str]) -> bool:
 
 
 def detect_human_check(page) -> str | None:
-    """'captcha', 'two_factor', 'sign_in' or None. Reads the page; never acts on it."""
+    """'blocked', 'captcha', 'two_factor', 'sign_in' or None. Reads the page; never acts on it."""
     try:
         info = page.evaluate(_DETECT_JS)
     except Exception:
         return None
+    if BLOCKED_TEXT_RE.search(info["text"]):
+        return "blocked"
     if CAPTCHA_RE.search(info["frames"]) or HUMAN_TEXT_RE.search(info["text"]):
         return "captcha"
     if info["otp"] or (TWO_FACTOR_TEXT_RE.search(info["text"]) and not info["pw"]):
@@ -133,6 +143,7 @@ def desktop_notify(title: str, body: str) -> None:
 
 
 HUMAN_MESSAGES = {
+    "blocked": "The site refused YieldFlow's browser. Please use your normal browser for this site instead.",
     "sign_in": "Please sign in in the YieldFlow browser window. YieldFlow never sees or types your password.",
     "captcha": "The site is showing a 'prove you're human' check. Please complete it in the YieldFlow browser window.",
     "two_factor": "The site is asking for a 2-step verification code. Please enter it in the YieldFlow browser window.",
@@ -251,10 +262,15 @@ class BrowserEngine:
         self.notify("YieldFlow needs you", msg)
         if self.on_human_needed:
             self.on_human_needed(kind, msg)
+        if kind == "blocked":
+            raise HumanCheck(kind, msg)
         deadline = time.time() + (self.human_wait_s if wait_s is None else wait_s)
         while time.time() < deadline:
             page.wait_for_timeout(1000)
-            if detect_human_check(page) is None and ready(page):
+            now_showing = detect_human_check(page)
+            if now_showing == "blocked":
+                raise HumanCheck("blocked", HUMAN_MESSAGES["blocked"] + (f" ({what})" if what else ""))
+            if now_showing is None and ready(page):
                 self.log("Thanks, carrying on.")
                 return
         raise HumanCheck(kind, msg + " Nobody did this in time; YieldFlow will wait for you.")

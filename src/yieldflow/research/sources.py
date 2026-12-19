@@ -10,12 +10,14 @@ own inference, always labelled as such).
 """
 from __future__ import annotations
 
+import re
 import statistics
 import urllib.parse
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from .http import Http
+from .http import Http, SourceError
 
 CHECKED = "2026-12-16"
 
@@ -43,10 +45,20 @@ REGISTRY = [
     SourceInfo("Hacker News Search API (Algolia)", True, "Public forum discussion of the topic in the last 12 months",
                "https://hn.algolia.com/api",
                "Free, no key. Tech-leaning audience, so it is given low weight."),
-    SourceInfo("Google Trends", False, "Search trends",
+    SourceInfo("Google Trends \"Trending now\" RSS feed", True,
+               "Searches trending in the US right now (discovery of candidate topics; a 'trending now' signal on existing ones)",
+               "https://support.google.com/trends/answer/4365538",
+               "Checked 2026-12-19. The feed is one of Google's own export options on the Trending now page "
+               "(support.google.com/trends/answer/3076011). Google says any Trends information may be used, subject to the "
+               "Google Terms of Service, with attribution ('Data source: Google Trends'). trends.google.com/robots.txt "
+               "disallows only /explore, not the feed. One request per research run. Traffic figures are Google's own "
+               "buckets (e.g. '200+'), not exact counts. Trending searches are mostly news, sport and celebrities, so a "
+               "candidate from this feed must still pass every normal check and must be evergreen to qualify; the feed adds "
+               "no score points."),
+    SourceInfo("Google Trends API / Explore page", False, "Search interest over time for any keyword",
                "https://developers.google.com/search/apis/trends",
-               "The official API is an invitation-only alpha. Unofficial scrapers (e.g. pytrends) are not permitted. "
-               "The owner can apply for alpha access; an adapter will be added if granted."),
+               "The official API is an invitation-only alpha. The Explore page is disallowed in robots.txt and unofficial "
+               "scrapers (e.g. pytrends) are not permitted. The owner can apply for alpha access; an adapter will be added if granted."),
     SourceInfo("Reddit Data API", False, "Forums and problems",
                "https://redditinc.com/policies/data-api-terms",
                "The free tier is non-commercial only. Commercial use needs a paid or contracted agreement."),
@@ -98,16 +110,18 @@ PAGEVIEWS = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.
 @dataclass
 class Pageviews:
     article: str
-    recent_avg: float
-    previous_avg: float
-    monthly: list[int] = field(default_factory=list)
+    # Typical (median) views per day. Not the mean: single days of 3,000-30,000
+    # views on a 70-a-day article were seen live, and would fake demand.
+    recent_daily: float
+    previous_daily: float
+    monthly: list[float] = field(default_factory=list)
     url: str = ""
     retrieved_at: str = ""
     period: str = ""
 
     @property
     def momentum(self) -> float:
-        return self.recent_avg / self.previous_avg if self.previous_avg else 0.0
+        return self.recent_daily / self.previous_daily if self.previous_daily else 0.0
 
     @property
     def seasonality(self) -> float | None:
@@ -128,15 +142,16 @@ def pageviews(http: Http, article: str, today: date | None = None) -> Pageviews:
         ts = item["timestamp"]
         views[date(int(ts[:4]), int(ts[4:6]), int(ts[6:8]))] = int(item["views"])
 
-    def total(a, b):
-        return sum(v for d, v in views.items() if a <= d <= b)
+    def typical(a, b):
+        """Median views per day from a to b; days without data count as 0."""
+        return statistics.median(views.get(a + timedelta(days=i), 0) for i in range((b - a).days + 1))
 
     split = end - timedelta(days=59)
-    monthly = [total(end - timedelta(days=30 * i + 29), end - timedelta(days=30 * i)) for i in range(11, -1, -1)]
+    monthly = [typical(end - timedelta(days=30 * i + 29), end - timedelta(days=30 * i)) for i in range(11, -1, -1)]
     return Pageviews(
         article=article,
-        recent_avg=total(split, end) / 60,
-        previous_avg=total(split - timedelta(days=60), split - timedelta(days=1)) / 60,
+        recent_daily=typical(split, end),
+        previous_daily=typical(split - timedelta(days=60), split - timedelta(days=1)),
         monthly=monthly,
         url=f"https://pageviews.wmcloud.org/?project=en.wikipedia.org&pages={title}&range=last-year",
         retrieved_at=f.retrieved_at,
@@ -147,16 +162,16 @@ def pageviews(http: Http, article: str, today: date | None = None) -> Pageviews:
 def pageview_evidence(pv: Pageviews) -> list[Evidence]:
     name = pv.article.replace("_", " ")
     out = [
-        Evidence("Wikimedia Pageviews", "observed", "daily_views_60d", round(pv.recent_avg, 1),
-                 f"Wikipedia article '{name}' averaged {pv.recent_avg:,.0f} human views/day over the last 60 days.",
+        Evidence("Wikimedia Pageviews", "observed", "daily_views_60d", round(pv.recent_daily, 1),
+                 f"Wikipedia article '{name}' had a typical (median) {pv.recent_daily:,.0f} human views/day over the last 60 days.",
                  pv.url, pv.retrieved_at, "high"),
         Evidence("Wikimedia Pageviews", "observed", "momentum", round(pv.momentum, 3),
-                 f"Last 60 days vs the 60 before: {pv.recent_avg:,.0f}/day vs {pv.previous_avg:,.0f}/day.",
+                 f"Typical day in the last 60 days vs the 60 before: {pv.recent_daily:,.0f}/day vs {pv.previous_daily:,.0f}/day.",
                  pv.url, pv.retrieved_at, "high"),
     ]
     s = pv.seasonality
     out.append(Evidence("Wikimedia Pageviews", "observed", "seasonality", round(s, 3) if s else None,
-                        (f"Busiest 30-day block was {s:.2f}x the median block over {pv.period}." if s
+                        (f"A typical day in the busiest 30-day block had {s:.2f}x the views of the median block over {pv.period}." if s
                          else "Under a year of data: seasonality unknown."),
                         pv.url, pv.retrieved_at, "high" if s else "low"))
     return out
@@ -171,6 +186,15 @@ def related_articles(http: Http, article: str, limit: int = 5) -> list[str]:
                                 "srlimit": limit, "srnamespace": 0, "format": "json", "formatversion": 2})
     f = http.get_json(f"{MW}?{q}")
     return [r["title"] for r in f.data.get("query", {}).get("search", [])]
+
+
+def search_article(http: Http, term: str) -> str:
+    """Best-matching English Wikipedia article title for a search term ('' if none)."""
+    q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": term, "srlimit": 1,
+                                "srnamespace": 0, "format": "json", "formatversion": 2})
+    f = http.get_json(f"{MW}?{q}")
+    hits = f.data.get("query", {}).get("search", [])
+    return hits[0]["title"] if hits else ""
 
 
 def article_categories(http: Http, article: str) -> tuple[list[str], bool, str]:
@@ -214,3 +238,91 @@ def hackernews_evidence(http: Http, query: str, today: date | None = None) -> Ev
                     f"{n:,} Hacker News story titles in the last 12 months match '{query}'.",
                     f"https://hn.algolia.com/?{urllib.parse.urlencode({'query': query, 'dateRange': 'pastYear', 'type': 'story'})}",
                     f.retrieved_at, "low")
+
+
+# ---------------------------------------------------------------- Google Trends RSS
+TRENDS_RSS = "https://trends.google.com/trending/rss"
+TRENDS_PAGE = "https://trends.google.com/trending"
+HT = "{https://trends.google.com/trending/rss}"
+TRENDS_SOURCE = "Google Trends (Trending now RSS)"
+TRENDS_CITATION = "Data source: Google Trends (https://trends.google.com/trending)."
+
+
+@dataclass
+class TrendingSearch:
+    term: str
+    traffic: int | None       # lower bound of Google's bucket, e.g. 200 for "200+"
+    traffic_label: str        # exactly as Google wrote it
+    published: str
+    news_sources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TrendingFeed:
+    geo: str
+    url: str
+    retrieved_at: str
+    items: list[TrendingSearch]
+
+
+def parse_traffic(label: str) -> int | None:
+    """'2000+' -> 2000, '2,000+' -> 2000, '20K+' -> 20000, '1M+' -> 1000000; anything else -> None."""
+    m = re.fullmatch(r"\s*([\d,.]+)\s*([KkMm]?)\+?\s*", label or "")
+    if not m:
+        return None
+    try:
+        n = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return int(n * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()])
+
+
+def parse_trending_rss(text: str) -> list[TrendingSearch]:
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:  # RSS needs neither; refuse entity tricks
+        raise SourceError("trends.google.com: unexpected DOCTYPE in RSS")
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise SourceError(f"trends.google.com: invalid RSS ({exc})") from exc
+    out = []
+    for item in root.iter("item"):
+        term = (item.findtext("title") or "").strip()
+        if not term:
+            continue
+        label = (item.findtext(f"{HT}approx_traffic") or "").strip()
+        out.append(TrendingSearch(
+            term=term, traffic=parse_traffic(label), traffic_label=label,
+            published=(item.findtext("pubDate") or "").strip(),
+            news_sources=[s.strip() for s in (n.findtext(f"{HT}news_item_source") or "" for n in item.findall(f"{HT}news_item")) if s.strip()],
+        ))
+    return out
+
+
+def trending_feed(http, geo: str = "US") -> TrendingFeed:
+    """Read Google's official "Trending now" RSS export once."""
+    if not hasattr(http, "get_text"):
+        raise SourceError("this HTTP client cannot read RSS")
+    url = f"{TRENDS_RSS}?{urllib.parse.urlencode({'geo': geo})}"
+    f = http.get_text(url)
+    return TrendingFeed(geo=geo, url=url, retrieved_at=f.retrieved_at, items=parse_trending_rss(f.text))
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2}
+
+
+def trending_evidence(feed: TrendingFeed, query: str, article: str = "") -> Evidence:
+    """Observed: is this topic among the searches trending right now? Informational only (no score points)."""
+    targets = [t for t in (_words(query), _words(article)) if t]
+    hits = [i for i in feed.items if (w := _words(i.term)) and any(w <= t or t <= w for t in targets)]
+    page = f"{TRENDS_PAGE}?{urllib.parse.urlencode({'geo': feed.geo})}"
+    if not hits:
+        return Evidence(TRENDS_SOURCE, "observed", "trending_now", 0,
+                        f"Not among the {len(feed.items)} searches trending in {feed.geo} when checked. {TRENDS_CITATION}",
+                        page, feed.retrieved_at, "low")
+    best = max(hits, key=lambda i: i.traffic or 0)
+    return Evidence(TRENDS_SOURCE, "observed", "trending_now", best.traffic,
+                    f"'{best.term}' was trending in {feed.geo} with {best.traffic_label or 'unknown'} searches "
+                    f"(Google's bucket, not an exact count; published {best.published}). Trending searches are often short "
+                    f"news spikes. {TRENDS_CITATION}",
+                    page, feed.retrieved_at, "low")

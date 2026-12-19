@@ -314,6 +314,20 @@ def mark_published(conn: sqlite3.Connection, cfg: Config, pid: str, url: str) ->
     if row["stage"] not in ("awaiting_publish", "published"):
         raise ValueError(f"{pid} is at stage {row['stage']!r}, not ready to publish")
     _advance(conn, pid, "published", payhip_url=url.strip(), payhip_key=key)
+    with conn:  # the owner put it on sale himself, which settles the approval
+        conn.execute(
+            "UPDATE listings SET state = 'published', url = ?, external_key = ?, published_at = ?, updated_at = ?,"
+            " attempts = 0, last_error = NULL WHERE product_id = ? AND marketplace = 'payhip'",
+            (url.strip(), key, now(), now(), pid))
+    with conn:  # the owner uploaded it himself: that is his approval for Payhip
+        n = conn.execute(
+            "UPDATE listings SET state = 'published', url = ?, external_key = ?, published_at = ?, last_error = NULL,"
+            " approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)'),"
+            " updated_at = ? WHERE product_id = ? AND marketplace = 'payhip' AND state != 'verified'",
+            (url.strip(), key, now(), now(), now(), pid),
+        ).rowcount
+        if n:
+            log_event(conn, pid, "listing:payhip:published", f"{url.strip()} (recorded by owner)")
     rebuild_site(conn, cfg)
     return key
 

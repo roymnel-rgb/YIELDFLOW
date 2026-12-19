@@ -32,12 +32,13 @@ PERIODIC = [
     ops.Periodic("research", every_s=6 * 3600, priority=10),        # research itself only re-runs every interval_days
     ops.Periodic("produce", every_s=60, priority=20, max_attempts=5),
     ops.Periodic("publish", every_s=60, priority=30),
-    ops.Periodic("verify_listings", every_s=3600, priority=35),
     ops.Periodic("store_sync", every_s=60, priority=40, max_attempts=5),
     ops.Periodic("gumroad_sales", every_s=3600, priority=45, max_attempts=5),
     ops.Periodic("marketing", every_s=3600, priority=50),
     ops.Periodic("metricool_export", every_s=24 * 3600, priority=55),
     ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
+    # After deploy_site: a new product's page only exists once the store is deployed.
+    ops.Periodic("verify_listings", every_s=3600, priority=70),
     ops.Periodic("dashboards", every_s=60, priority=90),
 ]
 
