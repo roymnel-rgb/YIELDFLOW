@@ -82,8 +82,10 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
     errors_24h = conn.execute(
         "SELECT COUNT(*) n FROM events WHERE kind IN ('error', 'job_error') AND at > ?", (since,)
     ).fetchone()["n"]
-    p = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>YieldFlow operations</title><style>{CSS}</style></head><body>",
+    p = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta http-equiv='refresh' content='60'><title>YieldFlow operations</title><style>{CSS}</style></head><body>",
          f"<header><h1>YieldFlow: operations</h1><p>Updated {escape(now())} UTC. Real data only; empty means no data yet.</p></header><main>",
+         "<p class='muted'>This page reloads every minute. For a live view with progress bars run "
+         "<code>yieldflow monitor --web</code> (or <code>yieldflow monitor</code> in a terminal).</p>",
          f"<p class='note' style='border-color:{colour}'><b>{escape(label)}</b> &nbsp; Controls: "
          "<code>yieldflow start</code> · <code>pause</code> · <code>resume</code> · <code>stop</code></p>",
          "<div class='cards'>",

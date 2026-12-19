@@ -20,7 +20,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import control, generator, pricing, qa, storefront
+from . import control, generator, pricing, progress, qa, storefront
 from .briefs import Brief, load_dir
 from .config import Config
 from .db import log_event, now
@@ -30,6 +30,19 @@ from .render import images, office, pdf
 
 MAX_ATTEMPTS = 3
 ACTIVE_STAGES = ("new", "generated", "rendered", "qa_passed")
+# What the next step does, and how many steps remain, for each active stage.
+STEP_TEXT = {
+    "new": "Writing the content with local AI",
+    "generated": "Designing the PDF, cover images and editable files",
+    "rendered": "Quality-checking",
+    "qa_passed": "Preparing the listing (title, description, price, images)",
+}
+STEPS_LEFT = {"new": 4, "generated": 3, "rendered": 2, "qa_passed": 1}
+
+
+def _steps_left(conn: sqlite3.Connection) -> int:
+    return sum(STEPS_LEFT[r["stage"]] for r in conn.execute(
+        f"SELECT stage FROM products WHERE stage IN ({','.join('?' * len(ACTIVE_STAGES))})", ACTIVE_STAGES))
 
 
 class AlreadyRunning(RuntimeError):
@@ -237,6 +250,30 @@ def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequeste
         return summary
     summary["brief_errors"] = ingest_briefs(conn, cfg)
     placeholders = ",".join("?" * len(ACTIVE_STAGES))
+    left = _steps_left(conn)
+    if left:
+        progress.begin(conn, "produce", "Making products", left)
+    try:
+        _produce(conn, cfg, llm, stop, max_steps, summary, placeholders)
+    finally:
+        if left:
+            progress.finish(conn, "produce", f"{summary['steps']} step(s) done"
+                            + ("; local AI not available" if summary.get("llm_unavailable") else ""))
+    rebuild_site(conn, cfg)
+    return summary
+
+
+def _title(row: sqlite3.Row) -> str:
+    try:
+        content = json.loads(row["content_json"]) if row["content_json"] else None
+        if content and content.get("title"):
+            return content["title"]
+        return json.loads(row["brief_json"]).get("topic") or row["id"]
+    except (ValueError, TypeError, AttributeError):
+        return row["id"]
+
+
+def _produce(conn, cfg, llm, stop, max_steps, summary, placeholders) -> None:
     while summary["steps"] < max_steps:
         if stop.flag:
             summary["stopped"] = True
@@ -250,6 +287,7 @@ def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequeste
         ).fetchone()
         if row is None:
             break
+        progress.update(conn, "produce", detail=f"{_title(row)}: {STEP_TEXT[row['stage']]}")
         try:
             step(conn, cfg, llm, row)
         except LLMUnavailable as exc:
@@ -262,8 +300,9 @@ def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequeste
         except Exception as exc:  # recorded, retried next pass, failed after MAX_ATTEMPTS
             _fail(conn, row["id"], exc)
         summary["steps"] += 1
-    rebuild_site(conn, cfg)
-    return summary
+        # Work left can change (a product fails QA, a stage is retried), so
+        # the total is recounted from the real stages after every step.
+        progress.update(conn, "produce", done=summary["steps"], total=summary["steps"] + _steps_left(conn))
 
 
 def mark_published(conn: sqlite3.Connection, cfg: Config, pid: str, url: str) -> str:

@@ -250,7 +250,7 @@ def sign_in_only(cfg, log=print) -> None:
 
 def upload_queue(conn, cfg, ids: list[str] | None = None, mode: str = "review", uploader: PayhipUploader | None = None, log=print) -> list[Result]:
     """Upload products waiting in the listing queue and record their links."""
-    from .. import pipeline
+    from .. import pipeline, progress
     from ..db import log_event
 
     sql = "SELECT id FROM products WHERE stage IN ('awaiting_publish', 'published') AND payhip_url IS NULL"
@@ -270,6 +270,7 @@ def upload_queue(conn, cfg, ids: list[str] | None = None, mode: str = "review", 
     try:
         for pid in todo:
             listing = Listing.from_queue(cfg.queue_dir / pid)
+            progress.update(conn, "publish", detail=f"Payhip: uploading {listing.title}")
             res = uploader.upload(listing)
             if res.url:
                 pipeline.mark_published(conn, cfg, pid, res.url)

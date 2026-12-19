@@ -221,6 +221,17 @@ def cmd_ops(args):
         subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def cmd_monitor(args):
+    from . import monitor
+
+    cfg = config.load()
+    connect(cfg.db_path).close()  # create or upgrade the database once; the monitor then only reads
+    if args.web:
+        monitor.run_web(cfg, port=args.port, open_browser=not args.no_open)
+    else:
+        monitor.run_terminal(cfg, interval=args.interval, once=args.once)
+
+
 def cmd_metricool(args):
     from .marketing import metricool
 
@@ -468,6 +479,13 @@ def main(argv=None):
     s = sub.add_parser("ops", help="write the operations dashboard (products, listings, marketing, sales, errors)")
     s.add_argument("--open", action="store_true")
     s.set_defaults(func=cmd_ops)
+    s = sub.add_parser("monitor", help="live view of what YieldFlow is doing: progress, products, demand, uploads, sales, problems")
+    s.add_argument("--web", action="store_true", help="show it as a live page in your browser (this laptop only)")
+    s.add_argument("--port", type=int, default=8765, help="port for --web (default 8765)")
+    s.add_argument("--no-open", action="store_true", help="with --web: don't open the browser")
+    s.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    s.add_argument("--interval", type=float, default=2.0, help="seconds between terminal refreshes")
+    s.set_defaults(func=cmd_monitor)
     sub.add_parser("metricool", help="write a Metricool CSV posting plan now").set_defaults(func=cmd_metricool)
     s = sub.add_parser("run", help="one autonomous pass: research, produce, publish, market, sync (resumable)")
     s.add_argument("--max-steps", type=int, default=1000)

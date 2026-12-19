@@ -25,7 +25,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from importlib import resources
 
-from .. import control
+from .. import control, progress
 from ..config import Config
 from ..db import log_event, now
 from . import sources
@@ -257,18 +257,36 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         out["note"] = f"last research {last.isoformat()}; next due after {cfg.research_interval_days} days"
         return out
     http = http or PoliteHttp(contact=cfg.research_contact)
+    try:
+        return _run(conn, cfg, http, today, out)
+    except BaseException as exc:
+        progress.finish(conn, "research", f"stopped by a problem: {exc}")
+        raise
 
+
+def _title(conn, oid: str) -> str:
+    row = conn.execute("SELECT title FROM opportunities WHERE id = ?", (oid,)).fetchone()
+    return row["title"] if row else oid
+
+
+def _run(conn: sqlite3.Connection, cfg: Config, http: Http, today: date | None, out: dict) -> dict:
+    progress.begin(conn, "research", "Checking market demand", None, "Looking for new product ideas (Wikipedia, Open Library, Hacker News)")
     out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run)
     stale = (datetime.now(timezone.utc) - timedelta(days=cfg.research_interval_days)).isoformat(timespec="seconds")
     todo = [r["id"] for r in conn.execute(
         "SELECT id FROM opportunities WHERE status = 'new' OR (status IN ('evaluated', 'qualified') AND "
         "(last_evaluated IS NULL OR last_evaluated < ?)) ORDER BY first_seen LIMIT ?",
         (stale, cfg.max_new_candidates_per_run * 2))]
+    done = 0
+    progress.update(conn, "research", done=0, total=len(todo), detail=f"{len(out['discovered'])} new idea(s) found; measuring demand")
     for oid in todo:
         if control.is_paused(conn):
             out["note"] = "paused during research"
             break
+        progress.update(conn, "research", detail=f"Measuring demand: {_title(conn, oid)}")
         data = evaluate_one(conn, cfg, http, oid, today)
+        done += 1
+        progress.update(conn, "research", done=done)
         out["evaluated"] += 1
         out["errors"] += [f"{oid}: {e}" for e in data["errors"]]
         if data["status"] == "qualified":
@@ -278,8 +296,12 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
     # Expansion can discover more once parents qualified this run.
     if out["qualified"]:
         more = discover(conn, cfg, http, max(0, cfg.max_new_candidates_per_run - len(out["discovered"])))
+        progress.update(conn, "research", total=len(todo) + len(more))
         for oid in more:
+            progress.update(conn, "research", detail=f"Measuring demand: {_title(conn, oid)}")
             data = evaluate_one(conn, cfg, http, oid, today)
+            done += 1
+            progress.update(conn, "research", done=done)
             out["evaluated"] += 1
             if data["status"] == "qualified":
                 out["qualified"].append(oid)
@@ -292,6 +314,7 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         for e in out["errors"][:50]:
             log_event(conn, None, "research_error", e[:500])
     out["ran"] = True
+    progress.finish(conn, "research", f"{out['evaluated']} idea(s) checked, {len(out['qualified'])} worth making, {out['rejected']} rejected")
     return out
 
 

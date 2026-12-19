@@ -65,6 +65,7 @@ app_password = "paste here"  # an app password, never your main password
 ## Every week (a few minutes)
 
 6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Each product comes as printable PDFs (US Letter and A4) plus an editable bundle: a Word document, an Excel tracker and a CSV list. **Nothing is put on sale until you approve it.**
+   - To watch YieldFlow work live (progress bars, products moving through their steps, demand checks, uploads, sales, problems), open **YieldFlow Monitor** from the app menu, or type `yieldflow monitor --web`. In a terminal, `yieldflow monitor` shows the same thing.
    - `yieldflow ops --open` shows everything on one page, including a "Needs you" list.
    - `yieldflow listings` shows each product waiting for you. Look at its folder in `~/yieldflow-data/listing-queue/` (files, cover, description, price), then type `yieldflow approve <product>`, or `yieldflow reject <product>`. To approve only one place, add `--marketplace payhip` or `--marketplace store`.
    - After you approve, YieldFlow publishes it on the next run (or straight away with `yieldflow publish`) and then checks that the product page is really live.

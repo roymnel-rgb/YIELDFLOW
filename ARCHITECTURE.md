@@ -78,6 +78,8 @@ systemd timer ─► yieldflow run ─► autopilot.run()
 - `ops.py`: queue primitives. `autopilot.py`: which jobs, how often, in what order. `control.py`: START/PAUSE/RESUME/STOP over the single `paused` flag.
 - `publishing/marketplaces.py`: approval states and the adapter registry. New marketplace = new adapter; official API first, browser only where the API lacks the feature and terms allow it.
 - `browser/engine.py`: the only place Playwright is launched. Private profile, site allowlist, money/ads page block, human-check hand-off, no page text used as instructions (`docs/BROWSER_AUTOMATION.md`).
+- `progress.py` + `progress` table: research, production and publishing record live progress (real item counts; `total` NULL when unknown). `autopilot.run()` marks leftovers from a dead worker "interrupted".
+- `monitor.py`: read-only snapshot of jobs, progress, product journeys, research scores, uploads, sales and events. Terminal view (`yieldflow monitor`) and a 127.0.0.1-only page (`yieldflow monitor --web`, `monitor_page.html`, textContent rendering, Host check, GET only, idle shutdown). Opens the database read-only; probes the run lock with a momentary shared lock.
 - Details for the owner: `docs/OPERATIONS.md`.
 
 ## Local AI runtime

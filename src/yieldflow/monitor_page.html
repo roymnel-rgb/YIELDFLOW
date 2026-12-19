@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YieldFlow live monitor</title>
+<style>
+:root{--ink:#1f2a2d;--muted:#5E6B70;--line:#dfe6e7;--bg:#f6f8f8;--card:#fff;--brand:#2F5D62;--ok:#2e7d4f;--warn:#8A6D1F;--bad:#9b4b3b;--track:#e6eced}
+@media (prefers-color-scheme: dark){:root{--ink:#e3e9ea;--muted:#9aa7ab;--line:#2c3638;--bg:#151b1c;--card:#1d2526;--brand:#5fa3a9;--ok:#5cbf84;--warn:#d8b25a;--bad:#e0877a;--track:#2c3638}}
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink);line-height:1.45}
+header{background:var(--brand);color:#fff;padding:14px 22px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline}
+header h1{margin:0;font-size:1.3rem}header .sub{opacity:.85;font-size:.9rem}
+#state{margin-left:auto;font-weight:700;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.18)}
+main{max-width:1200px;margin:0 auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;min-width:0}
+section.wide{grid-column:1/-1}h2{font-size:1rem;margin:0 0 8px;color:var(--brand)}
+.muted{color:var(--muted)}.small{font-size:.85rem}.err{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
+.now{font-size:1.05rem}.now b{font-size:1.15rem}
+.bar{height:12px;background:var(--track);border-radius:6px;overflow:hidden;margin:4px 0}
+.bar>i{display:block;height:100%;background:var(--brand);border-radius:6px;transition:width .6s}
+.bar.unknown>i{width:30%;animation:slide 1.4s linear infinite}@keyframes slide{from{margin-left:-30%}to{margin-left:100%}}
+@media (prefers-reduced-motion: reduce){.bar.unknown>i{animation:none;width:100%;opacity:.35}}
+.prog{margin:8px 0 12px}.row{display:flex;justify-content:space-between;gap:10px}
+.steps{display:flex;gap:3px;margin:4px 0}.steps span{flex:1;height:8px;border-radius:3px;background:var(--track)}.steps span.d{background:var(--brand)}
+.steps.prob span.d{background:var(--bad)}
+.item{padding:8px 0;border-top:1px solid var(--line)}.item:first-of-type{border-top:0}
+code{background:var(--track);padding:1px 6px;border-radius:5px;font-size:.88em}
+.score{display:inline-block;min-width:42px;text-align:center;border-radius:6px;padding:0 6px;color:#fff;background:var(--brand);margin-right:6px;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:4px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
+.feed div{padding:3px 0;border-top:1px solid var(--line);font-size:.9rem}.feed time{color:var(--muted);display:inline-block;min-width:150px;margin-right:8px}
+#conn{position:fixed;bottom:10px;right:12px;font-size:.8rem;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
+a{color:var(--brand)}
+</style>
+</head>
+<body>
+<header><h1>YieldFlow live monitor</h1><span class="sub">Real data only · updates every 3 seconds · read-only</span><span id="state">loading…</span></header>
+<main>
+  <section class="wide"><h2>What YieldFlow is doing</h2><div id="now" class="now"></div><div id="worker" class="muted small"></div><div id="progress"></div></section>
+  <section class="wide"><h2>Products</h2><div class="muted small" id="journey"></div><div id="products"></div></section>
+  <section><h2>Market demand</h2><div id="research"></div></section>
+  <section><h2>Needs you</h2><div id="needs"></div></section>
+  <section><h2>Uploads</h2><div id="uploads"></div></section>
+  <section><h2>Sales (real money)</h2><div id="sales"></div></section>
+  <section class="wide"><h2>Recent activity</h2><div id="activity" class="feed"></div></section>
+</main>
+<div id="conn" class="muted">connecting…</div>
+<script>
+"use strict";
+// Every value from the database is set with textContent, never as HTML.
+function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined&&text!==null)e.textContent=String(text);return e;}
+function put(id, nodes){const box=document.getElementById(id);box.replaceChildren(...nodes);}
+function when(ts){if(!ts)return "";const d=new Date(ts);return d.toLocaleString(undefined,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});}
+function ago(ts){if(!ts)return "never";const s=Math.round((Date.now()-new Date(ts))/1000);if(s<60)return Math.max(s,0)+" s ago";if(s<3600)return Math.floor(s/60)+" min ago";if(s<86400)return Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min ago";return Math.floor(s/86400)+" day(s) ago";}
+function bar(pct){const b=el("div","bar"+(pct===null?" unknown":""));const i=el("i");if(pct!==null)i.style.width=Math.min(100,pct)+"%";b.append(i);return b;}
+function cmd(text){const c=el("code",null,text);return c;}
+function empty(text){return [el("p","muted",text)];}
+
+function render(s){
+  const st=document.getElementById("state");st.textContent=s.state_text;
+  st.style.background={running:"rgba(46,125,79,.55)",paused:"rgba(138,109,31,.7)",stopped:"rgba(155,75,59,.75)"}[s.state]||"";
+  const w=s.worker, now=document.getElementById("now");
+  now.replaceChildren();
+  if(w.current&&!w.current.interrupted){now.append("Now: ",el("b",null,w.current.label),el("span","muted"," (started "+ago(w.current.started_at)+")"));}
+  else if(w.current){now.append(el("span","warn",w.current.label+" was interrupted (laptop off or restarted). It resumes on the next run."));}
+  else if(w.busy){now.append("Now: starting a run");}
+  else{now.append("Now: idle, waiting for the next run");}
+  let line="Last job finished "+ago(w.last_job_finished_at)+" · "+w.jobs_queued+" job(s) queued";
+  if(w.next_scheduled_run)line+=" · next run "+w.next_scheduled_run;
+  document.getElementById("worker").textContent=line;
+
+  put("progress", s.progress.length? s.progress.map(p=>{
+    const d=el("div","prog");const r=el("div","row");
+    const count=p.total?p.done+" of "+p.total+(p.percent!==null?" ("+p.percent+"%)":""):p.done+" done";
+    let tag=""; if(p.state==="finished")tag=" · finished "+ago(p.finished_at); if(p.state==="interrupted")tag=" · interrupted, resumes next run";
+    r.append(el("b",null,p.label),el("span",p.state==="interrupted"?"warn":"muted",count+tag));
+    d.append(r,bar(p.state==="running"?p.percent:(p.total?p.percent:100)));
+    if(p.detail)d.append(el("div","muted small",p.detail));return d;}) : empty("Nothing in progress right now."));
+
+  document.getElementById("journey").textContent="Each product's journey: "+s.journey.join(" → ");
+  put("products", s.products.length? s.products.map(p=>{
+    const d=el("div","item");const r=el("div","row");
+    r.append(el("b",null,p.title),el("span","muted small",p.step+" of "+p.steps));
+    const steps=el("div","steps"+(p.problem?" prob":""));for(let i=0;i<p.steps;i++){const sp=el("span",i<p.step?"d":"");sp.title=s.journey[i];steps.append(sp);}
+    const info=el("div","small "+(p.problem?"err":(p.command?"warn":(p.step===p.steps?"ok":""))),p.now);
+    d.append(r,steps,info);
+    const extra=[];if(p.price)extra.push(p.price);for(const k in p.where)extra.push(k+": "+p.where[k]);
+    if(extra.length)d.append(el("div","muted small",extra.join(" · ")));
+    if(p.command){const c=el("div","small");c.append("Command: ",cmd(p.command));d.append(c);}
+    return d;}) : empty("No products yet. They appear here as soon as research sends an idea to production."));
+
+  const r=s.research, rs=[];
+  const counts=Object.entries(r.counts).map(([k,n])=>n+" "+k).join(", ");
+  rs.push(el("p","small","Last research: "+ago(r.last_run_at)+(counts?" · "+counts:"")));
+  if(!r.top.length)rs.push(el("p","muted","no data: no idea has been scored yet"));
+  for(const o of r.top){const d=el("div","item");
+    d.append(el("span","score",o.score),el("b",null,o.title));
+    d.append(el("div","small",o.status+", confidence "+o.confidence));
+    let src="From "+(o.sources.join(", ")||"no source");if(o.wikipedia_views_per_day!==null)src+=" · "+o.wikipedia_views_per_day.toLocaleString()+" Wikipedia views/day";
+    src+=" · checked "+when(o.checked_at);d.append(el("div","muted small",src));rs.push(d);}
+  put("research", rs);
+
+  put("needs", s.needs_you.length? s.needs_you.map(n=>{const d=el("div","item");d.append(el("b","warn",n.what));
+    if(n.detail)d.append(el("div","muted small",n.detail));if(n.command){const c=el("div","small");c.append("Command: ",cmd(n.command));d.append(c);}return d;})
+    : empty("Nothing needs you right now."));
+
+  put("uploads", s.uploads.length? s.uploads.map(u=>{const d=el("div","item");const r=el("div","row");
+    r.append(el("b",null,u.title),el("span",u.problem?"err":(u.status.indexOf("live")>=0?"ok":""),u.where+": "+u.status));d.append(r);
+    if(u.problem)d.append(el("div","err small",u.problem));
+    else if(u.url){const a=el("a","small",u.url);a.href=u.url;a.rel="noopener";a.target="_blank";d.append(a);}
+    d.append(el("div","muted small",ago(u.at)));return d;}) : empty("Nothing uploaded yet. Uploads start after you approve a product."));
+
+  const sa=s.sales, out=[];
+  if(!sa.count)out.push(el("p","muted","no data: no real sales recorded yet"));
+  else{const t=el("table");const h=el("tr");for(const x of ["Currency","Sales","Gross","Fees","Refunded","Net"])h.append(el("th",null,x));t.append(h);
+    for(const [c,v] of Object.entries(sa.currencies)){const tr=el("tr");for(const x of [c,v.sales,v.gross,v.fees+(v.fees_unknown?" + unknown":""),v.refunded,v.net])tr.append(el("td",null,x));t.append(tr);}out.push(t);}
+  if(sa.attention)out.push(el("p","warn small",sa.attention+" sale(s) need attention: run yieldflow sales"));
+  if(sa.test_sales)out.push(el("p","muted small","Plus "+sa.test_sales+" PayPal sandbox test sale(s): test money, not counted."));
+  put("sales", out);
+
+  const feed=s.activity.map(a=>{const d=el("div",a.level==="error"?"err":(a.level==="attention"?"warn":""));d.append(el("time",null,when(a.at)),a.text);return d;});
+  feed.unshift(el("p","muted small",s.errors_24h+" problem(s) in the last 24 hours"));
+  put("activity", s.activity.length? feed : empty("Nothing has happened yet."));
+}
+
+async function poll(){
+  const c=document.getElementById("conn");
+  try{const r=await fetch("snapshot.json",{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);
+    render(await r.json());c.textContent="live · "+new Date().toLocaleTimeString();c.className="muted";}
+  catch(e){c.textContent="monitor not reachable: is `yieldflow monitor --web` still running?";c.className="err";}
+  setTimeout(poll,3000);
+}
+poll();
+</script>
+</body>
+</html>
