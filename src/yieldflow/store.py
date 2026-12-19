@@ -88,7 +88,8 @@ class StoreClient:
         return self._request("GET", "/api/admin/health")
 
     def put_file(self, product_id: str, name: str, data: bytes) -> dict:
-        return self._request("PUT", f"/api/admin/files/{product_id}/{name}", data, "application/pdf")
+        ctype = "application/zip" if name.endswith(".zip") else "application/pdf"
+        return self._request("PUT", f"/api/admin/files/{product_id}/{name}", data, ctype)
 
     def put_product(self, product_id: str, payload: dict) -> dict:
         return self._request("PUT", f"/api/admin/products/{product_id}", json.dumps(payload).encode())
@@ -104,10 +105,14 @@ class StoreClient:
 
 def _product_files(cfg: Config, pid: str) -> list[tuple[str, str, Path]]:
     d = cfg.work_dir / pid
-    return [
+    files = [
         (f"{pid}-us-letter.pdf", "US Letter PDF", d / f"{pid}-us-letter.pdf"),
         (f"{pid}-a4.pdf", "A4 PDF", d / f"{pid}-a4.pdf"),
     ]
+    bundle = d / f"{pid}-editable-bundle.zip"
+    if bundle.exists():  # products made before editable formats existed have none
+        files.append((bundle.name, "Editable Word, Excel and CSV (ZIP)", bundle))
+    return files
 
 
 def _files_hash(files: list[tuple[str, str, Path]]) -> str:

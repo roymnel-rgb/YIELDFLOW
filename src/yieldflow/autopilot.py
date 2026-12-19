@@ -1,0 +1,146 @@
+"""The autonomous loop: what runs, how often, and in which order.
+
+``yieldflow run`` (started by the systemd timer every 30 minutes and at boot)
+calls ``run()``. It recovers jobs a shutdown interrupted, queues the periodic
+jobs that are due, and works through the queue. Each job wraps an existing,
+separately tested part of YieldFlow; problems in one never block the others.
+
+Everything here works without Claude or any paid service: it is plain Python,
+local Ollama, free official APIs and the owner's own accounts.
+"""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+
+from . import control, deploy, ops, pipeline, store
+from .config import Config
+from .db import log_event
+
+
+@dataclass
+class Ctx:
+    cfg: Config
+    llm: object
+    stop: object = None
+    log: object = print
+    extra: dict = field(default_factory=dict)   # injected fakes in tests
+
+
+# Order matters: lower priority numbers run first within a pass.
+PERIODIC = [
+    ops.Periodic("research", every_s=6 * 3600, priority=10),        # research itself only re-runs every interval_days
+    ops.Periodic("produce", every_s=60, priority=20, max_attempts=5),
+    ops.Periodic("publish", every_s=60, priority=30),
+    ops.Periodic("verify_listings", every_s=3600, priority=35),
+    ops.Periodic("store_sync", every_s=60, priority=40, max_attempts=5),
+    ops.Periodic("marketing", every_s=3600, priority=50),
+    ops.Periodic("metricool_export", every_s=24 * 3600, priority=55),
+    ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
+    ops.Periodic("dashboards", every_s=60, priority=90),
+]
+
+
+def h_research(conn, ctx: Ctx, payload):
+    from .research.engine import run_research
+
+    return run_research(conn, ctx.cfg)
+
+
+def h_produce(conn, ctx: Ctx, payload):
+    summary = pipeline.run_once(conn, ctx.cfg, ctx.llm, ctx.stop)
+    if summary.get("llm_unavailable"):
+        # Local AI is down: not a failure of the job. Try again next pass.
+        raise ops.Retry("local AI not available: " + summary["llm_unavailable"], after_s=900)
+    from .publishing import marketplaces
+
+    summary["listings_created"] = marketplaces.ensure_listings(conn, ctx.cfg)
+    return summary
+
+
+def h_publish(conn, ctx: Ctx, payload):
+    from .publishing import marketplaces
+
+    return marketplaces.publish_approved(conn, ctx.cfg, ctx.extra.get("marketplaces"), log=ctx.log)
+
+
+def h_verify(conn, ctx: Ctx, payload):
+    from .publishing import marketplaces
+
+    return marketplaces.verify_published(conn, ctx.cfg, ctx.extra.get("marketplaces"))
+
+
+def h_store_sync(conn, ctx: Ctx, payload):
+    if not store.ready(ctx.cfg):
+        return "skipped: own store not set up"
+    client = ctx.extra.get("store_client") or store.StoreClient.from_config(ctx.cfg)
+    # Only approved products are published automatically (or all finished
+    # ones if the owner turned on auto_publish).
+    out = store.sync_products(conn, ctx.cfg, client, include_pending=False)
+    out["sales_synced"] = store.sync_sales(conn, client)
+    pipeline.rebuild_site(conn, ctx.cfg)
+    return out
+
+
+def h_marketing(conn, ctx: Ctx, payload):
+    if not ctx.cfg.marketing_enabled:
+        return "skipped: marketing is off"
+    from . import marketing
+
+    return marketing.run_marketing(conn, ctx.cfg, client=ctx.extra.get("bluesky"))
+
+
+def h_metricool(conn, ctx: Ctx, payload):
+    from .marketing import metricool
+
+    return metricool.export_if_due(conn, ctx.cfg)
+
+
+def h_deploy(conn, ctx: Ctx, payload):
+    pipeline.rebuild_site(conn, ctx.cfg)
+    return deploy.deploy(ctx.cfg)
+
+
+def h_dashboards(conn, ctx: Ctx, payload):
+    from . import ops_dashboard
+    from .research import dashboard as research_dashboard
+
+    research_dashboard.build(conn, ctx.cfg)
+    return str(ops_dashboard.build(conn, ctx.cfg))
+
+
+HANDLERS = {
+    "research": h_research,
+    "produce": h_produce,
+    "publish": h_publish,
+    "verify_listings": h_verify,
+    "store_sync": h_store_sync,
+    "marketing": h_marketing,
+    "metricool_export": h_metricool,
+    "deploy_site": h_deploy,
+    "dashboards": h_dashboards,
+}
+
+
+def run(conn: sqlite3.Connection, ctx: Ctx, max_jobs: int = 100) -> dict:
+    """One pass. Caller must hold ``pipeline.single_instance``."""
+    recovered = ops.recover(conn)
+    st = control.state(conn)
+    if st != "running":
+        # Dashboards still refresh so the owner sees why nothing happens.
+        try:
+            h_dashboards(conn, ctx, {})
+        except Exception:
+            pass
+        return {"state": st, "recovered": recovered, "ran": []}
+    if not ctx.cfg.research_enabled:
+        periodic = [p for p in PERIODIC if p.kind != "research"]
+    else:
+        periodic = PERIODIC
+    queued = ops.schedule(conn, periodic)
+    summary = ops.run_worker(conn, ctx, HANDLERS, ctx.stop, max_jobs=max_jobs, log=ctx.log)
+    summary.update({"state": control.state(conn), "recovered": recovered, "queued": queued})
+    if summary["failed"]:
+        with conn:
+            log_event(conn, None, "pass_with_errors", f"{len(summary['failed'])} job(s) failed")
+    return summary

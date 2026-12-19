@@ -7,12 +7,14 @@ Payhip's terms of service (payhip.com/terms, last updated 19 February 2018)
 contain no clause about automated access; re-check them before changing this.
 
 Rules this helper keeps:
-- It runs only on the owner's laptop, in a visible browser window with its
-  own profile folder (~/yieldflow-data/payhip-browser, private to the user).
+- It runs only on the owner's laptop, in a visible browser window with
+  YieldFlow's own profile folder (~/yieldflow-data/browser-profile, private
+  to the user), through the guarded engine in ``yieldflow.browser``.
 - It never types, stores or reads a password. The owner signs in by hand the
   first time (including any CAPTCHA or 2-step code); the profile remembers it.
-- It never solves CAPTCHAs or bot checks. If Payhip shows one, it waits for
-  the owner.
+- It never solves CAPTCHAs, bot checks or 2-step codes. If Payhip shows one,
+  it notifies the owner and waits.
+- It never adds a product whose exact title is already on Payhip.
 - In "review" mode (the default) it fills everything in and leaves the final
   "Add Product" click to the owner. In "auto" mode it clicks it.
 - It reads the new product's link from the page and records it with
@@ -21,7 +23,6 @@ Rules this helper keeps:
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import time
@@ -34,15 +35,14 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-INSTALL_HINT = (
-    "The Payhip upload helper needs the free Playwright browser tool. Install it once with:\n"
-    "  ~/.local/share/yieldflow-venv/bin/pip install playwright\n"
-    "  ~/.local/share/yieldflow-venv/bin/python -m playwright install chromium"
-)
-
+from ..browser.engine import INSTALL_HINT, BrowserEngine, BrowserError, HumanCheck, detect_human_check, profile_dir
 
 class PayhipHelperError(RuntimeError):
     pass
+
+
+class PayhipOwnerNeeded(PayhipHelperError):
+    """Sign-in, CAPTCHA or 2-step check that only the owner can do."""
 
 
 def load_selectors(home: Path | None = None) -> dict:
@@ -98,7 +98,7 @@ class Listing:
 class Result:
     product_id: str
     url: str | None = None
-    status: str = "pending"          # uploaded | left_for_review | failed
+    status: str = "pending"          # uploaded | left_for_review | duplicate | failed
     detail: str = ""
     screenshot: str | None = None
 
@@ -114,61 +114,65 @@ class PayhipUploader:
     action_timeout_ms: int = 20000
     log: object = print
     executable_path: str | None = None
-    _pw: object = field(default=None, repr=False)
-    _ctx: object = field(default=None, repr=False)
+    check_duplicates: bool = True     # never add a second product with the same title
+    _engine: object = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.mode not in ("review", "auto"):
             raise ValueError("mode must be 'review' or 'auto'")
 
-    # -- browser lifecycle
+    # -- browser lifecycle (BrowserEngine adds the money-page and site guards)
     def __enter__(self):
+        self._engine = BrowserEngine(
+            self.profile_dir, ["payhip.com"], headless=self.headless, executable_path=self.executable_path,
+            action_timeout_ms=self.action_timeout_ms, human_wait_s=self.sign_in_wait_s, log=self.log,
+        )
         try:
-            from playwright.sync_api import sync_playwright
-        except ImportError as exc:
-            raise PayhipHelperError(INSTALL_HINT) from exc
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.profile_dir, 0o700)  # holds the owner's Payhip sign-in
-        self._pw = sync_playwright().start()
-        kwargs = {"headless": self.headless, "accept_downloads": False, "viewport": {"width": 1280, "height": 900}}
-        if self.executable_path or os.environ.get("YIELDFLOW_CHROMIUM"):
-            kwargs["executable_path"] = self.executable_path or os.environ["YIELDFLOW_CHROMIUM"]
-        self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kwargs)
-        self._ctx.set_default_timeout(self.action_timeout_ms)
+            self._engine.__enter__()
+        except BrowserError as exc:
+            raise PayhipHelperError(str(exc)) from exc
         return self
 
     def __exit__(self, *exc):
-        try:
-            if self._ctx:
-                self._ctx.close()
-        finally:
-            if self._pw:
-                self._pw.stop()
+        if self._engine:
+            self._engine.__exit__(*exc)
 
     @property
     def context(self):
-        return self._ctx
+        return self._engine.context
 
     def page(self):
-        return self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+        return self._engine.page()
 
     # -- steps
     def _url_matches(self, url: str, key: str) -> bool:
         return any(p in url for p in self.selectors[key])
 
+    def _signed_in(self, page) -> bool:
+        return self._url_matches(page.url, "signed_in_url_patterns") and not self._url_matches(page.url, "sign_in_url_patterns")
+
     def ensure_signed_in(self, page) -> None:
-        page.goto(self.selectors["products_url"])
+        self._engine.goto(page, self.selectors["products_url"])
         page.wait_for_timeout(1500)  # let any sign-in redirect happen first
-        if not self._url_matches(page.url, "sign_in_url_patterns") and self._url_matches(page.url, "signed_in_url_patterns"):
-            return
-        self.log("Please sign in to Payhip in the browser window that just opened. "
-                 "YieldFlow never sees your password. It will carry on by itself once you're in.")
-        deadline = time.time() + self.sign_in_wait_s
-        while time.time() < deadline:
-            page.wait_for_timeout(1000)
-            if self._url_matches(page.url, "signed_in_url_patterns") and not self._url_matches(page.url, "sign_in_url_patterns"):
-                return
-        raise PayhipHelperError("Not signed in to Payhip in time. Run the command again when you're ready.")
+        try:
+            self._engine.wait_for_human(page, self._signed_in, "Payhip", wait_s=self.sign_in_wait_s)
+        except HumanCheck as exc:
+            raise PayhipOwnerNeeded("Not signed in to Payhip in time (sign-in, CAPTCHA or 2-step check). "
+                                    "Run `yieldflow payhip signin` when you're ready.") from exc
+
+    def _human_pause(self, page) -> None:
+        """A CAPTCHA or 2-step check mid-way: hand over to the owner."""
+        if detect_human_check(page) in ("captcha", "two_factor"):
+            try:
+                self._engine.wait_for_human(page, lambda p: True, "Payhip", wait_s=self.sign_in_wait_s)
+            except HumanCheck as exc:
+                raise PayhipOwnerNeeded(str(exc)) from exc
+
+    def already_listed(self, page, title: str) -> bool:
+        """Duplicate guard: is a product with exactly this title on the products page?"""
+        self._engine.goto(page, self.selectors["products_url"])
+        page.wait_for_load_state()
+        return page.get_by_text(title, exact=True).count() > 0
 
     def _set_file(self, page, key: str, index_key: str, paths: list[Path]) -> None:
         loc = find(page, self.selectors[key])
@@ -176,13 +180,13 @@ class PayhipUploader:
 
     def fill_form(self, page, listing: Listing) -> None:
         s = self.selectors
-        page.goto(s["products_url"])
+        self._engine.goto(page, s["products_url"])
         find(page, s["add_new_product"]).first.click()
         find(page, s["digital_product"]).first.click()
         page.wait_for_load_state()
         self._set_file(page, "product_files_input", "product_files_index", listing.files)
-        find(page, s["title"]).first.fill(listing.title)
-        find(page, s["price"]).first.fill(f"{listing.price:.2f}")
+        BrowserEngine.fill(find(page, s["title"]).first, listing.title)
+        BrowserEngine.fill(find(page, s["price"]).first, f"{listing.price:.2f}")
         editor = find(page, s["description"]).first
         editor.click()
         page.keyboard.insert_text(listing.description)
@@ -198,10 +202,17 @@ class PayhipUploader:
         res = Result(listing.product_id)
         try:
             self.ensure_signed_in(page)
+            if self.check_duplicates and self.already_listed(page, listing.title):
+                res.status = "duplicate"
+                res.detail = (f"A Payhip product called '{listing.title}' already exists, so YieldFlow did not add "
+                              f"another. If it is this one, run: yieldflow mark-published {listing.product_id} <its link>")
+                return res
             self.fill_form(page, listing)
+            self._human_pause(page)
             if self.mode == "auto":
                 find(page, self.selectors["add_product_button"]).first.click()
                 page.wait_for_load_state()
+                self._human_pause(page)
                 deadline = time.time() + 60
             else:
                 self.log(f"'{listing.title}' is filled in. Check it in the browser window, then click Add Product. "
@@ -232,7 +243,7 @@ class PayhipUploader:
 
 def sign_in_only(cfg, log=print) -> None:
     """Open the helper's browser so the owner can sign in to Payhip once."""
-    with PayhipUploader(cfg.home / "payhip-browser", load_selectors(cfg.home), log=log) as up:
+    with PayhipUploader(profile_dir(cfg.home), load_selectors(cfg.home), log=log) as up:
         up.ensure_signed_in(up.page())
         log("Signed in. YieldFlow's Payhip browser will remember this.")
 
@@ -252,7 +263,7 @@ def upload_queue(conn, cfg, ids: list[str] | None = None, mode: str = "review", 
     if not todo:
         return []
     own = uploader is None
-    uploader = uploader or PayhipUploader(cfg.home / "payhip-browser", load_selectors(cfg.home), mode=mode, log=log)
+    uploader = uploader or PayhipUploader(profile_dir(cfg.home), load_selectors(cfg.home), mode=mode, log=log)
     results = []
     if own:
         uploader.__enter__()

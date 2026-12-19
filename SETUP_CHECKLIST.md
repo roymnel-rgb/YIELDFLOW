@@ -64,10 +64,13 @@ app_password = "paste here"  # an app password, never your main password
 
 ## Every week (a few minutes)
 
-6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Type `yieldflow status` to see what's ready.
-   - **Your own store:** `yieldflow store publish <product>` puts a product on sale there and uploads it automatically. To let YieldFlow do this without asking, set `auto_publish = true` under `[site]` in `config.toml`.
-   - **Payhip** (for EU and UK buyers and Payhip's marketplace): run `yieldflow payhip upload`. A browser window opens. The first time, sign in to Payhip yourself (YieldFlow never sees your password, and the window remembers you afterwards). YieldFlow then fills in each waiting product: files, title, price, description and cover. Check it and click **Add Product**, and YieldFlow records the link by itself. Once you trust it, `yieldflow payhip upload --auto` clicks Add Product for you too.
-     - If Payhip changes its pages and the helper stops, it says so and saves a screenshot. The manual steps in each product's `PUBLISH-ON-PAYHIP.md` in `~/yieldflow-data/listing-queue/` always work, followed by the `yieldflow mark-published <product> https://payhip.com/b/XXXX` line they give you.
+6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Each product comes as printable PDFs (US Letter and A4) plus an editable bundle: a Word document, an Excel tracker and a CSV list. **Nothing is put on sale until you approve it.**
+   - `yieldflow ops --open` shows everything on one page, including a "Needs you" list.
+   - `yieldflow listings` shows each product waiting for you. Look at its folder in `~/yieldflow-data/listing-queue/` (files, cover, description, price), then type `yieldflow approve <product>`, or `yieldflow reject <product>`. To approve only one place, add `--marketplace payhip` or `--marketplace store`.
+   - After you approve, YieldFlow publishes it on the next run (or straight away with `yieldflow publish`) and then checks that the product page is really live.
+   - **Your own store:** publishing is automatic after approval. To skip approval for your own store only, set `auto_publish = true` under `[site]` in `config.toml`.
+   - **Payhip:** after approval, YieldFlow opens its browser window and adds the product for you. The first time, sign in to Payhip yourself with `yieldflow payhip signin`. YieldFlow never sees your password, and the window remembers you. If Payhip asks you to sign in again, or shows a "prove you're human" check or asks for a 2-step code, you get a desktop notification and the job waits for you: do the check in the window, then `yieldflow jobs retry <number>` (the number is shown in `yieldflow jobs`). It never adds a second product with the same title, and it can't open payout, billing or upgrade pages.
+     - If Payhip changes its pages and the helper stops, it says so and saves a screenshot. The manual steps in each product's `PUBLISH-ON-PAYHIP.md` always work, followed by the `yieldflow mark-published <product> https://payhip.com/b/XXXX` line they give you.
    - Optional, about 30 seconds: the instructions include links to similar products on Etsy and Gumroad. If you see 3 or more comparable prices, type them in (for example `yieldflow comps <product> 4.99 3.50 6.00`). YieldFlow will price yours just below them and update your store's price on the next run.
    - `yieldflow sales --sync` shows sales, PayPal's actual fees, refunds and anything that needs your attention, such as disputes. Test purchases are shown separately with `--test` and never count as earnings.
 
@@ -83,11 +86,15 @@ app_password = "paste here"  # an app password, never your main password
 
 - **Free promotion on Bluesky (about 5 minutes).** Once products are on sale, YieldFlow can post one a day to a Bluesky account, marked as an automated shop account. Create a free account at **bsky.app**, then go to **Settings → Privacy and security → App passwords**, add one called `YieldFlow` and paste your handle and that app password into `secrets.toml` (see the example above). Never use your main Bluesky password here. Type `yieldflow marketing preview` to see the next post, then set `enabled = true` under `[marketing]` in `config.toml` to let it post by itself. Details: `docs/MARKETING.md`.
 
+- **Metricool (free plan, about 5 minutes a month).** Metricool's Free plan has no API, and its terms only allow connecting software through the API, so YieldFlow can't post through Metricool by itself. Instead it writes a ready-made posting plan once a month (at most 12 posts, never more than the Free plan's 20, at most one a day). To use it: connect your social accounts in Metricool, then in `config.toml` under `[metricool]` set `enabled = true` and list your networks, for example `networks = ["Facebook", "Instagram", "Threads"]`. Each month, upload the newest file from `~/yieldflow-data/metricool/` in Metricool's planner with its CSV import option. The posts arrive as drafts for you to check, unless you set `draft = false`. For a perfect match, download Metricool's CSV template once and save it as `~/yieldflow-data/metricool-template.csv`. Details: `docs/MARKETING.md`.
+
 - **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
 - **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.
 
 ## Controls
 
-- `yieldflow pause` stops new work. Customers can still buy and download, because the store runs on Cloudflare.
-- `yieldflow resume` starts it again.
+- `yieldflow start` turns YieldFlow on (and its 30-minute timer).
+- `yieldflow pause` stops new work after the current step. `yieldflow resume` carries on.
+- `yieldflow stop` stops everything safely until you type `yieldflow start`.
+- Customers can always buy and download, because the shops run on Cloudflare and Payhip, not your laptop.
 - Switching the laptop off is always safe. Unfinished work continues next time.

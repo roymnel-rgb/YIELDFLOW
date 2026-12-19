@@ -132,6 +132,15 @@ YieldFlow must eventually be capable of:
     The account is self-labelled `bot`; it only posts, never replies,
     follows or DMs. Never promote a sandbox store.
 
+10c. **Autonomy (owner request, 2026-12-18):** YieldFlow runs as a job queue
+    (`ops.py`, `autopilot.py`) with START/PAUSE/RESUME/STOP and must keep
+    working without Claude. Nothing is published until the owner approves
+    it (`[publishing] require_approval`, default on; never switch it off for
+    him). All browser automation goes through `browser/engine.py` and its
+    safety rules (`docs/BROWSER_AUTOMATION.md`). Metricool is used only
+    through its Free plan's CSV import, because its API is paid and its
+    terms allow no other integration.
+
 11. **Pricing and topics (owner request):** price products automatically,
     below real competitor prices where known, so they can compete for
     best-seller positions. Prioritise evergreen products. Never invent

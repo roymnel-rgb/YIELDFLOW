@@ -21,7 +21,7 @@ def test_full_run_produces_listing_package(cfg, conn):
     pkg = cfg.queue_dir / "moving-house"
     listing = json.loads((pkg / "listing.json").read_text())
     assert listing["price"] == 4.0 and listing["price_source"] == "override: test fixture"
-    assert sorted(listing["files"]) == ["moving-house-a4.pdf", "moving-house-us-letter.pdf"]
+    assert sorted(listing["files"]) == ["moving-house-a4.pdf", "moving-house-editable-bundle.zip", "moving-house-us-letter.pdf"]
     assert (pkg / "images" / "cover-1600x1200.png").exists()
     assert "mark-published moving-house" in (pkg / "PUBLISH-ON-PAYHIP.md").read_text()
     # Not on the storefront until the owner publishes it on Payhip.

@@ -1,6 +1,6 @@
 # Architecture
 
-_Updated 2026-12-16 for Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS.md` for what is built and `docs/PAYMENTS.md` for the payment design._
+_Updated 2026-12-18 for Phase 6a (job queue, approvals, browser engine, editable formats, Metricool plan; section "Autonomous operation"). Earlier: Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS.md` for what is built and `docs/PAYMENTS.md` for the payment design._
 
 ## Design principles
 
@@ -61,6 +61,24 @@ _Updated 2026-12-16 for Phase 3 (own store with PayPal). See `DEVELOPMENT_STATUS
 | `research/dashboard.py` | Local HTML dashboard of opportunities, evidence and sources. |
 | `pricing.py` | Price decision: override → competitor prices → owner default → fallback. Records the case used. Estimates payout after fees. |
 | `cli.py` | `yieldflow init/status/list/show/pause/resume/run/retry/mark-published/set-price/comps/reprice/research/opportunities/dashboard/store/sales/deploy-site`. |
+
+## Autonomous operation (Phase 6a, 2026-12-18)
+
+```
+systemd timer ─► yieldflow run ─► autopilot.run()
+   ops.recover()  (jobs left "running" by a power cut → queued; 5 interruptions → failed)
+   ops.schedule() (periodic jobs due; nothing when STOPPED)
+   ops.run_worker(): claim (atomic, kill switch) → handler → done | retry w/ back-off | failed | waiting_owner
+      research → produce (pipeline stages + editable DOCX/XLSX/CSV/ZIP + QA) → listings (pending_approval)
+      owner: yieldflow approve ─► publish (marketplaces.ADAPTERS: store API | Payhip via BrowserEngine)
+      verify_listings (public page shows title) → store_sync → marketing (Bluesky) → metricool_export (CSV)
+      deploy_site → dashboards (operations.html, dashboard.html)
+```
+
+- `ops.py`: queue primitives. `autopilot.py`: which jobs, how often, in what order. `control.py`: START/PAUSE/RESUME/STOP over the single `paused` flag.
+- `publishing/marketplaces.py`: approval states and the adapter registry. New marketplace = new adapter; official API first, browser only where the API lacks the feature and terms allow it.
+- `browser/engine.py`: the only place Playwright is launched. Private profile, site allowlist, money/ads page block, human-check hand-off, no page text used as instructions (`docs/BROWSER_AUTOMATION.md`).
+- Details for the owner: `docs/OPERATIONS.md`.
 
 ## Local AI runtime
 

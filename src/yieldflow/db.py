@@ -136,6 +136,62 @@ CREATE TABLE IF NOT EXISTS marketing_posts (
     posted_at TEXT NOT NULL
 );
 
+-- Persistent job queue (ops.py). A job is claimed inside a transaction, so a
+-- power cut leaves it either queued or "running" with no live worker; the next
+-- worker start puts orphaned "running" jobs back in the queue.
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,                 -- one unfinished job per key
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    priority INTEGER NOT NULL DEFAULT 50,   -- lower runs first
+    state TEXT NOT NULL,               -- queued | running | done | failed | waiting_owner | cancelled
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    interruptions INTEGER NOT NULL DEFAULT 0,
+    next_run_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    last_error TEXT,
+    result_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_open_per_key ON jobs(key)
+    WHERE state IN ('queued', 'running', 'waiting_owner');
+
+-- One row per product per marketplace (publishing/marketplaces.py). The
+-- unique key is the first line of defence against duplicate listings.
+CREATE TABLE IF NOT EXISTS listings (
+    product_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL,
+    state TEXT NOT NULL,               -- pending_approval | approved | published | verified | rejected | failed | waiting_owner
+    url TEXT,
+    external_key TEXT,
+    approved_at TEXT,
+    approved_by TEXT,
+    published_at TEXT,
+    verified_at TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (product_id, marketplace)
+);
+
+-- Posts handed to a scheduler (Metricool CSV import). Not proof of posting:
+-- the owner imports the file; status stays "exported" until then.
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+    id INTEGER PRIMARY KEY,
+    channel TEXT NOT NULL,             -- metricool
+    product_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    link TEXT NOT NULL,
+    scheduled_for TEXT NOT NULL,
+    export_file TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,
@@ -158,6 +214,9 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=FULL")  # durability over speed: laptop may lose power
     conn.executescript(SCHEMA)
     _add_columns(conn, "products", {"store_published_at": "TEXT", "store_files_hash": "TEXT", "store_synced": "TEXT"})
+    # START/STOP (ops.py): state is running | paused | stopped. "paused" stays
+    # the single kill-switch flag every job checks; stop also sets it.
+    _add_columns(conn, "control", {"state": "TEXT NOT NULL DEFAULT 'running'"})
     conn.execute(
         "INSERT OR IGNORE INTO control (id, paused, reason, changed_at) VALUES (1, 0, NULL, ?)",
         (now(),),

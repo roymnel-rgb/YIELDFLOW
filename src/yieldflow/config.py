@@ -98,6 +98,29 @@ route_to_payhip_countries = [
 download_days = 7
 max_downloads = 10
 
+[publishing]
+# Where finished products are listed. "store" = your own PayPal store (needs
+# [site] pages_project), "payhip" = Payhip via the upload helper.
+marketplaces = ["payhip", "store"]
+# Nothing is published until you approve it: yieldflow approve <product>.
+# (auto_publish above still approves your own store automatically.)
+require_approval = true
+
+[metricool]
+# Metricool's Free plan has no API, and its terms allow integration only
+# through the API, so YieldFlow writes a CSV for Metricool's "import CSV"
+# planner screen instead. You upload it; nothing is posted until you do.
+enabled = false
+# Metricool Free allows 20 scheduled posts a month. Stay below it.
+posts_per_month = 12
+# Networks to tick in the CSV, using Metricool's column names, e.g.
+# ["Facebook", "Instagram", "Threads", "Bluesky", "Pinterest"].
+networks = []
+# Local posting time (24h) written into the CSV.
+post_time = "10:00:00"
+# Leave as drafts in Metricool so you can check them there first.
+draft = true
+
 [marketing]
 # Free organic marketing on Bluesky (official API, account self-labelled as a
 # bot). Posting is public, so it stays off until you switch it on. Only
@@ -134,6 +157,13 @@ class Config:
     marketing_enabled: bool = False
     marketing_posts_per_day: int = 1
     marketing_repost_days: int = 30
+    marketplaces: list = field(default_factory=lambda: ["payhip", "store"])
+    require_approval: bool = True
+    metricool_enabled: bool = False
+    metricool_posts_per_month: int = 12
+    metricool_networks: list = field(default_factory=list)
+    metricool_post_time: str = "10:00:00"
+    metricool_draft: bool = True
     fallback_price: float = 3.99
     min_price: float = 2.99
     max_price: float = 9.99
@@ -237,6 +267,14 @@ def load(home: Path | None = None) -> Config:
         marketing_enabled=raw.get("marketing", {}).get("enabled", False) is True,
         marketing_posts_per_day=int(raw.get("marketing", {}).get("posts_per_day", 1)),
         marketing_repost_days=int(raw.get("marketing", {}).get("repost_days", 30)),
+        marketplaces=[str(m) for m in raw.get("publishing", {}).get("marketplaces", ["payhip", "store"])],
+        # Only an explicit `false` turns approvals off.
+        require_approval=raw.get("publishing", {}).get("require_approval", True) is not False,
+        metricool_enabled=raw.get("metricool", {}).get("enabled", False) is True,
+        metricool_posts_per_month=min(20, int(raw.get("metricool", {}).get("posts_per_month", 12))),
+        metricool_networks=[str(n) for n in raw.get("metricool", {}).get("networks", [])],
+        metricool_post_time=str(raw.get("metricool", {}).get("post_time", "10:00:00")),
+        metricool_draft=raw.get("metricool", {}).get("draft", True) is not False,
         fallback_price=float(pricing_cfg.get("fallback_price", 3.99)),
         min_price=float(pricing_cfg.get("min_price", 2.99)),
         max_price=float(pricing_cfg.get("max_price", 9.99)),

@@ -26,7 +26,7 @@ from .config import Config
 from .db import log_event, now
 from .llm import LLM, LLMUnavailable
 from .publishing.payhip import PayhipManualPublisher
-from .render import images, pdf
+from .render import images, office, pdf
 
 MAX_ATTEMPTS = 3
 ACTIVE_STAGES = ("new", "generated", "rendered", "qa_passed")
@@ -151,6 +151,11 @@ def _files(cfg: Config, pid: str) -> dict:
         "cover": d / "cover.png",
         "square": d / "square.png",
         "pin": d / "pin.png",
+        # Editable formats (render/office.py), bundled in the ZIP buyers download.
+        "docx": d / f"{pid}-editable.docx",
+        "xlsx": d / f"{pid}-tracker.xlsx",
+        "csv": d / f"{pid}-list.csv",
+        "zip": d / f"{pid}-editable-bundle.zip",
     }
 
 
@@ -188,9 +193,16 @@ def step(conn: sqlite3.Connection, cfg: Config, llm: LLM, row: sqlite3.Row) -> N
         images.render_cover(content["title"], content["subtitle"], cfg.store_name, pid, files["cover"])
         images.render_square(content["title"], pid, files["square"])
         images.render_pin(content["title"], content["subtitle"], pid, files["pin"])
+        office.render_all(content, files, cfg.store_name)
         _advance(conn, pid, "rendered")
     elif stage == "rendered":
         content = json.loads(row["content_json"])
+        if not files["zip"].exists():  # rendered by a version without editable formats
+            office.render_all(content, files, cfg.store_name)
+        others = [
+            json.loads(r["content_json"])
+            for r in conn.execute("SELECT content_json FROM products WHERE id != ? AND content_json IS NOT NULL", (pid,))
+        ]
         titles = {
             r["t"].lower()
             for r in conn.execute(
@@ -199,7 +211,7 @@ def step(conn: sqlite3.Connection, cfg: Config, llm: LLM, row: sqlite3.Row) -> N
             )
             if r["t"]
         }
-        report = qa.run(content, {k: str(v) for k, v in files.items()}, row["price"], len(brief.evidence), titles)
+        report = qa.run(content, {k: str(v) for k, v in files.items()}, row["price"], len(brief.evidence), titles, others)
         _advance(conn, pid, "qa_passed" if report["passed"] else "qa_failed", qa_report_json=json.dumps(report))
     elif stage == "qa_passed":
         publisher = PayhipManualPublisher(cfg.store_name, cfg.currency)
