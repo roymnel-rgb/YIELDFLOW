@@ -35,7 +35,7 @@ if sys.version_info >= (3, 11):
 else:  # pragma: no cover
     import tomli as tomllib
 
-from ..browser.engine import INSTALL_HINT, BrowserEngine, BrowserError, HumanCheck, detect_human_check, profile_dir
+from ..browser.engine import INSTALL_HINT, BrowserEngine, BrowserError, HumanCheck, detect_human_check, profile_dir, window_closed
 
 class PayhipHelperError(RuntimeError):
     pass
@@ -50,6 +50,23 @@ BLOCKED_HELP = (
 
 class PayhipOwnerNeeded(PayhipHelperError):
     """Sign-in, CAPTCHA or 2-step check that only the owner can do."""
+
+
+class PayhipWindowClosed(PayhipOwnerNeeded):
+    """The owner closed YieldFlow's browser window."""
+
+
+SIGN_IN_CLOSED = (
+    "The YieldFlow browser window was closed, so sign-in stopped. Nothing was lost and nothing was uploaded.\n"
+    "Payhip has been refusing this window, so the easier way is: yieldflow paste <product>\n"
+    "To try the window again: yieldflow payhip signin"
+)
+UPLOAD_CLOSED = (
+    "The YieldFlow browser window was closed, so the upload stopped. Your product files are safe.\n"
+    "If 'Add Product' had already been clicked, check your Payhip products first. If it's there, run: "
+    "yieldflow mark-published {pid} <its link>\n"
+    "Otherwise try again with: yieldflow payhip upload {pid}   or add it yourself with: yieldflow paste {pid}"
+)
 
 
 def load_selectors(home: Path | None = None) -> dict:
@@ -239,6 +256,8 @@ class PayhipUploader:
         except PayhipHelperError:
             raise
         except Exception as exc:  # page changed, element missing, timeout...
+            if window_closed(exc):
+                raise PayhipWindowClosed(UPLOAD_CLOSED.format(pid=listing.product_id)) from None
             res.status = "failed"
             res.detail = f"{type(exc).__name__}: {str(exc)[:400]}"
             shot = listing.folder / "payhip-helper-error.png"
@@ -253,13 +272,20 @@ class PayhipUploader:
 def sign_in_only(cfg, log=print) -> None:
     """Open the helper's browser so the owner can sign in to Payhip once."""
     with PayhipUploader(profile_dir(cfg.home), load_selectors(cfg.home), log=log) as up:
-        up.ensure_signed_in(up.page())
+        try:
+            up.ensure_signed_in(up.page())
+        except PayhipHelperError:
+            raise
+        except Exception as exc:
+            if window_closed(exc):
+                raise PayhipWindowClosed(SIGN_IN_CLOSED) from None
+            raise
         log("Signed in. YieldFlow's Payhip browser will remember this.")
 
 
 def upload_queue(conn, cfg, ids: list[str] | None = None, mode: str = "review", uploader: PayhipUploader | None = None, log=print) -> list[Result]:
     """Upload products waiting in the listing queue and record their links."""
-    from .. import pipeline
+    from .. import pipeline, progress
     from ..db import log_event
 
     sql = "SELECT id FROM products WHERE stage IN ('awaiting_publish', 'published') AND payhip_url IS NULL"
@@ -279,6 +305,7 @@ def upload_queue(conn, cfg, ids: list[str] | None = None, mode: str = "review", 
     try:
         for pid in todo:
             listing = Listing.from_queue(cfg.queue_dir / pid)
+            progress.update(conn, "publish", detail=f"Payhip: uploading {listing.title}")
             res = uploader.upload(listing)
             if res.url:
                 pipeline.mark_published(conn, cfg, pid, res.url)

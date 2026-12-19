@@ -221,6 +221,17 @@ def cmd_ops(args):
         subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def cmd_monitor(args):
+    from . import monitor
+
+    cfg = config.load()
+    connect(cfg.db_path).close()  # create or upgrade the database once; the monitor then only reads
+    if args.web:
+        monitor.run_web(cfg, port=args.port, open_browser=not args.no_open)
+    else:
+        monitor.run_terminal(cfg, interval=args.interval, once=args.once)
+
+
 def cmd_metricool(args):
     from .marketing import metricool
 
@@ -338,6 +349,8 @@ def cmd_research(args):
           f"{len(out['advanced'])} sent to production.")
     if out["errors"]:
         print(f"{len(out['errors'])} source problems (see dashboard).")
+    if out.get("trending_searches"):
+        print(f"Google Trends: {out['trending_searches']} trending searches read (Data source: Google Trends).")
     print(f"Dashboard: {path}")
 
 
@@ -410,6 +423,11 @@ def cmd_sales(args):
     print(store.format_report(store.report(conn, "live")))
     if args.test:
         print(store.format_report(store.report(conn, "sandbox")))
+    recent = store.test_sales(conn)
+    if recent:
+        print("\nTEST purchases (pretend money, not counted above), newest first:")
+        for t in recent:
+            print("  " + store.test_sale_text(t))
 
 
 def cmd_payhip(args):
@@ -486,6 +504,13 @@ def main(argv=None):
     s = sub.add_parser("ops", help="write the operations dashboard (products, listings, marketing, sales, errors)")
     s.add_argument("--open", action="store_true")
     s.set_defaults(func=cmd_ops)
+    s = sub.add_parser("monitor", help="live view of what YieldFlow is doing: progress, products, demand, uploads, sales, problems")
+    s.add_argument("--web", action="store_true", help="show it as a live page in your browser (this laptop only)")
+    s.add_argument("--port", type=int, default=8765, help="port for --web (default 8765)")
+    s.add_argument("--no-open", action="store_true", help="with --web: don't open the browser")
+    s.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    s.add_argument("--interval", type=float, default=2.0, help="seconds between terminal refreshes")
+    s.set_defaults(func=cmd_monitor)
     sub.add_parser("metricool", help="write a Metricool CSV posting plan now").set_defaults(func=cmd_metricool)
     s = sub.add_parser("run", help="one autonomous pass: research, produce, publish, market, sync (resumable)")
     s.add_argument("--max-steps", type=int, default=1000)

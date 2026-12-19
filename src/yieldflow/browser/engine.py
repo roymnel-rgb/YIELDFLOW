@@ -89,6 +89,11 @@ class HumanCheck(BrowserError):
         self.kind = kind
 
 
+def window_closed(exc: BaseException | None) -> bool:
+    """Was this Playwright error caused by the browser window being closed?"""
+    return type(exc).__name__ == "TargetClosedError" or "browser has been closed" in str(exc)
+
+
 def is_forbidden_url(url: str) -> bool:
     u = urllib.parse.urlsplit(url)
     if u.scheme in ("about", "data", "blob", "chrome"):

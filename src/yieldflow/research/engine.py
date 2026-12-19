@@ -25,11 +25,11 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from importlib import resources
 
-from .. import control
+from .. import control, progress
 from ..config import Config
 from ..db import log_event, now
 from . import sources
-from .evaluate import evaluate
+from .evaluate import RESTRICTED_RE, RISKY_CATEGORY_RE, evaluate
 from .http import Http, PoliteHttp, SourceError
 
 if sys.version_info >= (3, 11):
@@ -87,7 +87,8 @@ def _insert(conn, oid, article, title, query, problem, audience, basis, hints, o
     )
 
 
-def discover(conn: sqlite3.Connection, cfg: Config, http: Http, limit: int) -> list[str]:
+def discover(conn: sqlite3.Connection, cfg: Config, http: Http, limit: int,
+             feed: sources.TrendingFeed | None = None) -> list[str]:
     """Add new candidate opportunities; returns their ids."""
     added: list[str] = []
     with conn:
@@ -101,6 +102,9 @@ def discover(conn: sqlite3.Connection, cfg: Config, http: Http, limit: int) -> l
             _insert(conn, s["id"], s["article"], s["topic"], s.get("query", s["topic"]), s.get("problem", s["topic"]),
                     s["audience"], "curated", s.get("sections_hint", []), "seed")
             added.append(s["id"])
+
+    if feed is not None:
+        added += discover_trending(conn, cfg, http, feed, min(cfg.max_trend_candidates, limit - len(added)))
 
     # Related-topic expansion from the strongest opportunities not yet expanded.
     parents = conn.execute(
@@ -132,7 +136,59 @@ def discover(conn: sqlite3.Connection, cfg: Config, http: Http, limit: int) -> l
     return added
 
 
-def collect(http: Http, opp: dict, today: date | None) -> tuple[list[sources.Evidence], list[str], list[str], str]:
+def discover_trending(conn: sqlite3.Connection, cfg: Config, http: Http, feed: sources.TrendingFeed,
+                      limit: int) -> list[str]:
+    """Turn searches trending right now into candidate ideas (hypotheses only).
+
+    Most trending searches are people, teams, films or news, so each term is
+    mapped to a Wikipedia article and dropped early when it is restricted, a
+    person/brand/creative work or ambiguous. Survivors are evaluated like any
+    other candidate and must also be evergreen to qualify (``evaluate.py``).
+    """
+    added: list[str] = []
+    checked = 0
+    for item in sorted(feed.items, key=lambda i: i.traffic or 0, reverse=True):
+        if len(added) >= limit or checked >= 10:
+            break
+        if RESTRICTED_RE.search(item.term):
+            continue
+        checked += 1
+        try:
+            article = sources.search_article(http, item.term)
+            if not article:
+                continue
+            cats, disamb, resolved = sources.article_categories(http, article)
+        except SourceError as exc:
+            log_event(conn, None, "research_error", f"trending '{item.term}': {exc}")
+            continue
+        if not resolved or disamb or any(RISKY_CATEGORY_RE.search(c) for c in cats) or RESTRICTED_RE.search(resolved):
+            continue
+        oid = slug(resolved)
+        if is_duplicate(conn, resolved, resolved) or conn.execute("SELECT 1 FROM opportunities WHERE id = ?", (oid,)).fetchone():
+            continue
+        with conn:
+            _insert(conn, oid, resolved, f"{resolved} checklist", resolved,
+                    f"People looking into {resolved.lower()} want a clear, step-by-step plan so nothing gets missed.",
+                    f"People dealing with {resolved.lower()}", "template", [], f"trends:{feed.geo}")
+            log_event(conn, oid, "trending_candidate",
+                      f"'{item.term}' trending in {feed.geo} ({item.traffic_label or 'unknown'} searches). {sources.TRENDS_CITATION}")
+        added.append(oid)
+    return added
+
+
+def trending(conn: sqlite3.Connection, cfg: Config, http: Http, errors: list[str]) -> sources.TrendingFeed | None:
+    """Read the Google Trends feed once per run; a failure is recorded, never fatal."""
+    if not cfg.research_google_trends or not hasattr(http, "get_text"):
+        return None
+    try:
+        return sources.trending_feed(http, cfg.research_trends_geo)
+    except SourceError as exc:
+        errors.append(f"google trends: {exc}")
+        return None
+
+
+def collect(http: Http, opp: dict, today: date | None,
+            feed: sources.TrendingFeed | None = None) -> tuple[list[sources.Evidence], list[str], list[str], str]:
     """Return (evidence, categories, errors, resolved_article)."""
     evidence: list[sources.Evidence] = []
     errors: list[str] = []
@@ -160,12 +216,15 @@ def collect(http: Http, opp: dict, today: date | None) -> tuple[list[sources.Evi
         evidence.append(sources.hackernews_evidence(http, opp["query"], today))
     except SourceError as exc:
         errors.append(str(exc))
+    if feed is not None:
+        evidence.append(sources.trending_evidence(feed, opp["query"], article))
     return evidence, cats, errors, article
 
 
-def evaluate_one(conn: sqlite3.Connection, cfg: Config, http: Http, oid: str, today: date | None = None) -> dict:
+def evaluate_one(conn: sqlite3.Connection, cfg: Config, http: Http, oid: str, today: date | None = None,
+                 feed: sources.TrendingFeed | None = None) -> dict:
     opp = dict(conn.execute("SELECT * FROM opportunities WHERE id = ?", (oid,)).fetchone())
-    evidence, cats, errors, _ = collect(http, opp, today)
+    evidence, cats, errors, _ = collect(http, opp, today, feed)
     ev = evaluate(opp, evidence, cats, cfg)
     if any("not found" in e for e in errors):
         ev.status, ev.rejection_reasons = "rejected", ev.rejection_reasons + [e for e in errors if "not found" in e]
@@ -257,8 +316,25 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         out["note"] = f"last research {last.isoformat()}; next due after {cfg.research_interval_days} days"
         return out
     http = http or PoliteHttp(contact=cfg.research_contact)
+    try:
+        return _run(conn, cfg, http, today, out, force)
+    except BaseException as exc:
+        progress.finish(conn, "research", f"stopped by a problem: {exc}")
+        raise
 
-    out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run)
+
+def _title(conn, oid: str) -> str:
+    row = conn.execute("SELECT title FROM opportunities WHERE id = ?", (oid,)).fetchone()
+    return row["title"] if row else oid
+
+
+def _run(conn: sqlite3.Connection, cfg: Config, http: Http, today: date | None, out: dict,
+         force: bool = False) -> dict:
+    progress.begin(conn, "research", "Checking market demand", None,
+                   "Looking for new product ideas (Wikipedia, Open Library, Hacker News, Google Trends)")
+    feed = trending(conn, cfg, http, out["errors"])
+    out["trending_searches"] = len(feed.items) if feed else 0
+    out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run, feed)
     max_age = timedelta(0) if force else timedelta(days=cfg.research_interval_days)
     stale = (datetime.now(timezone.utc) - max_age).isoformat(timespec="seconds")
     todo = [r["id"] for r in conn.execute(
@@ -266,11 +342,16 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         "SELECT id FROM opportunities WHERE last_evaluated IS NULL OR last_evaluated < ? "
         "ORDER BY last_evaluated IS NOT NULL, last_evaluated, first_seen LIMIT ?",
         (stale, cfg.max_new_candidates_per_run * 2))]
+    done = 0
+    progress.update(conn, "research", done=0, total=len(todo), detail=f"{len(out['discovered'])} new idea(s) found; measuring demand")
     for oid in todo:
         if control.is_paused(conn):
             out["note"] = "paused during research"
             break
-        data = evaluate_one(conn, cfg, http, oid, today)
+        progress.update(conn, "research", detail=f"Measuring demand: {_title(conn, oid)}")
+        data = evaluate_one(conn, cfg, http, oid, today, feed)
+        done += 1
+        progress.update(conn, "research", done=done)
         out["evaluated"] += 1
         out["errors"] += [f"{oid}: {e}" for e in data["errors"]]
         if data["status"] == "qualified":
@@ -280,8 +361,12 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
     # Expansion can discover more once parents qualified this run.
     if out["qualified"]:
         more = discover(conn, cfg, http, max(0, cfg.max_new_candidates_per_run - len(out["discovered"])))
+        progress.update(conn, "research", total=len(todo) + len(more))
         for oid in more:
-            data = evaluate_one(conn, cfg, http, oid, today)
+            progress.update(conn, "research", detail=f"Measuring demand: {_title(conn, oid)}")
+            data = evaluate_one(conn, cfg, http, oid, today, feed)
+            done += 1
+            progress.update(conn, "research", done=done)
             out["evaluated"] += 1
             if data["status"] == "qualified":
                 out["qualified"].append(oid)
@@ -294,6 +379,7 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
         for e in out["errors"][:50]:
             log_event(conn, None, "research_error", e[:500])
     out["ran"] = True
+    progress.finish(conn, "research", f"{out['evaluated']} idea(s) checked, {len(out['qualified'])} worth making, {out['rejected']} rejected")
     return out
 
 
@@ -305,6 +391,7 @@ def check_sources(http: Http | None = None) -> list[dict]:
         ("MediaWiki API", lambda: len(sources.related_articles(http, "Checklist", 3))),
         ("Open Library", lambda: sources.openlibrary_evidence(http, "checklist").value),
         ("Hacker News (Algolia)", lambda: sources.hackernews_evidence(http, "checklist").value),
+        ("Google Trends (Trending now RSS)", lambda: len(sources.trending_feed(http, "US").items)),
     ]
     results = []
     for name, fn in checks:

@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
     problem_basis TEXT NOT NULL,       -- curated | template (both are hypotheses, not evidence)
     product_type TEXT NOT NULL,
     sections_hint_json TEXT NOT NULL DEFAULT '[]',
-    origin TEXT NOT NULL,              -- seed | related:<opportunity id>
+    origin TEXT NOT NULL,              -- seed | related:<opportunity id> | trends:<geo>
     status TEXT NOT NULL,              -- new | evaluated | qualified | rejected | queued | error
     score REAL,
     confidence TEXT,
@@ -190,6 +190,21 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     export_file TEXT NOT NULL,
     status TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+-- Live progress of whatever YieldFlow is doing right now (progress.py), read
+-- by the monitor (monitor.py). Counts are real work items (opportunities
+-- checked, product stages done, uploads), never estimates.
+CREATE TABLE IF NOT EXISTS progress (
+    task TEXT PRIMARY KEY,             -- research | produce | publish ...
+    label TEXT NOT NULL,               -- plain English, e.g. "Checking market demand"
+    done INTEGER NOT NULL DEFAULT 0,
+    total INTEGER,                     -- NULL while the amount of work is unknown
+    detail TEXT,                       -- the item being worked on now
+    state TEXT NOT NULL,               -- running | finished | interrupted
+    started_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS events (

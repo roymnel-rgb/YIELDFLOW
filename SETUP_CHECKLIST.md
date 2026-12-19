@@ -21,7 +21,7 @@ This is everything that needs you. YieldFlow handles the rest. It's all free: no
    4. Put both in `secrets.toml`. Then choose your store's address: in `~/yieldflow-data/config.toml`, under `[site]`, set `pages_project = "yourname-printables"`. Your store will be `https://yourname-printables.pages.dev`.
    5. Install Node.js once, so Cloudflare's official tool can run: `sudo apt install nodejs npm`
 
-4. **Check taxes once with an accountant, before real sales.** PayPal doesn't collect tax. Payhip collects and pays **EU and UK VAT**, which is why YieldFlow sends those buyers to Payhip automatically. Any other sales tax is yours to handle, such as US state sales tax or Canadian or Australian GST, and so is income tax on your profits. If your accountant says to route other countries to Payhip too, add them to `route_to_payhip_countries` in `config.toml`.
+4. **Check taxes once with an accountant, before real sales.** Read **[docs/TAX_AND_LEGAL_GEORGIA.md](docs/TAX_AND_LEGAL_GEORGIA.md)** first: it explains Georgia sales tax on digital products, other states, income and self-employment tax, quarterly payments, 1099-K forms and local business licences, with a link to the official page for each point and a list of questions to take to the accountant. It is research, not tax advice. In short: PayPal doesn't collect tax, so on your own store you are the seller. Payhip collects and pays **EU and UK VAT**, Canadian tax and, since 1 July 2026, **US state sales tax** (except Colorado, Missouri, Mississippi and Wyoming). YieldFlow sends EU and UK buyers to Payhip automatically. Income tax on your profits is always yours. If your accountant says to route other countries to Payhip too (for example `"US"` and `"CA"`), add them to `route_to_payhip_countries` in `config.toml`.
 
 5. **Install YieldFlow, then create your store.** Open a terminal and paste:
    ```bash
@@ -65,6 +65,7 @@ app_password = "paste here"  # an app password, never your main password
 ## Every week (a few minutes)
 
 6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Each product comes as printable PDFs (US Letter and A4) plus an editable bundle: a Word document, an Excel tracker and a CSV list. **Nothing is put on sale until you approve it.**
+   - To watch YieldFlow work live (progress bars, products moving through their steps, demand checks, uploads, sales, problems), open **YieldFlow Monitor** from the app menu, or type `yieldflow monitor --web`. In a terminal, `yieldflow monitor` shows the same thing.
    - `yieldflow ops --open` shows everything on one page, including a "Needs you" list.
    - `yieldflow listings` shows each product waiting for you. Look at its folder in `~/yieldflow-data/listing-queue/` (files, cover, description, price), then type `yieldflow approve <product>`, or `yieldflow reject <product>`. To approve only one place, add `--marketplace payhip` or `--marketplace store`.
    - After you approve, YieldFlow publishes it on the next run (or straight away with `yieldflow publish`) and then checks that the product page is really live.

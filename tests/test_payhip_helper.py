@@ -212,3 +212,26 @@ def test_refusal_page_stops_at_once_with_manual_steps(tmp_path):
         with pytest.raises(pb.PayhipOwnerNeeded, match="mark-published"):
             up.ensure_signed_in(up.page())
         assert time.time() - start < 30
+
+
+@pytest.mark.parametrize("step", ["signin", "upload"])
+def test_closing_the_window_gives_a_plain_message(cfg, conn, monkeypatch, step):
+    real = pb.PayhipUploader
+    up_kwargs = dict(headless=True, executable_path=_chromium(), sign_in_wait_s=60)
+
+    class Closing(real):
+        def ensure_signed_in(self, page):
+            self.context.close()  # the owner closes the window
+            page.wait_for_timeout(1000)
+
+    monkeypatch.setattr(pb, "PayhipUploader", lambda *a, **k: Closing(*a, **{**k, **up_kwargs}))
+    if step == "signin":
+        with pytest.raises(pb.PayhipWindowClosed, match="Nothing was lost"):
+            pb.sign_in_only(cfg, log=lambda m: None)
+        return
+    write_brief(cfg)
+    pipeline.run_once(conn, cfg, FakeLLM())
+    with pytest.raises(pb.PayhipWindowClosed, match="yieldflow paste moving-house"):
+        pb.upload_queue(conn, cfg, log=lambda m: None)
+    row = conn.execute("SELECT stage, payhip_url FROM products").fetchone()
+    assert row["stage"] == "awaiting_publish" and row["payhip_url"] is None

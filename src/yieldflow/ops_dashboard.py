@@ -82,8 +82,10 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
     errors_24h = conn.execute(
         "SELECT COUNT(*) n FROM events WHERE kind IN ('error', 'job_error') AND at > ?", (since,)
     ).fetchone()["n"]
-    p = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>YieldFlow operations</title><style>{CSS}</style></head><body>",
+    p = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta http-equiv='refresh' content='60'><title>YieldFlow operations</title><style>{CSS}</style></head><body>",
          f"<header><h1>YieldFlow: operations</h1><p>Updated {escape(now())} UTC. Real data only; empty means no data yet.</p></header><main>",
+         "<p class='muted'>This page reloads every minute. For a live view with progress bars run "
+         "<code>yieldflow monitor --web</code> (or <code>yieldflow monitor</code> in a terminal).</p>",
          f"<p class='note' style='border-color:{colour}'><b>{escape(label)}</b> &nbsp; Controls: "
          "<code>yieldflow start</code> · <code>pause</code> · <code>resume</code> · <code>stop</code></p>",
          "<div class='cards'>",
@@ -141,6 +143,8 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
             p.append(f"<p class='note'>{len(live['attention'])} sale(s) need attention (dispute, mismatch or pending). Run <code>yieldflow sales</code>.</p>")
     if d["sandbox"]["count"]:
         p.append(f"<p class='muted'>Plus {d['sandbox']['count']} PayPal sandbox test sale(s): test money, not counted.</p>")
+        p.append(_table(["Test purchase", "Product", "When", "Status"],
+                        [[escape(t["amount"]), escape(t["title"]), escape(t["at"]), escape(t["status"])] for t in store.test_sales(conn)]))
 
     # jobs and errors
     p.append("<h2>Job queue</h2>" + _table(["State", "Jobs"], [[escape(k), str(v)] for k, v in sorted(d["jobs"].items())]))

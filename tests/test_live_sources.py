@@ -37,3 +37,9 @@ def test_openlibrary_live(http):
 
 def test_hackernews_live(http):
     assert sources.hackernews_evidence(http, "job interview").value >= 0
+
+
+def test_google_trends_rss_live(http):
+    feed = sources.trending_feed(http, "US")
+    assert feed.items and all(i.term for i in feed.items)
+    assert any(i.traffic for i in feed.items), "Google changed the approx_traffic format"
