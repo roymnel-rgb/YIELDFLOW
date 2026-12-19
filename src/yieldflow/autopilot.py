@@ -95,7 +95,7 @@ def h_gumroad_sales(conn, ctx: Ctx, payload):
     try:
         return {"sales_synced": gumroad.sync_sales(conn, client)}
     except gumroad.GumroadError as exc:
-        raise ops.OwnerNeeded(str(exc)) if "refused the access token" in str(exc) else ops.Retry(str(exc), after_s=3600)
+        raise ops.OwnerNeeded(str(exc)) if isinstance(exc, gumroad.GumroadNeedsOwner) else ops.Retry(str(exc), after_s=3600)
     except OSError as exc:  # offline (URLError is an OSError)
         raise ops.Retry(f"Gumroad not reachable: {exc}", after_s=3600)
 

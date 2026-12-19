@@ -248,6 +248,9 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=FULL")  # durability over speed: laptop may lose power
     conn.executescript(SCHEMA)
     _add_columns(conn, "products", {"store_published_at": "TEXT", "store_files_hash": "TEXT", "store_synced": "TEXT"})
+    # Steps already done for a listing built through an API (Gumroad: created, files, cover), so a
+    # power cut mid-upload resumes instead of creating a second product.
+    _add_columns(conn, "listings", {"steps": "TEXT"})
     # START/STOP (ops.py): state is running | paused | stopped. "paused" stays
     # the single kill-switch flag every job checks; stop also sets it.
     _add_columns(conn, "control", {"state": "TEXT NOT NULL DEFAULT 'running'"})

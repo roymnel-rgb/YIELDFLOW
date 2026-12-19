@@ -1,8 +1,9 @@
-"""Step-by-step upload sheets for marketplaces whose terms forbid robots.
+"""Step-by-step upload sheets for uploads the owner does by hand.
 
-Some marketplaces have no API for adding products *and* forbid automated use
-of their website, so YieldFlow must not drive them with a browser (see
-docs/MARKETPLACES.md). For those it does everything except the upload
+Ko-fi has no API for adding products *and* forbids automated use of its
+website, so YieldFlow must not drive it with a browser (see
+docs/MARKETPLACES.md). Gumroad is normally published through its official
+API; its sheet is the fallback if the API route fails. For those it does everything except the upload
 itself: it writes ``PUBLISH-ON-<NAME>.md`` into the product's listing-queue
 folder, next to the files and cover that the Payhip queue already holds, and
 the listing waits for the owner with that file's path as its message.
@@ -29,6 +30,7 @@ class Venue:
     link_re: str          # what a product link on this marketplace looks like
     link_example: str
     finish: str           # how YieldFlow learns the product is live
+    why: str = ""         # why this upload is by hand
 
 
 VENUES = {
@@ -46,8 +48,9 @@ VENUES = {
              "Gumroad is the merchant of record, so it handles sales tax and VAT.",
         link_re=r"^https://([A-Za-z0-9-]+\.)?gumroad\.com/l/[A-Za-z0-9_-]+/?$",
         link_example="https://yourname.gumroad.com/l/abcde",
-        finish="nothing else to do. Within about 10 minutes YieldFlow asks Gumroad's official API, finds the product by its exact "
-               "title and records the link. Keep the title exactly as written here.",
+        finish="type `yieldflow approve {pid} --marketplace gumroad`. YieldFlow then finds it through Gumroad's official "
+               "API by its exact title and records the link; it never creates a second one. Keep the title exactly as written here.",
+        why="YieldFlow's automatic Gumroad upload stopped (the reason is in `yieldflow listings`)",
     ),
     "kofi": Venue(
         key="kofi", name="Ko-fi",
@@ -68,6 +71,7 @@ VENUES = {
         finish="Copy the item's link (Ko-fi: the item's **Share** link) and run:\n\n"
                "   ```\n   yieldflow listed {pid} kofi <link>\n   ```\n\n"
                "   Ko-fi's terms forbid robots, so YieldFlow never opens Ko-fi to check; your command is the record.",
+        why="Ko-fi's terms don't allow robots and it has no way for software to add products",
     ),
 }
 
@@ -101,9 +105,8 @@ def write_sheet(cfg, pid: str, key: str) -> Path:
     finish = v.finish.format(**fmt)
     text = f"""# Put "{data['title']}" on {v.name}
 
-You approved this product for {v.name}. {v.name}'s terms don't allow robots to
-use its website, so this one upload is yours (about 3 minutes). Everything
-you need is in this folder.
+You approved this product for {v.name}, and this upload is yours to do by
+hand (about 3 minutes): {v.why}. Everything you need is in this folder.
 
 Start here (in your own browser, signed in as you): {v.where}
 

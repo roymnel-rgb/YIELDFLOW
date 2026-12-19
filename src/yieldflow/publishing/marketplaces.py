@@ -17,11 +17,11 @@ Every finished (QA-passed) product gets one ``listings`` row per marketplace:
   that it answers and shows the title. Unverified listings are retried, then
   flagged.
 
-Marketplaces whose terms forbid robots (Gumroad, Ko-fi; see
-docs/MARKETPLACES.md) get a step-by-step upload sheet instead and wait for
-the owner ("waiting_owner"). Gumroad's official API then finds the product
-by its exact title and records it; for Ko-fi the owner runs ``yieldflow
-listed``. Neither site is ever opened by YieldFlow.
+Gumroad is published through its official API (create draft, files,
+cover, publish). Ko-fi forbids robots and has no product API, so it gets a
+step-by-step upload sheet and waits for the owner ("waiting_owner"), who
+then runs ``yieldflow listed``. Neither site is ever opened in a browser
+(see docs/MARKETPLACES.md).
 
 Adding a marketplace = writing a class with ``name``, ``publish(conn, cfg,
 ids)`` and ``public_url(cfg, row)``, and registering it in ``ADAPTERS``.
@@ -129,13 +129,19 @@ def _title(conn, pid: str) -> str:
 
 
 class GumroadMarketplace:
-    """Gumroad: upload sheet for the owner + official API to find, verify and
-    count sales. No browser: Gumroad's terms forbid automated page access."""
-    name = "gumroad"
-    recheck_waiting_s = 600   # look for the owner's upload every 10 minutes
+    """Gumroad through its official API (publishing/gumroad.py), after approval:
+    create a draft, upload the files, add the cover, publish, verify, count
+    sales. No browser: Gumroad's terms forbid automated use of its pages.
 
-    def __init__(self, client=None):
+    Resumable: the steps done so far are kept in the listing row, and an
+    unpublished Gumroad product with exactly this title is adopted rather
+    than created again, so a power cut never makes a second product."""
+    name = "gumroad"
+    recheck_waiting_s = 600   # retry things that waited for the owner every 10 minutes
+
+    def __init__(self, client=None, fetch=None):
         self.client = client
+        self.fetch = fetch
 
     def available(self, cfg: Config) -> bool:
         from . import gumroad
@@ -147,55 +153,146 @@ class GumroadMarketplace:
 
         return self.client or gumroad.GumroadClient.from_config(cfg)
 
+    def cover_url(self, conn, cfg: Config, pid: str) -> str | None:
+        """Gumroad fetches covers from a public address. The only public copy
+        YieldFlow has is on the owner's own store, once the product is on it."""
+        row = conn.execute("SELECT store_published_at FROM products WHERE id = ?", (pid,)).fetchone()
+        if not (cfg.store_url and row and row["store_published_at"]):
+            return None
+        url = f"{cfg.store_url}/img/{pid}.png"
+        try:
+            status, _ = (self.fetch or fetch_page)(url)
+        except (urllib.error.URLError, OSError):
+            return None
+        return url if status == 200 else None
+
     def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
         from . import gumroad, manual_listing
 
+        client = self._client(cfg)
         try:
-            products = self._client(cfg).products()
-        except gumroad.GumroadError as exc:
-            if "refused the access token" in str(exc):
-                raise ops.OwnerNeeded(str(exc)) from exc
-            return [Outcome(pid, "unchanged", detail=str(exc)) for pid in ids]
-        except (urllib.error.URLError, OSError) as exc:  # offline: try again later, no penalty
+            products = client.products()
+        except gumroad.GumroadNeedsOwner as exc:
+            raise ops.OwnerNeeded(str(exc)) from exc
+        except (gumroad.GumroadError, urllib.error.URLError, OSError) as exc:  # offline: try later, no penalty
             return [Outcome(pid, "unchanged", detail=f"Gumroad not reachable: {exc}") for pid in ids]
         out = []
         for pid in ids:
-            title = _title(conn, pid)
-            found = gumroad.find_products(products, title)
-            if len(found) > 1:
-                out.append(Outcome(pid, "waiting_owner", detail=(
-                    f"Gumroad has {len(found)} products called '{title}'. YieldFlow won't guess which is the real one: "
-                    "delete the extra ones on Gumroad and it will pick up the one that's left.")))
-            elif found and gumroad.is_live(found[0]):
-                p = found[0]
-                out.append(Outcome(pid, "published", p.get("short_url"), external_key=str(p.get("id"))))
-            elif found:
-                out.append(Outcome(pid, "waiting_owner", detail=(
-                    f"'{title}' is on Gumroad but not published yet. Click Publish on it in Gumroad; YieldFlow will notice.")))
-            else:
-                try:
-                    sheet = manual_listing.write_sheet(cfg, pid, "gumroad")
-                except FileNotFoundError:
-                    out.append(Outcome(pid, "failed", detail="the product's listing-queue folder is missing"))
-                    continue
-                out.append(Outcome(pid, "waiting_owner", detail=(
-                    f"Upload it on Gumroad yourself (Gumroad doesn't allow robots), following {sheet}. "
-                    "YieldFlow then finds it automatically.")))
+            try:
+                out.append(self._publish_product(conn, cfg, client, products, pid, log))
+            except gumroad.GumroadNeedsOwner as exc:
+                out.append(Outcome(pid, "waiting_owner", detail=str(exc)))
+            except (gumroad.GumroadError, urllib.error.URLError, OSError, KeyError, ValueError) as exc:
+                hint = ""
+                try:  # the by-hand route always works; YieldFlow then finds the product by its title
+                    hint = f" You can also upload it yourself following {manual_listing.write_sheet(cfg, pid, 'gumroad')}."
+                except (OSError, KeyError, ValueError):
+                    pass
+                out.append(Outcome(pid, "failed", detail=f"Gumroad: {exc}.{hint}"))
         return out
 
+    def _publish_product(self, conn, cfg, client, products, pid, log) -> Outcome:
+        from . import gumroad
+
+        row = conn.execute("SELECT steps, external_key FROM listings WHERE product_id = ? AND marketplace = 'gumroad'",
+                           (pid,)).fetchone()
+        steps = json.loads(row["steps"]) if row and row["steps"] else {}
+        folder = cfg.queue_dir / pid
+        listing = json.loads((folder / "listing.json").read_text())
+        title = listing["title"]
+        price_cents = int(round(float(listing["price"]) * 100))
+
+        def save(**changes):
+            steps.update(changes)
+            with conn:
+                conn.execute("UPDATE listings SET steps = ?, external_key = COALESCE(?, external_key), updated_at = ?"
+                             " WHERE product_id = ? AND marketplace = 'gumroad'",
+                             (json.dumps(steps), steps.get("id"), now(), pid))
+
+        found = gumroad.find_products(products, title)
+        if steps.get("id"):
+            found = [p for p in products if str(p.get("id")) == steps["id"]] or found
+        if len(found) > 1:
+            return Outcome(pid, "waiting_owner", detail=(
+                f"Gumroad has {len(found)} products called '{title}'. YieldFlow won't guess which is the real one: "
+                "delete the extra ones on Gumroad and it will carry on with the one that's left."))
+        if found and gumroad.is_live(found[0]):
+            p = found[0]
+            return Outcome(pid, "published", p.get("short_url"), external_key=str(p.get("id")))
+
+        # 1. a draft: adopt the unpublished one with this title, or create it
+        if found:
+            gid = str(found[0]["id"])
+            if steps.get("id") != gid:
+                save(id=gid, adopted=True)
+        else:
+            created = client.create_draft(title, price_cents, gumroad.description_html(listing["description"]),
+                                          listing.get("tags", [])[:5])
+            if not created.get("id"):
+                raise gumroad.GumroadError("Gumroad created no product id")
+            gid = str(created["id"])
+            save(id=gid)
+            log(f"Gumroad: created a draft for '{title}'")
+            if created.get("price") is not None and int(created["price"]) != price_cents:
+                return Outcome(pid, "waiting_owner", detail=(
+                    f"Gumroad saved the draft '{title}' at {int(created['price']) / 100:.2f} instead of "
+                    f"{price_cents / 100:.2f}, so YieldFlow did not publish it. Fix the price in Gumroad and publish it "
+                    "yourself; YieldFlow will then record it."))
+        # 2. files (each upload completes once; the list is set in one call)
+        if not steps.get("files_attached"):
+            uploaded = dict(steps.get("files", {}))
+            for name in listing["files"]:
+                if name not in uploaded:
+                    uploaded[name] = client.upload_file(folder / "upload-these-files" / name)
+                    save(files=uploaded)
+            client.set_files(gid, [(uploaded[n], n) for n in listing["files"]])
+            save(files_attached=True)
+        # 3. cover, when there is a public copy of it
+        if not steps.get("cover"):
+            url = self.cover_url(conn, cfg, pid)
+            if url:
+                client.add_cover(gid, url)
+                save(cover=url)
+        # 4. publish (approved by the owner: only approved listings reach here)
+        p = client.enable(gid)
+        if not gumroad.is_live(p):
+            return Outcome(pid, "failed", detail="Gumroad did not confirm the product as published")
+        save(published=True)
+        if not steps.get("cover"):
+            with conn:
+                log_event(conn, pid, "listing:gumroad:no_cover",
+                          "On Gumroad without a cover picture: Gumroad only takes covers from a web address, and this "
+                          "product isn't on your own store yet. YieldFlow adds it once it is, or add "
+                          f"{folder / listing['cover_image']} in Gumroad yourself.")
+        return Outcome(pid, "published", p.get("short_url"), external_key=gid)
+
     def verify_listings(self, conn, cfg: Config, rows) -> dict:
-        """Verified = Gumroad's API says the product exists and is published."""
+        """Verified = Gumroad's API says the product exists and is published.
+        Also adds a missing cover once a public copy exists."""
         from . import gumroad
 
         try:
-            live = {str(p.get("id")): p for p in self._client(cfg).products()}
+            client = self._client(cfg)
+            live = {str(p.get("id")): p for p in client.products()}
         except (gumroad.GumroadError, urllib.error.URLError, OSError):
             return {r["product_id"]: None for r in rows}   # can't tell: try next time, no penalty
         out = {}
         for r in rows:
             p = live.get(r["external_key"] or "")
-            out[r["product_id"]] = (True, "") if p and gumroad.is_live(p) else (
-                False, "Gumroad's API no longer lists this product as published")
+            ok = bool(p and gumroad.is_live(p))
+            out[r["product_id"]] = (True, "") if ok else (False, "Gumroad's API no longer lists this product as published")
+            steps = json.loads(r["steps"]) if r["steps"] else {}
+            if ok and steps.get("published") and not steps.get("cover"):
+                url = self.cover_url(conn, cfg, r["product_id"])
+                if url:
+                    try:
+                        client.add_cover(r["external_key"], url)
+                        steps["cover"] = url
+                        with conn:
+                            conn.execute("UPDATE listings SET steps = ? WHERE product_id = ? AND marketplace = 'gumroad'",
+                                         (json.dumps(steps), r["product_id"]))
+                    except (gumroad.GumroadError, urllib.error.URLError, OSError):
+                        pass
         return out
 
     @staticmethod

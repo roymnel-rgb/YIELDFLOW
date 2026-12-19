@@ -89,15 +89,17 @@ app_password = "paste here"  # an app password, never your main password
 
 - **Metricool (free plan, about 5 minutes a month).** Metricool's Free plan has no API, and its terms only allow connecting software through the API, so YieldFlow can't post through Metricool by itself. Instead it writes a ready-made posting plan once a month (at most 12 posts, never more than the Free plan's 20, at most one a day). To use it: connect your social accounts in Metricool, then in `config.toml` under `[metricool]` set `enabled = true` and list your networks, for example `networks = ["Facebook", "Instagram", "Threads"]`. Each month, upload the newest file from `~/yieldflow-data/metricool/` in Metricool's planner with its CSV import option. The posts arrive as drafts for you to check, unless you set `draft = false`. For a perfect match, download Metricool's CSV template once and save it as `~/yieldflow-data/metricool-template.csv`. Details: `docs/MARKETING.md`.
 
-- **Sell on Gumroad too (free account, about 5 minutes, then about 3 minutes per product).** Gumroad handles sales tax and VAT for you. Its rules don't allow robots on its website, so YieldFlow can't upload for you there; it prepares everything and then notices by itself when the product is live.
-  1. Sign up free at **gumroad.com** (no plan to buy). In **Settings → Payments**, add where Gumroad should pay you. YieldFlow never opens payout settings.
+- **Sell on Gumroad too (free account, about 5 minutes once).** Gumroad handles sales tax and VAT for you. After this, YieldFlow puts each product you approve on Gumroad by itself through Gumroad's official API: it creates it as a draft, uploads the files, adds the cover and publishes it, then checks that it's live and counts its sales.
+  1. Sign up free at **gumroad.com** (no plan to buy). In **Settings → Payments**, add where Gumroad should pay you. Gumroad won't publish anything until this is done, and YieldFlow never touches payout settings.
   2. Go to **Settings → Advanced → Applications**. Create an application named `YieldFlow`, with redirect URI `http://127.0.0.1`. Click **Generate access token** and paste the token into `secrets.toml`:
      ```toml
      [gumroad]
      access_token = "paste here"
      ```
-  3. Type `yieldflow gumroad` to check the connection. From now on each product waits for your approval for Gumroad too (`yieldflow approve <product>` covers every place, or add `--marketplace gumroad`).
-  4. After you approve, open `PUBLISH-ON-GUMROAD.md` in that product's folder in `~/yieldflow-data/listing-queue/` and follow it. Keep the title exactly as written. Within about 10 minutes YieldFlow finds the product, records its link, checks that it is published and starts counting its sales in `yieldflow sales`.
+  3. Type `yieldflow gumroad` to check the connection. From now on each product waits for your approval for Gumroad too (`yieldflow approve <product>` covers every place, or add `--marketplace gumroad`). Nothing goes on Gumroad before you approve it.
+  - Gumroad only takes cover pictures from a web address. Until a product is also on your own store, it goes on Gumroad without one and YieldFlow adds it later; or add `images/cover-1600x1200.png` from its folder in Gumroad yourself.
+  - If the automatic upload ever stops, `yieldflow listings` says why, and `PUBLISH-ON-GUMROAD.md` in the product's folder has the by-hand steps.
+  - Stopping it: delete the `[gumroad]` lines, or revoke the token in Gumroad under **Settings → Advanced → Applications**.
 
 - **Ko-fi (only after asking your accountant).** Ko-fi pays straight into PayPal and takes 5%, but unlike Payhip and Gumroad it doesn't collect sales tax or VAT for you, so an EU or UK buyer would leave you with a VAT bill to sort out. If your accountant is fine with that: create a free account at **ko-fi.com**, connect PayPal there, and add `"kofi"` to `marketplaces` under `[publishing]` in `config.toml`. Each approved product then gets a `PUBLISH-ON-KOFI.md` sheet. Ko-fi forbids robots, so you upload it yourself and then type the `yieldflow listed <product> kofi <link>` line the sheet gives you.
 

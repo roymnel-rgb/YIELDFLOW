@@ -20,13 +20,20 @@ TITLE = "Moving House Checklist"
 
 
 class FakeGumroad:
-    """TEST FIXTURE: stands in for GumroadClient."""
+    """TEST FIXTURE: stands in for GumroadClient and records every write."""
 
-    def __init__(self, products=None, sales=None, fail=None):
+    def __init__(self, products=None, sales=None, fail=None, fail_on=None, price_echo=None):
         self.product_list = products or []
         self.sale_list = sales or []
-        self.fail = fail
+        self.fail = fail            # raised by products()
+        self.fail_on = fail_on or {}  # method name -> exception, raised once
+        self.price_echo = price_echo
         self.calls = 0
+        self.log = []
+
+    def _maybe_fail(self, name):
+        if name in self.fail_on:
+            raise self.fail_on.pop(name)
 
     def products(self):
         self.calls += 1
@@ -36,6 +43,42 @@ class FakeGumroad:
 
     def sales(self, after=None):
         yield from self.sale_list
+
+    def create_draft(self, name, price_cents, description, tags):
+        self._maybe_fail("create_draft")
+        p = {"id": f"gid{len(self.product_list) + 1}==", "name": name, "published": False,
+             "price": self.price_echo if self.price_echo is not None else price_cents,
+             "short_url": f"https://roy.gumroad.com/l/p{len(self.product_list) + 1}", "description": description}
+        self.product_list.append(p)
+        self.log.append(("create", name, price_cents, tuple(tags)))
+        return dict(p)
+
+    def upload_file(self, path):
+        self._maybe_fail("upload_file")
+        assert path.is_file()
+        self.log.append(("upload", path.name))
+        return f"https://files.example/attachments/x/{path.name}"
+
+    def set_files(self, gid, files):
+        self._maybe_fail("set_files")
+        self.log.append(("set_files", gid, tuple(n for _, n in files)))
+        return {}
+
+    def add_cover(self, gid, url):
+        self.log.append(("cover", gid, url))
+        return {}
+
+    def enable(self, gid):
+        self._maybe_fail("enable")
+        self.log.append(("enable", gid))
+        for p in self.product_list:
+            if p["id"] == gid:
+                p["published"] = True
+                return dict(p)
+        raise AssertionError("enable on unknown product")
+
+    def kinds(self):
+        return [e[0] for e in self.log]
 
 
 def no_fetch(url):
@@ -75,74 +118,139 @@ def test_gumroad_switches_on_with_a_token_only(cfg):
 
 # -- Gumroad ---------------------------------------------------------------
 
-def test_gumroad_waits_for_approval_then_for_the_owners_upload(cfg, conn):
+def G(fake, fetch=None):
+    return {"gumroad": mk.GumroadMarketplace(client=fake, fetch=fetch)}
+
+
+def test_gumroad_publishes_through_the_api_only_after_approval(cfg, conn):
     _gumroad_on(cfg)
     pid = _ready(cfg, conn)
     fake = FakeGumroad()
-    # not approved: nothing happens, not even an API call
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
-    assert fake.calls == 0 and _row(conn, pid, "gumroad")["state"] == "pending_approval"
+    # not approved: nothing happens, not even a read
+    mk.publish_approved(conn, cfg, G(fake))
+    assert fake.calls == 0 and fake.log == [] and _row(conn, pid, "gumroad")["state"] == "pending_approval"
 
     assert "gumroad" in mk.approve(conn, cfg, pid, "gumroad")
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
+    mk.publish_approved(conn, cfg, G(fake))
     row = _row(conn, pid, "gumroad")
-    assert row["state"] == "waiting_owner"
-    sheet = manual_listing.sheet_path(cfg, pid, "gumroad")
-    assert sheet.exists() and str(sheet) in row["last_error"]
-    text = sheet.read_text()
-    assert TITLE in text and "upload-these-files/" in text and "Publish" in text
-    assert "merchant of record" in text
+    assert (row["state"], row["external_key"], row["url"]) == ("published", "gid1==", "https://roy.gumroad.com/l/p1")
+    # draft first, every file uploaded and attached in one call, then published; no cover without a public copy
+    assert fake.kinds() == ["create", "upload", "upload", "upload", "set_files", "enable"]
+    create = fake.log[0]
+    assert create[1] == TITLE and create[2] == round(float(_price(conn, pid)) * 100)
+    assert "<p>" in fake.product_list[0]["description"] and "AI model" in fake.product_list[0]["description"]
+    assert conn.execute("SELECT COUNT(*) n FROM events WHERE kind = 'listing:gumroad:no_cover'").fetchone()["n"] == 1
 
-    # rechecks wait 10 minutes; a recheck with nothing new adds no event
-    events = conn.execute("SELECT COUNT(*) n FROM events").fetchone()["n"]
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
-    assert fake.calls == 1
-    _age(conn, pid, "gumroad")
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
-    assert fake.calls == 2
-    assert conn.execute("SELECT COUNT(*) n FROM events").fetchone()["n"] == events
-
-    # the owner uploads it (published) -> found by exact title, no link to paste
-    fake.product_list = [
-        {"id": "other==", "name": "Something else", "published": True, "short_url": "https://x.gumroad.com/l/other"},
-        {"id": "kUx==", "name": "  moving house   CHECKLIST ", "published": True, "deleted": False,
-         "short_url": "https://roy.gumroad.com/l/moving"},
-    ]
-    _age(conn, pid, "gumroad")
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
-    row = _row(conn, pid, "gumroad")
-    assert (row["state"], row["url"], row["external_key"]) == ("published", "https://roy.gumroad.com/l/moving", "kUx==")
-
+    # never twice
+    mk.publish_approved(conn, cfg, G(fake))
+    assert fake.kinds().count("create") == 1
     # verified through the API, never by downloading Gumroad's page
-    out = mk.verify_published(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)}, fetch=no_fetch)
-    assert out["verified"] == [f"gumroad:{pid}"]
-    assert _row(conn, pid, "gumroad")["state"] == "verified"
+    out = mk.verify_published(conn, cfg, G(fake), fetch=no_fetch)
+    assert out["verified"] == [f"gumroad:{pid}"] and _row(conn, pid, "gumroad")["state"] == "verified"
 
 
-def test_gumroad_unpublished_or_duplicate_titles_wait_for_owner(cfg, conn):
+def _price(conn, pid):
+    return conn.execute("SELECT price FROM products WHERE id = ?", (pid,)).fetchone()["price"]
+
+
+def test_gumroad_resumes_after_a_failure_without_a_second_product(cfg, conn):
     _gumroad_on(cfg)
     pid = _ready(cfg, conn)
     mk.approve(conn, cfg, pid, "gumroad")
-    fake = FakeGumroad([{"id": "a", "name": TITLE, "published": False}])
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
-    assert "not published yet" in _row(conn, pid, "gumroad")["last_error"]
-    fake.product_list = [{"id": "a", "name": TITLE, "published": True}, {"id": "b", "name": TITLE, "published": True}]
-    _age(conn, pid, "gumroad")
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
+    fake = FakeGumroad(fail_on={"set_files": gumroad.GumroadError("Gumroad answered 500 for PUT /products/gid1==")})
+    mk.publish_approved(conn, cfg, G(fake))
     row = _row(conn, pid, "gumroad")
-    assert row["state"] == "waiting_owner" and "won't guess" in row["last_error"]
+    assert row["state"] == "approved" and row["attempts"] == 1 and row["external_key"] == "gid1=="
+    assert "PUBLISH-ON-GUMROAD.md" in row["last_error"]  # the by-hand route is offered
+    mk.publish_approved(conn, cfg, G(fake))
+    assert fake.kinds().count("create") == 1 and fake.kinds().count("upload") == 3  # uploads not repeated
+    assert _row(conn, pid, "gumroad")["state"] == "published"
+
+
+def test_gumroad_adopts_an_existing_draft_and_records_a_live_one(cfg, conn):
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad([{"id": "mine==", "name": "  moving house   CHECKLIST ", "published": False}])
+    mk.publish_approved(conn, cfg, G(fake))
+    assert "create" not in fake.kinds() and ("enable", "mine==") in fake.log
+    assert _row(conn, pid, "gumroad")["external_key"] == "mine=="
+
+    pid2 = "second-product"
+    _ready(cfg, conn, pid2)
+    mk.approve(conn, cfg, pid2, "gumroad")
+    fake2 = FakeGumroad([{"id": "live==", "name": "Moving House Checklist", "published": True,
+                          "short_url": "https://roy.gumroad.com/l/live"}])
+    mk.publish_approved(conn, cfg, G(fake2))
+    # the brief fixture gives every product the same title, so the second one finds the live one and creates nothing
+    assert fake2.log == []
+
+
+def test_gumroad_duplicate_titles_payout_method_and_price_mismatch_wait_for_owner(cfg, conn):
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad([{"id": "a", "name": TITLE, "published": False}, {"id": "b", "name": TITLE, "published": False}])
+    mk.publish_approved(conn, cfg, G(fake))
+    row = _row(conn, pid, "gumroad")
+    assert row["state"] == "waiting_owner" and "won't guess" in row["last_error"] and fake.log == []
+
+    fake = FakeGumroad(fail_on={"enable": gumroad.GumroadNeedsOwner("Gumroad won't publish until your account has a payout method")})
+    _age(conn, pid, "gumroad")
+    mk.publish_approved(conn, cfg, G(fake))
+    row = _row(conn, pid, "gumroad")
+    assert row["state"] == "waiting_owner" and "payout method" in row["last_error"]
+    _age(conn, pid, "gumroad")
+    mk.publish_approved(conn, cfg, G(fake))  # rechecked after 10 minutes, carries on from the draft
+    assert _row(conn, pid, "gumroad")["state"] == "published" and fake.kinds().count("create") == 1
+
+
+def test_gumroad_price_mismatch_is_not_published(cfg, conn):
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad(price_echo=4)
+    mk.publish_approved(conn, cfg, G(fake))
+    row = _row(conn, pid, "gumroad")
+    assert row["state"] == "waiting_owner" and "did not publish" in row["last_error"] and "enable" not in fake.kinds()
+
+
+def test_gumroad_cover_comes_from_the_own_store_when_it_is_there(cfg, conn):
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    cfg.pages_project = "roy-printables"
+    with conn:
+        conn.execute("UPDATE products SET store_published_at = '2026-12-19T00:00:00+00:00' WHERE id = ?", (pid,))
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad()
+    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, "")))
+    assert ("cover", "gid1==", f"https://roy-printables.pages.dev/img/{pid}.png") in fake.log
+    assert fake.kinds().index("cover") < fake.kinds().index("enable")
+
+
+def test_gumroad_missing_cover_is_added_later_by_verification(cfg, conn):
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad()
+    mk.publish_approved(conn, cfg, G(fake))
+    assert "cover" not in fake.kinds()
+    cfg.pages_project = "roy-printables"
+    with conn:
+        conn.execute("UPDATE products SET store_published_at = '2026-12-19T00:00:00+00:00' WHERE id = ?", (pid,))
+    mk.verify_published(conn, cfg, G(fake, fetch=lambda url: (200, "")), fetch=no_fetch)
+    assert fake.kinds().count("cover") == 1
 
 
 def test_gumroad_offline_costs_nothing_and_bad_token_asks_owner(cfg, conn):
     _gumroad_on(cfg)
     pid = _ready(cfg, conn)
     mk.approve(conn, cfg, pid, "gumroad")
-    mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=FakeGumroad(fail=urllib.error.URLError("offline")))})
+    mk.publish_approved(conn, cfg, G(FakeGumroad(fail=urllib.error.URLError("offline"))))
     row = _row(conn, pid, "gumroad")
     assert row["state"] == "approved" and row["attempts"] == 0
     with pytest.raises(ops.OwnerNeeded):
-        mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=FakeGumroad(fail=gumroad.GumroadError(
-            "Gumroad refused the access token. Make a new one")))})
+        mk.publish_approved(conn, cfg, G(FakeGumroad(fail=gumroad.GumroadNeedsOwner("Gumroad refused the access token"))))
     assert _row(conn, pid, "gumroad")["state"] == "waiting_owner"
 
 
@@ -200,9 +308,12 @@ def test_gumroad_client_reads_only_and_sends_the_token_in_a_header(cfg):
     assert seen[0].full_url == "https://api.gumroad.com/v2/products"
     assert seen[0].get_header("Authorization") == "Bearer TEST-TOKEN"
     assert "TEST-TOKEN" not in seen[0].full_url
-    for path in ("/sales/s1/refund", "/offer_codes", "/payouts", "/products/1/disable"):
-        with pytest.raises(gumroad.GumroadError):
-            c._get(path)
+    # refunds, deleting/disabling products, offer codes, payouts: refused in code
+    for method, path in (("PUT", "/sales/s1/refund"), ("GET", "/offer_codes"), ("GET", "/payouts"),
+                         ("PUT", "/products/1/disable"), ("DELETE", "/products/1"), ("POST", "/products/1/enable")):
+        with pytest.raises(gumroad.GumroadError, match="does not call"):
+            c._call(method, path)
+    assert len(seen) == 1
 
     def refused(req, timeout):
         raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
@@ -264,3 +375,54 @@ def test_cli_listed_and_gumroad_without_token(cfg, conn, capsys):
         cli.main(["gumroad"])
     with pytest.raises(SystemExit):
         cli.main(["listed", "no-such-product", "kofi", "https://ko-fi.com/s/1a2b3c4d5e"])
+
+
+class _Resp(io.BytesIO):
+    def __init__(self, body=b"", headers=None):
+        super().__init__(body)
+        self.headers = headers or {}
+
+
+def test_gumroad_file_upload_goes_to_s3_then_completes(tmp_path):
+    f = tmp_path / "list.pdf"
+    f.write_bytes(b"%PDF-1.4 test fixture")
+    seen = []
+
+    def opener(req, timeout):
+        seen.append((req.get_method(), req.full_url, req.data))
+        if req.full_url.endswith("/files/presign"):
+            return _Resp(json.dumps({"success": True, "upload_id": "U1", "key": "attachments/me/g/original/list.pdf",
+                                     "parts": [{"part_number": 1, "presigned_url": "https://bucket.s3.amazonaws.com/k?sig=1"}]}).encode())
+        if "amazonaws.com" in req.full_url:
+            assert req.get_header("Authorization") is None  # the Gumroad token never goes to S3
+            return _Resp(b"", {"ETag": '"abc"'})
+        if req.full_url.endswith("/files/complete"):
+            return _Resp(json.dumps({"success": True, "file_url": "https://files/attachments/me/g/list.pdf"}).encode())
+        raise AssertionError(req.full_url)
+
+    c = gumroad.GumroadClient("t", opener=opener)
+    assert c.upload_file(f) == "https://files/attachments/me/g/list.pdf"
+    assert [m for m, _, _ in seen] == ["POST", "PUT", "POST"]
+    assert seen[1][2] == f.read_bytes()
+    assert b"parts%5B%5D%5Betag%5D=%22abc%22" in seen[2][2]
+
+    def bad_host(req, timeout):
+        return _Resp(json.dumps({"success": True, "upload_id": "U", "key": "k",
+                                 "parts": [{"part_number": 1, "presigned_url": "https://evil.example/upload"}]}).encode())
+
+    with pytest.raises(gumroad.GumroadError, match="not on Amazon S3"):
+        gumroad.GumroadClient("t", opener=bad_host).upload_file(f)
+
+
+def test_gumroad_payout_refusal_is_for_the_owner():
+    def opener(req, timeout):
+        return _Resp(json.dumps({"success": False, "message":
+                                 "You must connect at least one payment method before you can publish this product for sale."}).encode())
+
+    with pytest.raises(gumroad.GumroadNeedsOwner, match="Settings -> Payments"):
+        gumroad.GumroadClient("t", opener=opener).enable("gid1==")
+
+
+def test_description_html_is_escaped():
+    out = gumroad.description_html("Intro <b>\n\nWhat's inside:\n- one & two\n- three")
+    assert out == "<p>Intro &lt;b&gt;</p><p>What&#x27;s inside:</p><ul><li>one &amp; two</li><li>three</li></ul>"
