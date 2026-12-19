@@ -13,7 +13,8 @@ import pytest
 from conftest import FakeLLM, write_brief
 from test_marketplaces import FakeMarketplace
 
-from yieldflow import config, control, control_center as cc, pipeline
+from yieldflow import config, control, pipeline
+from yieldflow import control_center as cc
 from yieldflow.db import now
 from yieldflow.publishing import marketplaces as mk
 

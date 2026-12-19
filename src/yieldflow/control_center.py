@@ -107,7 +107,7 @@ def hint(text: str | None) -> str | None:
     if not text:
         return None
     for pattern, advice in HINTS:
-        if re.search(pattern, text, re.I):
+        if re.search(pattern, text, re.IGNORECASE):
             return advice
     return None
 
@@ -222,7 +222,7 @@ def review(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
 
 def _sales(conn: sqlite3.Connection) -> dict:
     def shape(rep: dict) -> dict:
-        m = lambda c: f"{c / 100:,.2f}"  # noqa: E731
+        m = lambda c: f"{c / 100:,.2f}"
         return {"count": rep["count"],
                 "currencies": {c: {"sales": t["sales"], "gross": m(t["gross"]), "fees": m(t["fees"]),
                                    "fees_unknown": t["fees_unknown"], "refunded": m(t["refunded"]), "net": m(t["net"])}
@@ -521,7 +521,7 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
         def _token_ok(self, given: str | None) -> bool:
             return bool(given) and hmac.compare_digest(given, token)
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             if not self._host_ok():
                 return self._send(403, b"forbidden", "text/plain")
             state["last"] = time.monotonic()
@@ -562,7 +562,7 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
             finally:
                 conn.close()
 
-        def do_POST(self):  # noqa: N802
+        def do_POST(self):
             if not self._host_ok():
                 return self._send(403, b"forbidden", "text/plain")
             origin = self.headers.get("Origin")
