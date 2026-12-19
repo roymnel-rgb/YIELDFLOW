@@ -100,6 +100,13 @@ Only Wikipedia, Open Library and Hacker News numbers were used. Nothing in this 
 
 ## Change log
 
+- 2026-12-18, first full cycle on the owner's laptop with Phase 6a installed. Three real products (camping, home maintenance, time management; made by qwen3.5:4b on 2026-12-17) are rebuilt with editable files, pass QA and wait for the owner's approval; nothing is published. Fixes found by running it for real:
+  - Demand figures were means, inflated by isolated traffic spikes ("Home improvement": mean 1,289/day, typical day 86). `research/sources.py` now uses medians. Scores recorded earlier are too high for spiky topics.
+  - Rejected topics are now re-measured when stale, and `yieldflow research` re-measures everything (`engine.run_research`). Live run: 30 topics, 17 qualified, 11 rejected.
+  - Ollama slowed to 0.78 tokens/s while another program was busy; `llm.NUM_THREADS` (4) gave 6.5 tokens/s under the same load. A scratch product then went from brief to listing package in 180 s.
+  - QA now blocks calling a paid product free (`qa.RISKY_CLAIM_RE`); one product's promo text had done so.
+  - **QA does not check facts.** A read-through found 13 wrong, unsafe or unclear checklist items in the camping and home products (for example washing dishes near water), which passed QA. They were corrected by hand, so every product needs reading before approval.
+
 - 2026-12-18, Phase 6a: autonomous operation and browser automation (owner request). Job queue with retries and crash recovery, START/PAUSE/RESUME/STOP, approval-gated publishing with duplicate guards and verification, reusable guarded Playwright engine (Payhip helper moved onto it), DOCX/XLSX/CSV/ZIP formats with functionality and originality QA, Metricool CSV plan, operations dashboard. Own store accepts ZIP downloads. `yieldflow run` now runs the job queue (`autopilot.run`). 62 new tests.
 
 - 2026-12-17, Phase 5: free organic marketing. Bluesky auto-posting (official AT Protocol API, app password, `bot` self-label, 1 post a day, owner switch `[marketing] enabled`, off by default) and SEO for the own store (canonical, Open Graph, Product JSON-LD, sitemap, robots.txt; test stores stay unindexed). 7 tests in `tests/test_marketing.py`.

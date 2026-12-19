@@ -259,10 +259,12 @@ def run_research(conn: sqlite3.Connection, cfg: Config, http: Http | None = None
     http = http or PoliteHttp(contact=cfg.research_contact)
 
     out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run)
-    stale = (datetime.now(timezone.utc) - timedelta(days=cfg.research_interval_days)).isoformat(timespec="seconds")
+    max_age = timedelta(0) if force else timedelta(days=cfg.research_interval_days)
+    stale = (datetime.now(timezone.utc) - max_age).isoformat(timespec="seconds")
     todo = [r["id"] for r in conn.execute(
-        "SELECT id FROM opportunities WHERE status = 'new' OR (status IN ('evaluated', 'qualified') AND "
-        "(last_evaluated IS NULL OR last_evaluated < ?)) ORDER BY first_seen LIMIT ?",
+        # Rejected topics are re-measured too: demand and the owner's thresholds change.
+        "SELECT id FROM opportunities WHERE last_evaluated IS NULL OR last_evaluated < ? "
+        "ORDER BY last_evaluated IS NOT NULL, last_evaluated, first_seen LIMIT ?",
         (stale, cfg.max_new_candidates_per_run * 2))]
     for oid in todo:
         if control.is_paused(conn):
@@ -299,7 +301,7 @@ def check_sources(http: Http | None = None) -> list[dict]:
     """One live request per source, to confirm each is reachable from this machine."""
     http = http or PoliteHttp()
     checks = [
-        ("Wikimedia Pageviews", lambda: sources.pageviews(http, "Checklist").recent_avg),
+        ("Wikimedia Pageviews", lambda: sources.pageviews(http, "Checklist").recent_daily),
         ("MediaWiki API", lambda: len(sources.related_articles(http, "Checklist", 3))),
         ("Open Library", lambda: sources.openlibrary_evidence(http, "checklist").value),
         ("Hacker News (Algolia)", lambda: sources.hackernews_evidence(http, "checklist").value),

@@ -38,9 +38,9 @@ Terms were checked on 2026-12-16. The same table appears in the dashboard (`sour
 
 | Part | Max | Basis | How |
 |---|---|---|---|
-| Demand | 30 | observed | Wikipedia human views per day over the last 60 days, log scale (10/day = 0, 5,000/day = 30) |
-| Momentum | 10 | observed | Last 60 days vs the previous 60 |
-| Evergreen | 15 | observed | Busiest 30-day block divided by the median block over 360 days. A ratio of 1.6 or less is evergreen and scores full points |
+| Demand | 30 | observed | Typical (median) Wikipedia human views per day over the last 60 days, log scale (10/day = 0, 5,000/day = 30) |
+| Momentum | 10 | observed | Typical day in the last 60 days vs the previous 60 |
+| Evergreen | 15 | observed | Typical day in the busiest 30-day block divided by the median block over 360 days. A ratio of 1.6 or less is evergreen and scores full points |
 | Market validation | 15 | estimate (from an observed count) | Existing books suggest people pay for this information |
 | Room to compete | 10 | estimate (from an observed count) | Over 2,000 books counts as crowded |
 | Forum discussion | 5 | observed | Hacker News titles in the last 12 months |
@@ -60,6 +60,10 @@ Terms were checked on 2026-12-16. The same table appears in the dashboard (`sour
 ## First live run (2026-12-16)
 
 30 real topics researched: 18 qualified, 11 rejected (all under 50 Wikipedia views a day), 1 evaluated below the threshold, 3 sent to production (minimalist living, homeschool planning, do it yourself). Top score: home maintenance, 79.6. Two transient source errors (a Wikipedia 429 and an Open Library connection reset) were recorded, not hidden. Full table in `DEVELOPMENT_STATUS.md`.
+
+## Traffic spikes (fixed 2026-12-18)
+
+Views used to be averaged. Some articles get isolated days of thousands of views that don't reflect people's interest: "Home improvement" is read about 80 times on a normal day, but a handful of days between 3,000 and 21,000 pushed its average to 1,289. All view figures are now medians, which ignore such days. Scores recorded before this date are too high for spiky topics. Rejected topics are now also re-measured on each weekly run, and `yieldflow research` re-measures everything.
 
 ## Limitations (read these)
 

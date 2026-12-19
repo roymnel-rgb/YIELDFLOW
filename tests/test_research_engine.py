@@ -84,10 +84,36 @@ def setup(home, monkeypatch, ids, **cfg_over):
 def test_pageview_maths_and_seasonality():
     http = FixtureHttp(views={"A": (500, 250, False), "B": (300, 300, True)})
     a = sources.pageviews(http, "A", TODAY)
-    assert a.recent_avg == 500 and a.previous_avg == 250 and a.momentum == 2 and a.seasonality == 2.0
+    assert a.recent_daily == 500 and a.previous_daily == 250 and a.momentum == 2 and a.seasonality == 2.0
     b = sources.pageviews(http, "B", TODAY)
     assert b.seasonality == 4.0
     assert "/user/A/daily/2025122100/2026121500" in http.urls[0]
+
+
+def test_one_day_traffic_spikes_do_not_count_as_demand():
+    # Seen live on 2026-12-18: "Home improvement" gets about 80 views on a normal day, but a few
+    # days of 3,000-21,000 made its mean 1,289/day.
+    class Spiky(FixtureHttp):
+        def get_json(self, url):
+            f = super().get_json(url)
+            for i in (3, 17, 31, 45):
+                f.data["items"][i]["views"] = 20000
+            return f
+
+    pv = sources.pageviews(Spiky(views={"A": (80, 80, False)}), "A", TODAY)
+    assert pv.recent_daily == 80 and pv.momentum == 1 and pv.seasonality == 1
+
+
+def test_rejected_topics_are_measured_again_when_stale_or_forced(home, monkeypatch):
+    cfg, conn = setup(home, monkeypatch, {"job-interview-checklist"})
+    status = lambda: conn.execute("SELECT status FROM opportunities").fetchone()["status"]  # noqa: E731
+    engine.run_research(conn, cfg, FixtureHttp(views={"Job_interview": (20, 20, False)}), TODAY)
+    assert status() == "rejected"
+    with conn:
+        conn.execute("UPDATE opportunities SET last_evaluated = '2026-01-01T00:00:00+00:00'")
+    strong = FixtureHttp(views={"Job_interview": (2500, 2300, False)}, books={"job interview": 400}, hn={"job interview": 20})
+    engine.run_research(conn, cfg, strong, TODAY, force=True)
+    assert status() in ("qualified", "queued")
 
 
 def test_hackernews_query_disables_typo_tolerance():

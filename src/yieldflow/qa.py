@@ -20,7 +20,9 @@ RISKY_CLAIM_RE = re.compile(
     r"\bguarantee[sd]?\b|\bproven\b|\bstudies (?:show|prove)|\bscientifically\b|\bclinically\b|"
     r"\bbest[- ]?sell(?:er|ing)\b|#1\b|\bnumber one\b|\bcure[sd]?\b|\bdoctor[- ]approved\b|"
     r"\bmake \$|\bearn \$|\d+\s?% (?:of|more|less|increase|off)|\bthousands of (?:happy )?customers\b|"
-    r"\bbestseller\b|\baward[- ]winning\b",
+    r"\bbestseller\b|\baward[- ]winning\b|"
+    # The products are sold, so calling them free is false advertising (seen live 2026-12-17).
+    r"\bfree (?:\w+ )?(?:printable|checklist|download|planner|pdf|template)",
     re.IGNORECASE,
 )
 
