@@ -9,6 +9,18 @@ _Checked 2026-12-21 13:45 UTC. Nothing here is inferred from code alone._
 | Payhip | exists (API key saved) | **0** | Unknown: PayPal connection on Payhip not confirmed | Yes (EU/UK VAT, most US states) | `listings` rows for Payhip all `pending_approval`; no `payhip_url` on any product. |
 | Ko-fi | not set up | 0 | No | **No** | Off by default (no tax handling). |
 
+## Gumroad drafts (created 2026-12-21 with the owner's approval, "Option A")
+
+Created through Gumroad's official connector as **unpublished drafts** (not for sale, not public): title, $3.99, category, summary, 10 tags, a fuller "What's inside / Who it's for / Files you get" description with an AI-assistance note.
+
+| Product | Draft URL (live once published) | Category | Cover | Files |
+|---|---|---|---|---|
+| Family Camping Trip Prep Checklist | https://royalmanor.gumroad.com/l/family-camping-checklist | Self Improvement → Outdoors | yes | not yet |
+| Home Maintenance Planner: Monthly, Seasonal & Yearly Tasks | https://royalmanor.gumroad.com/l/home-maintenance-planner | Self Improvement → Crafts & DIY | not yet | not yet |
+| Daily and Weekly Time Management Planner Checklist | https://royalmanor.gumroad.com/l/time-management-planner | Self Improvement → Productivity | not yet | not yet |
+
+The titles match YieldFlow's listings exactly, so once the owner adds a Gumroad token and approves for Gumroad, YieldFlow's adapter **adopts** these drafts (no duplicates), uploads the PDF and ZIP files from the laptop, and publishes. Covers for the other two need a public image address: the owner can drag `images/cover-1600x1200.png` from each product folder into Gumroad's editor.
+
 ## Checkout verification
 
 - **Own store:** the full flow (PayPal sandbox payment → download page → files → `yieldflow sales --sync`) worked on 2026-12-19 with the owner's sandbox buyer account. This is PayPal's official test mechanism. Live mode has never been used.

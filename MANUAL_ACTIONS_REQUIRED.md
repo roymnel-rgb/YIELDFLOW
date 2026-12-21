@@ -18,7 +18,7 @@ _Only things YieldFlow can't or mustn't do for you: account access, identity, pa
    yieldflow gumroad        # should say "Connected to Gumroad as ..."
    ```
 4. **Approve the products for Gumroad.** Read each PDF once (QA can't check facts), then in **YieldFlow Control Center → Review & approve** click Approve for Gumroad, or type `yieldflow approve camping-checklist --marketplace gumroad` (and the same for `home-maintenance-checklist` and `time-management-checklist`). YieldFlow creates each product, uploads the files, adds the cover, publishes and checks the page is live.
-5. **In Gumroad's product editor, for each product** (1 minute each, not available through the API): turn on **ratings**, and check the category is set (Discover needs both later).
+5. **In Gumroad's product editor, for each product** (1 minute each, not available through the API): turn on **ratings** (Discover needs it later). The three drafts already exist with category, tags and description. Add a cover picture to the home-maintenance and time-management drafts by dragging in `images/cover-1600x1200.png` from each product's folder in `~/yieldflow-data/listing-queue/`.
 
 ## To get visitors (about 10 minutes a day for the first two weeks)
 
