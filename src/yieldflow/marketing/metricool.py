@@ -69,8 +69,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, start: date) -> list[dict]:
     limit = min(cfg.metricool_posts_per_month, FREE_PLAN_MONTHLY_LIMIT)
     if limit <= 0:
         return []
-    rows = [r for r in conn.execute("SELECT * FROM products WHERE stage = 'published' ORDER BY updated_at DESC")
-            if _buy_url(cfg, r)]
+    rows = [r for r in conn.execute("SELECT * FROM products WHERE stage IN ('awaiting_publish', 'published') ORDER BY updated_at DESC")
+            if _buy_url(conn, cfg, r, "metricool")]
     if not rows:
         return []
     month_counts: dict[str, int] = {}
@@ -117,7 +117,7 @@ def export(conn: sqlite3.Connection, cfg: Config, today: date | None = None) -> 
         w.writeheader()
         for it in items:
             r = it["row"]
-            url = _buy_url(cfg, r)
+            url = _buy_url(conn, cfg, r, "metricool")
             content = json.loads(r["content_json"])
             text = compose(cfg, r, url)
             if url not in text:

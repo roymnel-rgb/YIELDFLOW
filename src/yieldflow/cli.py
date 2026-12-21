@@ -486,6 +486,54 @@ def cmd_marketing(args):
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
 
+def cmd_promotions(args):
+    from .marketing import promotions
+
+    cfg, conn = _ctx()
+    if args.action == "prepare":
+        out = promotions.prepare(conn, cfg)
+        if out.get("no_live_listing"):
+            print("Not live anywhere yet, so nothing to promote: " + ", ".join(out["no_live_listing"]))
+    rows = promotions.summary(conn)
+    if not rows:
+        print("No posts prepared yet. Posts are prepared only for products that can be bought for real.")
+        return
+    for r in rows:
+        extra = r["post_url"] or r["file"]
+        print(f"#{r['id']:<4} {r['state']:<10} {r['channel']:<10} {r['product_id']:<32} {extra}")
+    print("\nPost a prepared one by following its sheet, then: yieldflow promoted <#> <post address>")
+
+
+def cmd_promoted(args):
+    from .marketing import promotions
+
+    cfg, conn = _ctx()
+    try:
+        state = promotions.record(conn, args.id, args.url, skip=args.skip)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"Promotion #{args.id}: {state}.")
+
+
+def cmd_funnel(args):
+    from . import funnel
+
+    cfg, conn = _ctx()
+    snap = funnel.snapshot(conn, cfg)
+    if args.json:
+        print(json.dumps(snap, indent=2, default=list))
+    else:
+        print(funnel.format_text(snap))
+
+
+def cmd_phone(args):
+    from . import phone
+
+    cfg, conn = _ctx()
+    conn.close()
+    phone.run(cfg, port=args.port, new_key=args.new_key)
+
+
 def cmd_deploy(args):
     cfg, conn = _ctx()
     pipeline.rebuild_site(conn, cfg)
@@ -596,6 +644,21 @@ def main(argv=None):
     s = sub.add_parser("marketing", help="free Bluesky promotion: preview | post")
     s.add_argument("action", choices=["preview", "post"])
     s.set_defaults(func=cmd_marketing)
+    s = sub.add_parser("promotions", help="posts prepared for you to publish by hand (Pinterest, Facebook, LinkedIn, Reddit)")
+    s.add_argument("action", nargs="?", choices=["list", "prepare"], default="list")
+    s.set_defaults(func=cmd_promotions)
+    s = sub.add_parser("promoted", help="record that you published a prepared post: promoted # URL (or --skip)")
+    s.add_argument("id", type=int)
+    s.add_argument("url", nargs="?")
+    s.add_argument("--skip", action="store_true", help="you decided not to post this one")
+    s.set_defaults(func=cmd_promoted)
+    s = sub.add_parser("funnel", help="products → listings → posts → sales → net revenue, real data only")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_funnel)
+    s = sub.add_parser("phone", help="read-only business view for your phone or tablet on the home Wi-Fi")
+    s.add_argument("--port", type=int, default=8771)
+    s.add_argument("--new-key", action="store_true", help="make a new access address (logs out old devices)")
+    s.set_defaults(func=cmd_phone)
     s = sub.add_parser("deploy-site", help="rebuild and deploy the storefront")
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_deploy)

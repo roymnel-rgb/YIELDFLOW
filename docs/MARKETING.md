@@ -69,3 +69,9 @@ Limits: at most one post a day, at most `posts_per_month` (default 12, capped at
 ## Advertising
 
 YieldFlow never buys advertising. There is no paid-ads code, and the browser engine blocks advertising, boosting and billing pages on every site (`docs/BROWSER_AUTOMATION.md`).
+
+## Promotion approval queue and tracking (2026-12-21)
+
+Most channels don't allow YieldFlow to post by itself (Pinterest's API keeps pins private until Standard access is approved; Meta needs app review and removed the Groups API; Reddit's API excludes commercial use). So for every product that can really be bought, YieldFlow prepares one post per suitable channel and the owner posts it by hand: `yieldflow promotions`, then `yieldflow promoted <#> <post address>`. A post counts as published only with its public address. Channel choice, rules and sources: `MARKETING_STATUS.md`.
+
+Every promotional link carries `utm_source` (channel), `utm_medium=social` and `utm_campaign` (product id). Gumroad attributes clicks and sales to UTM links under Analytics → Links and shows referrers ([help article 74](https://gumroad.com/help/article/74-the-analytics-dashboard)). `yieldflow funnel` and `yieldflow phone` show the funnel from YieldFlow's own records and say "unavailable" for what only the platforms can see.

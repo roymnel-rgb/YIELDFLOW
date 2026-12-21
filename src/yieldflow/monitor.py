@@ -42,6 +42,7 @@ JOB_TEXT = {
     "gumroad_sales": "Fetching Gumroad sales",
     "marketing": "Posting free promotion",
     "metricool_export": "Writing the Metricool posting plan",
+    "promotions": "Preparing posts for you to publish",
     "deploy_site": "Updating the website",
     "dashboards": "Refreshing dashboards",
 }

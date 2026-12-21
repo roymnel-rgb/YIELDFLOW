@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<title>YieldFlow business</title>
+<style>
+  :root { --bg:#f5f6f4; --card:#fff; --ink:#1c2321; --mute:#5d6964; --line:#e1e5e2; --accent:#1f6f5c; --warn:#a3470f; --warnbg:#fff3e8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121615; --card:#1c2220; --ink:#e8ecea; --mute:#9aa7a2; --line:#2c3431; --accent:#5cc2a6; --warn:#f0a36b; --warnbg:#2b1f16; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink);
+         padding: max(12px, env(safe-area-inset-top)) 12px 24px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:4px 2px 12px; }
+  h1 { font-size:20px; margin:0; }
+  h2 { font-size:15px; margin:0 0 8px; color:var(--mute); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .mode { font-size:13px; padding:2px 8px; border-radius:99px; background:var(--warnbg); color:var(--warn); }
+  .mode.live { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .grid { display:grid; gap:12px; grid-template-columns: 1fr; }
+  @media (min-width: 700px) { .grid { grid-template-columns: 1fr 1fr; } .wide { grid-column: 1 / -1; } }
+  @media (min-width: 1100px) { .grid { grid-template-columns: 1fr 1fr 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+  .tiles { display:grid; grid-template-columns: repeat(2, 1fr); gap:10px; }
+  @media (min-width: 700px) { .tiles { grid-template-columns: repeat(4, 1fr); } }
+  .tile .v { font-size:22px; font-weight:700; font-variant-numeric: tabular-nums; }
+  .tile .k { font-size:13px; color:var(--mute); }
+  ul { margin:0; padding-left:18px; } li { margin:4px 0; }
+  .row { display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:0; }
+  .row .k { color:var(--mute); } .row .v { text-align:right; font-variant-numeric: tabular-nums; }
+  .na { color:var(--mute); font-style:italic; }
+  .blk li { color:var(--warn); }
+  .empty { color:var(--mute); }
+  footer { color:var(--mute); font-size:12px; margin-top:14px; text-align:center; }
+</style>
+</head>
+<body>
+<header><h1>YieldFlow</h1><span id="mode" class="mode">…</span></header>
+<div class="grid">
+  <section class="card wide"><h2>Net revenue (real sales only)</h2><div class="tiles" id="rev"></div></section>
+  <section class="card"><h2>Blockers</h2><ul class="blk" id="blockers"></ul></section>
+  <section class="card"><h2>Needs you</h2><ul id="todo"></ul></section>
+  <section class="card"><h2>Funnel</h2><div id="funnel"></div></section>
+  <section class="card"><h2>Live products</h2><div id="live"></div></section>
+  <section class="card"><h2>Pending listings</h2><div id="pending"></div></section>
+  <section class="card"><h2>Promotions</h2><div id="promos"></div></section>
+  <section class="card"><h2>Best-performing products</h2><div id="best"></div></section>
+</div>
+<footer id="foot">Read-only view from your laptop. Updates every 30 seconds.</footer>
+<script>
+"use strict";
+const key = new URLSearchParams(location.search).get("k") || "";
+const $ = (id) => document.getElementById(id);
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function money(obj) {
+  const ks = Object.keys(obj || {});
+  if (!ks.length) return "0.00";
+  return ks.sort().map((c) => (obj[c] / 100).toFixed(2) + " " + c).join(", ");
+}
+function row(parent, k, v, na) { const r = el("div", undefined, "row"); r.append(el("span", k, "k"), el("span", v, "v" + (na ? " na" : ""))); parent.append(r); }
+function list(parent, items, empty) { parent.replaceChildren(); if (!items.length) { parent.append(el("li", empty, "empty")); return; } items.forEach((t) => parent.append(el("li", t))); }
+function render(d) {
+  const m = $("mode"); m.textContent = d.mode === "live" ? "Own store: live" : "Own store: test mode"; m.className = "mode" + (d.mode === "live" ? " live" : "");
+  const rev = $("rev"); rev.replaceChildren();
+  [["Today", d.revenue.today], ["This week", d.revenue.this_week], ["This month", d.revenue.this_month], ["Lifetime", d.revenue.lifetime]].forEach(([k, v]) => {
+    const t = el("div", undefined, "tile"); t.append(el("div", money(v), "v"), el("div", k, "k")); rev.append(t);
+  });
+  list($("blockers"), d.blockers, "None right now.");
+  list($("todo"), d.manual_actions, "Nothing waiting for you.");
+  const fu = $("funnel"); fu.replaceChildren();
+  Object.keys(d.funnel).forEach((k) => {
+    const v = d.funnel[k];
+    if (v === null) row(fu, d.labels[k], "unavailable", true); else row(fu, d.labels[k], String(v));
+  });
+  row(fu, "Platform fees", money(d.lifetime.fees)); row(fu, "Net revenue", money(d.lifetime.net));
+  const live = $("live"); live.replaceChildren();
+  if (!d.live.length) live.append(el("p", "Nothing is buyable for real money yet.", "empty"));
+  d.live.forEach((p) => row(live, p.product, p.where.join(", ")));
+  const pend = $("pending"); pend.replaceChildren();
+  if (!d.pending.length) pend.append(el("p", "None.", "empty"));
+  d.pending.forEach((p) => row(pend, p.title + " · " + p.marketplace, p.state.replace(/_/g, " ")));
+  const pr = $("promos"); pr.replaceChildren();
+  if (!d.promotions.length) pr.append(el("p", "No posts prepared yet (they appear once a product is live).", "empty"));
+  d.promotions.forEach((p) => row(pr, p.channel, p.n + " " + p.state));
+  const best = $("best"); best.replaceChildren();
+  if (!d.best.length) best.append(el("p", "No real sales yet.", "empty"));
+  d.best.forEach((b) => row(best, b.title, b.sales + " sales · " + money(b.net)));
+  $("foot").textContent = "Read-only view from your laptop. Updated " + new Date().toLocaleTimeString() + ".";
+}
+async function load() {
+  try {
+    const r = await fetch("/api/business?k=" + encodeURIComponent(key), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    render(await r.json());
+  } catch (e) {
+    $("foot").textContent = "Can't reach the laptop right now (" + e.message + "). Is it on and on the same Wi-Fi?";
+  }
+}
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

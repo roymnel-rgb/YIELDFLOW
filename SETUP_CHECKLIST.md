@@ -1,5 +1,7 @@
 # Your setup checklist
 
+> **Getting the first sale?** Start with **[MANUAL_ACTIONS_REQUIRED.md](MANUAL_ACTIONS_REQUIRED.md)**: the short, ordered list for selling on Gumroad and getting visitors (2026-12-21).
+
 This is everything that needs you. YieldFlow handles the rest. It's all free: nothing here needs a card or a subscription. **Never paste passwords, secrets or keys into GitHub or chat.** They only go into one file on your laptop, `~/yieldflow-data/secrets.toml`.
 
 ## To start selling (about 45 minutes, done once)
