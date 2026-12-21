@@ -36,6 +36,7 @@ PERIODIC = [
     ops.Periodic("gumroad_sales", every_s=3600, priority=45, max_attempts=5),
     ops.Periodic("marketing", every_s=3600, priority=50),
     ops.Periodic("metricool_export", every_s=24 * 3600, priority=55),
+    ops.Periodic("promotions", every_s=3600, priority=56),
     ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
     # After deploy_site: a new product's page only exists once the store is deployed.
     ops.Periodic("verify_listings", every_s=3600, priority=70),
@@ -115,6 +116,16 @@ def h_metricool(conn, ctx: Ctx, payload):
     return metricool.export_if_due(conn, ctx.cfg)
 
 
+def h_promotions(conn, ctx: Ctx, payload):
+    """Prepare hand-posting sheets for live products and check recorded post
+    URLs. Writes files only; never posts anything."""
+    from .marketing import promotions
+
+    out = promotions.prepare(conn, ctx.cfg, log=ctx.log)
+    out["verify"] = promotions.verify(conn, fetch=ctx.extra.get("fetch"))
+    return out
+
+
 def h_deploy(conn, ctx: Ctx, payload):
     pipeline.rebuild_site(conn, ctx.cfg)
     return deploy.deploy(ctx.cfg)
@@ -137,6 +148,7 @@ HANDLERS = {
     "gumroad_sales": h_gumroad_sales,
     "marketing": h_marketing,
     "metricool_export": h_metricool,
+    "promotions": h_promotions,
     "deploy_site": h_deploy,
     "dashboards": h_dashboards,
 }

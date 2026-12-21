@@ -2,8 +2,8 @@
 
 Posting is outward-facing, so it is an owner switch (``[marketing] enabled``,
 default off). Only products that can really be bought are promoted: ones on
-Payhip, or on the own store once it takes live payments. A sandbox (test
-money) store is never advertised.
+Gumroad, Payhip or Ko-fi, or on the own store once it takes live payments
+(``links.live_links``). A sandbox (test money) store is never advertised.
 """
 from __future__ import annotations
 
@@ -18,12 +18,14 @@ from ..db import log_event, now
 MAX_POST = 300
 
 
-def _buy_url(cfg: Config, row: sqlite3.Row) -> str | None:
-    if row["store_published_at"] and cfg.paypal_env == "live" and cfg.store_url:
-        return f"{cfg.store_url}/p/{row['id']}.html"
-    if row["payhip_url"]:
-        return row["payhip_url"]
-    return None
+def _buy_url(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, source: str = "bluesky") -> str | None:
+    """The product's preferred live listing (Gumroad, Payhip, live own store,
+    Ko-fi), tagged with UTM parameters for ``source``. None when it can't be
+    bought anywhere."""
+    from .links import best_link, utm
+
+    best = best_link(conn, cfg, row["id"])
+    return utm(best[1], source, "social", row["id"]) if best else None
 
 
 def compose(cfg: Config, row: sqlite3.Row, url: str) -> str:
@@ -53,10 +55,10 @@ def pick(conn: sqlite3.Connection, cfg: Config, today: datetime | None = None) -
     cutoff = (today - timedelta(days=cfg.marketing_repost_days)).isoformat(timespec="seconds")
     rows = conn.execute(
         """SELECT p.*, (SELECT MAX(posted_at) FROM marketing_posts m WHERE m.product_id = p.id AND m.platform = 'bluesky') AS last_post
-           FROM products p WHERE p.stage = 'published' ORDER BY last_post IS NOT NULL, last_post, p.updated_at DESC"""
+           FROM products p WHERE p.stage IN ('awaiting_publish', 'published') ORDER BY last_post IS NOT NULL, last_post, p.updated_at DESC"""
     ).fetchall()
     for r in rows:
-        if not _buy_url(cfg, r):
+        if not _buy_url(conn, cfg, r):
             continue
         if r["last_post"] is None or r["last_post"] < cutoff:
             return r
@@ -72,7 +74,7 @@ def run_marketing(conn: sqlite3.Connection, cfg: Config, client=None, dry_run: b
     row = pick(conn, cfg, today)
     if row is None:
         return {"skipped": "nothing to post right now"}
-    url = _buy_url(cfg, row)
+    url = _buy_url(conn, cfg, row)
     text = compose(cfg, row, url)
     content = json.loads(row["content_json"])
     out["preview"] = {"product": row["id"], "text": text, "link": url}

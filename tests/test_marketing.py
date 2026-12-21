@@ -66,7 +66,7 @@ def test_off_by_default_and_preview_needs_no_account(cfg, conn):
     _published(cfg, conn)
     assert "off" in marketing.run_marketing(conn, cfg)["skipped"]
     prev = marketing.run_marketing(conn, cfg, dry_run=True)["preview"]
-    assert prev["link"] == "https://payhip.com/b/AbC1"
+    assert prev["link"] == "https://payhip.com/b/AbC1?utm_source=bluesky&utm_medium=social&utm_campaign=moving-house"
     assert prev["text"].startswith("New in the YieldFlow Printables shop: ")
     assert len(prev["text"]) <= 300
 
@@ -83,7 +83,7 @@ def test_posts_with_link_card_image_and_bot_label(home, conn):
                      "com.atproto.repo.uploadBlob", "com.atproto.repo.createRecord"]
     assert http.profile["labels"]["values"] == [{"val": "bot"}] and http.profile["displayName"] == "Test Shop"
     post = json.loads(http.calls[-1][2])["record"]
-    assert post["embed"]["external"]["uri"] == "https://payhip.com/b/AbC1"
+    assert post["embed"]["external"]["uri"] == "https://payhip.com/b/AbC1?utm_source=bluesky&utm_medium=social&utm_campaign=moving-house"
     assert post["embed"]["external"]["thumb"]["ref"]["$link"] == "bafytest"
     assert "shop" in post["text"]
     # second run within a day: rate limit, nothing posted
