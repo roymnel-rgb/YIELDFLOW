@@ -131,15 +131,21 @@ def _seo_head(site_url: str, pid: str, c: dict, price: float, currency: str, img
     )
 
 
-def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None, site_url: str = "") -> Path:
+def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None, site_url: str = "",
+          pins: list[tuple[str, Path]] | None = None) -> Path:
     """payments: {"client_id": public PayPal client id, "env": "sandbox"|"live"} once the store is set up.
-    site_url: the public address (https://<project>.pages.dev) for link previews and the sitemap."""
+    site_url: the public address (https://<project>.pages.dev) for link previews and the sitemap.
+    pins: (file name, picture) of pins waiting to be posted, so Pinterest can fetch them (marketing/pins.py)."""
     tmp = site_dir.with_name(site_dir.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp)
     (tmp / "p").mkdir(parents=True)
     (tmp / "img").mkdir()
     (tmp / "style.css").write_text(CSS)
+    if pins:
+        (tmp / "pins").mkdir()
+        for name, src in pins:
+            shutil.copy2(src, tmp / "pins" / name)
     banner = _banner(payments)
     payhip_head = '<script type="text/javascript" src="https://payhip.com/payhip.js"></script>\n'
 
@@ -194,7 +200,10 @@ def build(products: list[dict], site_dir: Path, store_name: str, currency: str, 
     test_store = bool(banner)
     if site_url:
         if test_store:
-            (tmp / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
+            (tmp / "robots.txt").write_text(
+                "User-agent: *\nDisallow: /\n"
+                # Pin pictures link to a real listing elsewhere, so Pinterest may fetch those, and only those.
+                + ("\nUser-agent: Pinterestbot\nAllow: /pins/\nDisallow: /\n" if pins else ""))
         else:
             urls = [f"{site_url}/"] + [f"{site_url}/p/{p['id']}.html" for p in products]
             (tmp / "sitemap.xml").write_text(

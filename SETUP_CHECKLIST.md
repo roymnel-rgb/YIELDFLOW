@@ -64,6 +64,14 @@ app_password = "paste here"  # an app password, never your main password
 # [store] admin_token is added automatically by `yieldflow store setup`.
 ```
 
+## The one-button way
+
+Open **YieldFlow Control Center** and press **Sell!**. YieldFlow then makes products, puts the ones you approve on sale on Gumroad, posts one a day on Bluesky and records sales, every 30 minutes while the laptop is on. The Sell window shows anything still missing, and you can paste your Gumroad access token there.
+
+- **Also approve products for me** is a separate tick box, off unless you tick it. The automatic checks can't tell whether a fact is right, so products about safety, health, children, law or money still wait for you.
+- **Today's pin** opens by itself once a day when something is on sale: click **Open in Pinterest**, choose a board, press Save, click **Done**.
+- To stop: **Turn Sell mode off** in the same window, or press **Stop** to halt everything.
+
 ## Every week (a few minutes)
 
 6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Each product comes as printable PDFs (US Letter and A4) plus an editable bundle: a Word document, an Excel tracker and a CSV list. **Nothing is put on sale until you approve it.**

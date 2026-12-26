@@ -226,6 +226,14 @@ CREATE TABLE IF NOT EXISTS progress (
     finished_at TEXT
 );
 
+-- Switches the owner flips in the Control Center (sell.py). A missing row
+-- means off.
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    changed_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,

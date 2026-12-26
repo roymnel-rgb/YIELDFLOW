@@ -10,10 +10,11 @@ local Ollama, free official APIs and the owner's own accounts.
 """
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from dataclasses import dataclass, field
 
-from . import control, deploy, ops, pipeline, progress, store
+from . import control, deploy, ops, pipeline, progress, sell, store
 from .config import Config
 from .db import log_event
 
@@ -64,6 +65,7 @@ def h_produce(conn, ctx: Ctx, payload):
 def h_publish(conn, ctx: Ctx, payload):
     from .publishing import marketplaces
 
+    sell.auto_approve(conn, ctx.cfg)  # does nothing unless the owner switched it on
     return marketplaces.publish_approved(conn, ctx.cfg, ctx.extra.get("marketplaces"), log=ctx.log)
 
 
@@ -103,11 +105,12 @@ def h_gumroad_sales(conn, ctx: Ctx, payload):
 
 
 def h_marketing(conn, ctx: Ctx, payload):
-    if not ctx.cfg.marketing_enabled:
+    # Two owner switches: [marketing] enabled in config.toml, or Sell mode.
+    if not ctx.cfg.marketing_enabled and not sell.is_on(conn):
         return "skipped: marketing is off"
     from . import marketing
 
-    return marketing.run_marketing(conn, ctx.cfg, client=ctx.extra.get("bluesky"))
+    return marketing.run_marketing(conn, dataclasses.replace(ctx.cfg, marketing_enabled=True), client=ctx.extra.get("bluesky"))
 
 
 def h_metricool(conn, ctx: Ctx, payload):
@@ -119,9 +122,11 @@ def h_metricool(conn, ctx: Ctx, payload):
 def h_promotions(conn, ctx: Ctx, payload):
     """Prepare hand-posting sheets for live products and check recorded post
     URLs. Writes files only; never posts anything."""
-    from .marketing import promotions
+    from .marketing import pins, promotions
 
     out = promotions.prepare(conn, ctx.cfg, log=ctx.log)
+    pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before he opens the Control Center
+    out["next_pin"] = pin["id"] if pin else None
     out["verify"] = promotions.verify(conn, fetch=ctx.extra.get("fetch"))
     return out
 

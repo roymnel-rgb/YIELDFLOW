@@ -141,6 +141,17 @@ YieldFlow must eventually be capable of:
     through its Free plan's CSV import, because its API is paid and its
     terms allow no other integration.
 
+10d. **Sell mode (owner request, 2026-12-26: "Yes, go for it"):** the Control
+    Center's **Sell!** button (`sell.py`) is the owner's own switch for
+    unattended work, including one public Bluesky post a day (it counts as
+    `[marketing] enabled`). Its second tick box, off by default, approves
+    finished products for him, for Gumroad and the test-mode own store only.
+    Products on safety, health, children, legal or money topics always wait
+    for him, because QA can't check facts. Never tick or default either
+    switch on for him, and never widen what auto-approve covers without
+    asking. Pinterest pins are prepared daily (`marketing/pins.py`), but he
+    presses Save himself.
+
 11. **Pricing and topics (owner request):** price products automatically,
     below real competitor prices where known, so they can compete for
     best-seller positions. Prioritise evergreen products. Never invent
