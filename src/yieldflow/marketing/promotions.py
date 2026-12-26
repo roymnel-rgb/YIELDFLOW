@@ -10,7 +10,12 @@ back. Nothing is ever counted as published without that URL.
 States (``promotions.state``)::
 
     prepared --owner posts it, records URL--> published --page answers--> verified
+    prepared --owner posts it, gives no address--> reported
     prepared --owner skips it--> skipped
+
+``reported`` means "the owner says he posted it": it leaves his to-do list but
+is not counted as published. Pinterest gets a series of different pins per
+product (``variant``, see ``pins.py``); every other channel gets one post.
 
 Rules:
 
@@ -19,7 +24,7 @@ Rules:
 - Copy comes only from the product's stored, QA-checked text. No new claims,
   no prices invented, no "limited time" pressure, no fake scarcity or reviews.
 - Channels are picked from the product's intended audience (``CHANNELS``).
-- One promotion per product per channel per listing link; re-preparing is a
+- One promotion per product, channel, listing link and variant; re-preparing is a
   no-op, so the queue never fills with duplicates.
 """
 from __future__ import annotations
@@ -40,7 +45,8 @@ CREATE TABLE IF NOT EXISTS promotions (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL,
     channel TEXT NOT NULL,
-    state TEXT NOT NULL,            -- prepared | published | verified | skipped
+    variant TEXT NOT NULL DEFAULT 'cover',
+    state TEXT NOT NULL,            -- prepared | published | verified | reported | skipped
     link TEXT NOT NULL,             -- the UTM-tagged listing URL the post must use
     marketplace TEXT NOT NULL,      -- where that link sells it
     title TEXT,
@@ -52,11 +58,11 @@ CREATE TABLE IF NOT EXISTS promotions (
     published_at TEXT,
     verified_at TEXT,
     last_error TEXT,
-    UNIQUE (product_id, channel, marketplace)
+    UNIQUE (product_id, channel, marketplace, variant)
 );
 """
 
-STATES = ("prepared", "published", "verified", "skipped")
+STATES = ("prepared", "published", "verified", "reported", "skipped")
 
 
 @dataclass
@@ -126,6 +132,30 @@ NOT_PREPARED = {
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    if "variant" not in _columns(conn):
+        _add_variant(conn)
+
+
+def _columns(conn: sqlite3.Connection) -> list[str]:
+    return [r[1] for r in conn.execute("PRAGMA table_info(promotions)")]
+
+
+def _add_variant(conn: sqlite3.Connection) -> None:
+    """Databases from before the daily pins: SQLite can't change a UNIQUE rule
+    in place, so the table is rebuilt in one transaction, keeping every row."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        old = _columns(conn)
+        if "variant" not in old:  # another YieldFlow process may just have done it
+            cols = ", ".join(old)
+            conn.execute("ALTER TABLE promotions RENAME TO promotions_old")
+            conn.execute(SCHEMA)
+            conn.execute(f"INSERT INTO promotions ({cols}) SELECT {cols} FROM promotions_old")
+            conn.execute("DROP TABLE promotions_old")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def channels_for(audience: str) -> list[Channel]:
@@ -179,6 +209,25 @@ def _sheet(channel: Channel, title: str, text: str, link: str, image: str | None
     return "\n".join(parts) + "\n"
 
 
+def add(conn: sqlite3.Connection, cfg: Config, pid: str, ch: Channel, marketplace: str, link: str, title: str,
+        text: str, image: str | None, pid_title: str, variant: str = "cover") -> int:
+    """Queue one prepared post and write its instructions sheet."""
+    folder = cfg.home / "promotions" / pid
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = "" if variant == "cover" else f"-{variant.upper()}"
+    sheet = folder / f"POST-ON-{ch.name.upper()}{suffix}.md"
+    with conn:
+        promo_id = conn.execute(
+            "INSERT INTO promotions (product_id, channel, variant, state, link, marketplace, title, text, image, file, prepared_at)"
+            " VALUES (?, ?, ?, 'prepared', ?, ?, ?, ?, ?, ?, ?)",
+            (pid, ch.name, variant, link, marketplace, title, text, image, str(sheet), now())).lastrowid
+        tmp = sheet.with_name("." + sheet.name + ".tmp")
+        tmp.write_text(_sheet(ch, title, text, link, image, pid, pid_title, promo_id), encoding="utf-8")
+        tmp.replace(sheet)
+        log_event(conn, pid, f"promotion:{ch.name}:prepared", str(sheet))
+    return promo_id
+
+
 def prepare(conn: sqlite3.Connection, cfg: Config, log=print) -> dict:
     """Prepare a post per suitable channel for every product with a live listing."""
     ensure_schema(conn)
@@ -196,7 +245,7 @@ def prepare(conn: sqlite3.Connection, cfg: Config, log=print) -> dict:
         brief = json.loads(r["brief_json"] or "{}")
         folder = cfg.home / "promotions" / r["id"]
         for ch in channels_for(brief.get("audience", "") + " " + brief.get("topic", "")):
-            exists = conn.execute("SELECT id FROM promotions WHERE product_id = ? AND channel = ? AND marketplace = ?",
+            exists = conn.execute("SELECT id FROM promotions WHERE product_id = ? AND channel = ? AND marketplace = ? AND variant = 'cover'",
                                   (r["id"], ch.name, marketplace)).fetchone()
             if exists:
                 continue
@@ -209,18 +258,7 @@ def prepare(conn: sqlite3.Connection, cfg: Config, log=print) -> dict:
                     folder.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, folder / ch.image)
                     image = ch.image
-            folder.mkdir(parents=True, exist_ok=True)
-            sheet = folder / f"POST-ON-{ch.name.upper()}.md"
-            with conn:
-                cur = conn.execute(
-                    "INSERT INTO promotions (product_id, channel, state, link, marketplace, title, text, image, file, prepared_at)"
-                    " VALUES (?, ?, 'prepared', ?, ?, ?, ?, ?, ?, ?)",
-                    (r["id"], ch.name, link, marketplace, title, text, image, str(sheet), now()))
-                pid_title = content.get("title", r["id"])
-                tmp = sheet.with_name("." + sheet.name + ".tmp")
-                tmp.write_text(_sheet(ch, title, text, link, image, r["id"], pid_title, cur.lastrowid), encoding="utf-8")
-                tmp.replace(sheet)
-                log_event(conn, r["id"], f"promotion:{ch.name}:prepared", str(sheet))
+            add(conn, cfg, r["id"], ch, marketplace, link, title, text, image, content.get("title", r["id"]))
             out["prepared"].append(f"{ch.name}:{r['id']}")
     if out["prepared"]:
         log(f"Prepared {len(out['prepared'])} posts for you to publish (yieldflow promotions)")
@@ -247,6 +285,20 @@ def record(conn: sqlite3.Connection, promo_id: int, post_url: str | None = None,
                      " last_error = NULL WHERE id = ?", (post_url, now(), promo_id))
         log_event(conn, row["product_id"], f"promotion:{row['channel']}:published", post_url)
     return "published"
+
+
+def report(conn: sqlite3.Connection, promo_id: int) -> str:
+    """The owner says he posted it but gives no address. It leaves his to-do
+    list; without an address it is never counted as published."""
+    ensure_schema(conn)
+    with conn:
+        row = conn.execute("SELECT product_id, channel FROM promotions WHERE id = ?", (promo_id,)).fetchone()
+        n = conn.execute("UPDATE promotions SET state = 'reported', published_at = ?, last_error = NULL"
+                         " WHERE id = ? AND state = 'prepared'", (now(), promo_id)).rowcount
+        if not n:
+            raise ValueError("that post isn't waiting to be posted")
+        log_event(conn, row["product_id"], f"promotion:{row['channel']}:reported", "posted by the owner, no address given")
+    return "reported"
 
 
 def verify(conn: sqlite3.Connection, fetch=None) -> dict:

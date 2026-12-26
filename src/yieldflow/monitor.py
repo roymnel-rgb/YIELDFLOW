@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import store
+from . import sell, store
 from .config import Config
 
 JOB_TEXT = {
@@ -187,6 +187,9 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
         "store:published": "added to your own store",
         "job_recovered": "picked up work interrupted by a shutdown",
         "paused": "you paused YieldFlow", "resumed": "you resumed YieldFlow",
+        "sell_on": "you turned Sell mode on", "sell_off": "you turned Sell mode off",
+        "auto_approved": f"approved automatically ({msg})",
+        "gumroad_connected": "Gumroad connected",
         "started": "you started YieldFlow", "stopped": "you stopped YieldFlow",
         "metricool:exported": "Metricool posting plan written",
         "llm_unavailable": "local AI (Ollama) is not answering; will retry",
@@ -196,6 +199,11 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
     if kind.startswith("payhip_helper:"):
         st = kind.split(":", 1)[1]
         return f"{who}Payhip upload {st}" + (f" ({msg})" if msg else ""), "error" if st == "failed" else level
+    if kind.startswith("promotion:") and kind.count(":") == 2:
+        _, channel, st = kind.split(":")
+        what = {"prepared": "post ready for you", "published": "post published", "reported": "you posted it",
+                "skipped": "post skipped"}.get(st, st)
+        return f"{who}{channel.title()} {what}", level
     if kind.startswith("marketing:"):
         return f"{who}promotion posted on {kind.split(':', 1)[1].title()}", level
     if kind == "owner_needed":
@@ -340,7 +348,10 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
         needs.append({"what": JOB_TEXT.get(r["kind"], r["kind"]) + " failed", "detail": (r["last_error"] or "")[:200],
                       "command": f"yieldflow jobs retry {r['id']}"})
     pending = [p for p in products if p["command"] and p["command"].startswith("yieldflow approve")]
-    n_pending = conn.execute("SELECT COUNT(DISTINCT product_id) n FROM listings WHERE state = 'pending_approval'").fetchone()["n"]
+    # In Sell mode the by-hand sites (Payhip, Ko-fi) are optional extras, so they don't nag.
+    by_hand = " AND marketplace IN ('gumroad', 'store')" if sell.is_on(conn) else ""
+    n_pending = conn.execute(
+        f"SELECT COUNT(DISTINCT product_id) n FROM listings WHERE state = 'pending_approval'{by_hand}").fetchone()["n"]
     if n_pending:
         needs.append({"what": f"{n_pending} product(s) waiting for your approval before anything is published",
                       "detail": ", ".join(p["title"] for p in pending[:3]), "command": "yieldflow listings"})

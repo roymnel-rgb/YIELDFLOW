@@ -39,6 +39,16 @@ pre.sheet{white-space:pre-wrap;font-size:.85rem;background:var(--bg);padding:8px
 table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:4px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
 .feed div{padding:4px 0;border-top:1px solid var(--line);font-size:.9rem}.feed time{color:var(--muted);display:inline-block;min-width:140px;margin-right:8px}
 .advice{font-size:.88rem;margin-top:2px}.advice::before{content:"What to do: ";font-weight:600}
+dialog{border:0;border-radius:14px;padding:18px 20px;width:min(860px,94vw);max-height:92vh;overflow:auto;background:var(--card);color:var(--ink);box-shadow:0 12px 50px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(0,0,0,.5)}dialog h2{font-size:1.2rem}
+header button.sell{background:#fff;color:#1d4a4f;font-weight:800;font-size:1.05rem;padding:8px 22px;border-color:#fff}
+header button.sell.on{background:#2e7d4f;color:#fff;border-color:#fff}
+.big{font-size:1.05rem!important;padding:10px 18px!important;font-weight:700}
+.pin{display:grid;grid-template-columns:240px 1fr;gap:18px}@media (max-width:640px){.pin{grid-template-columns:1fr}}
+.pin img{width:100%;border-radius:10px;border:1px solid var(--line)}
+.check{display:grid;grid-template-columns:22px 1fr;gap:4px 8px;padding:6px 0}
+label.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;cursor:pointer}label.opt input{margin-top:5px}
+input[type=password]{font:inherit;padding:6px 8px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-width:220px;flex:1}
 #toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(680px,92vw);padding:10px 16px;border-radius:10px;background:var(--ink);color:var(--bg);display:none;z-index:5}
 #toast.bad{background:var(--bad);color:#fff}
 #conn{position:fixed;bottom:10px;right:12px;font-size:.8rem;padding:4px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
@@ -48,6 +58,8 @@ a{color:var(--brand)}.cards{display:flex;flex-wrap:wrap;gap:10px}.card{flex:1;mi
 <body>
 <header>
   <h1>YieldFlow Control Center</h1><span id="state">loading…</span>
+  <button class="b sell" id="sell-btn" type="button">Sell!</button>
+  <button class="b" id="pin-btn" type="button">Today's pin</button>
   <div id="controls">
     <button class="b" data-act="start">Start</button>
     <button class="b" data-act="pause">Pause</button>
@@ -73,7 +85,7 @@ a{color:var(--brand)}.cards{display:flex;flex-wrap:wrap;gap:10px}.card{flex:1;mi
   </div>
   <div class="tab" id="tab-review">
     <section class="wide"><h2>Review products before anything is published</h2>
-      <p class="muted small">Open the PDF, read the title, price and description, then approve or reject each place it would be sold. Nothing is published without your approval.</p>
+      <p class="muted small">Open the PDF, read the title, price and description, then approve or reject each place it would be sold. Nothing is published without your approval, unless you ticked “Also approve products for me” in the Sell window.</p>
       <div id="review"></div></section>
   </div>
   <div class="tab" id="tab-publish">
@@ -99,6 +111,23 @@ a{color:var(--brand)}.cards{display:flex;flex-wrap:wrap;gap:10px}.card{flex:1;mi
     <section class="wide"><h2>Recent problems</h2><div id="problems" class="feed"></div></section>
   </div>
 </main>
+<dialog id="sell-dlg" aria-labelledby="sell-h">
+  <h2 id="sell-h">Sell</h2>
+  <p id="sell-lead"></p>
+  <div id="sell-checks"></div>
+  <form id="token-row" hidden>
+    <p class="small">In Gumroad: Settings → Advanced → Applications → create one called YieldFlow (redirect address http://127.0.0.1) → Generate access token. It is saved only on this laptop.</p>
+    <div class="row"><input type="password" id="token" autocomplete="off" aria-label="Gumroad access token" placeholder="Paste your Gumroad access token"><button class="b primary" type="submit">Connect Gumroad</button></div>
+  </form>
+  <label class="opt"><input type="checkbox" id="sell-auto"><span><b>Also approve products for me</b><br>
+    <span class="small">Anything that passes every automatic check goes on sale without you seeing it, including products waiting now. The checks can't tell whether a fact is right: 13 wrong or unsafe lines had to be fixed by hand in the first three products. So anything about safety, health, children, law or money still waits for you.</span></span></label>
+  <div id="sell-held" class="small"></div>
+  <div class="row"><button class="b primary big" id="sell-go" type="button"></button><button class="b danger" id="sell-stop" type="button">Turn Sell mode off</button><button class="b" id="sell-close" type="button">Close</button></div>
+</dialog>
+<dialog id="pin-dlg" aria-labelledby="pin-h">
+  <h2 id="pin-h">Today's pin</h2>
+  <div id="pin-body"></div>
+</dialog>
 <div id="toast" role="status"></div>
 <div id="conn" class="muted">connecting…</div>
 <script>
@@ -120,11 +149,13 @@ function toast(msg, bad){const t=document.getElementById("toast");t.textContent=
 async function api(path){const r=await fetch(path,{headers:{"X-YieldFlow-Token":TOKEN},cache:"no-store"});if(!r.ok)throw new Error((await r.text())||r.status);return r.json();}
 async function act(body, button){
   if(button){button.disabled=true;}
+  let ok=false;
   try{
     const r=await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json","X-YieldFlow-Token":TOKEN},body:JSON.stringify(body)});
-    const j=await r.json();toast(j.message,!j.ok);
+    const j=await r.json();ok=j.ok;toast(j.message,!j.ok);
   }catch(e){toast("The Control Center isn't answering. Reopen it from the app menu.",true);}
   finally{if(button)button.disabled=false;refresh();loadProducts();}
+  return ok;
 }
 function copy(text, what){navigator.clipboard.writeText(text).then(()=>toast(what+" copied. Paste it with Ctrl+V."),()=>toast("Couldn't copy; select the text and press Ctrl+C.",true));}
 
@@ -160,7 +191,7 @@ function renderOverview(o){
   const m=document.getElementById("mode");m.replaceChildren();
   m.append(o.settings.payments==="live"?el("span","ok","Your own store takes REAL payments. "):el("span","warn","Your own store is in TEST mode (PayPal sandbox): no real money. "));
   m.append(document.createTextNode("Going live needs two switches in config.toml that only you change; this window never touches them. "+
-    (o.settings.require_approval?"Every product needs your approval before it is published.":"Approval before publishing is switched off in config.toml.")));
+    (o.settings.require_approval?(o.sell.auto_approve?"You let Sell mode approve products that pass every check.":"Every product needs your approval before it is published."):"Approval before publishing is switched off in config.toml.")));
   put("activity",s.activity.length?s.activity.slice(0,15).map(a=>{const d=el("div",a.level==="error"?"err":(a.level==="attention"?"warn":""));d.append(el("time",null,when(a.at)),document.createTextNode(a.text));return d;}):empty("Nothing has happened yet."));
   // sales
   function salesBox(id, r, label){
@@ -177,7 +208,65 @@ function renderOverview(o){
     d.append(btn("Retry","",e=>act({action:"retry_job",job_id:j.id},e.target)));return d;}):empty("Nothing is waiting or failed."));
   put("problems",o.problems.length?o.problems.map(p=>{const d=el("div",p.level==="error"?"err":"warn");d.append(el("time",null,when(p.at)),document.createTextNode(p.text));const a=advice(p.advice);if(a)d.append(a);return d;}):empty("No problems recorded."));
   badge("n-problems",o.jobs.length);
+  renderSell(o.sell,s.state==="running");
 }
+
+// ------------------------------------------------------------------- sell
+const $=id=>document.getElementById(id);
+let sellState=null;
+function renderSell(s, running){
+  sellState=s;const b=$("sell-btn");b.classList.toggle("on",s.on);
+  b.textContent=!s.on?"Sell!":(running?"Selling: on":"Selling: on hold");
+  $("sell-lead").textContent=s.on?
+    (running?"Sell mode is on. ":"Sell mode is on, but YieldFlow is paused or stopped. ")+s.live+" product(s) on sale on Gumroad.":
+    "One click and YieldFlow makes products, puts approved ones on sale on Gumroad, posts one a day publicly on Bluesky and records the sales, every 30 minutes while this laptop is on. You can turn it off here at any time.";
+  put("sell-checks",s.checks.map(c=>{const d=el("div","check");const t=el("div");t.append(el("b",null,c.name+": "),document.createTextNode(c.text));d.append(el("span",c.ok?"ok":"warn",c.ok?"✓":"!"),t);return d;}));
+  $("token-row").hidden=!s.needs_token;
+  put("sell-held",s.held.length?[el("p","warn","Waiting for you to read: "+s.held.map(h=>h.title+" ("+h.reason+")").join("; "))]:[]);
+  $("sell-go").textContent=s.on?"Save and run now":"Start selling";
+  $("sell-stop").hidden=!s.on;
+}
+$("sell-btn").addEventListener("click",()=>{if(!sellState)return;$("sell-auto").checked=sellState.auto_approve;$("sell-dlg").showModal();});
+$("sell-close").addEventListener("click",()=>$("sell-dlg").close());
+$("sell-go").addEventListener("click",async e=>{if(await act({action:"sell_on",auto_approve:$("sell-auto").checked},e.target)&&!sellState.needs_token)$("sell-dlg").close();});
+$("sell-stop").addEventListener("click",async e=>{if(await act({action:"sell_off"},e.target))$("sell-dlg").close();});
+$("token-row").addEventListener("submit",async e=>{e.preventDefault();const t=$("token").value;$("token").value="";await act({action:"connect_gumroad",token:t},e.submitter);});
+
+// ------------------------------------------------------------- today's pin
+let pinShown="";
+function showPin(j){
+  const p=j.pin, out=[];
+  if(j.posted_today)out.push(el("p","ok","Today's pin is done. One a day is plenty."+(p?" The next one is below if you want to look ahead.":"")));
+  if(!p){out.push(el("p",null,j.why||"Nothing to pin."),btn("Close","",()=>$("pin-dlg").close()));put("pin-body",out);return;}
+  const g=el("div","pin"), left=el("div"), right=el("div"), img=el("img");
+  img.alt="The pin picture";img.src=fileUrl(p.product,p.image);left.append(img);
+  const save=el("a",null,"Save the picture");save.href=img.src;save.download=p.file_name;
+  const opener=(url,label)=>{const a=link(url,label);a.className="b";const b=btn(label,"primary big",()=>{navigator.clipboard.writeText(p.title).catch(()=>{});a.click();});return b;};
+  const fields=el("div","row");[["title",p.title],["description",p.text],["link",p.link]].forEach(([k,v])=>fields.append(btn("Copy "+k,"",()=>copy(v,"The "+k))));
+  if(p.save_url){
+    right.append(el("h3",null,"1. Open it in Pinterest"),el("p","small","The picture, description and link are filled in for you. Choose a board and press Save. The title is copied too: if Pinterest shows an empty title box, press Ctrl+V."),opener(p.save_url,"Open in Pinterest"));
+    const d=el("details");d.append(el("summary","small","Something missing? Copy it from here"),fields,save);right.append(d);
+  }else{
+    right.append(el("h3",null,"1. Make the pin"),el("p","small","Save the picture, open Pinterest, add the picture, then copy and paste each box."));
+    const r=el("div","row");r.append(save,opener("https://www.pinterest.com/pin-creation-tool/","Open Pinterest"));right.append(r,fields);
+  }
+  right.append(el("p",null,p.title),el("div","desc small",p.text));
+  right.append(el("h3",null,"2. Tell YieldFlow"));
+  const i=el("input");i.type="text";i.placeholder="Pin address (optional, https://www.pinterest.com/pin/…)";i.setAttribute("aria-label","Pin address");
+  const finish=async(body,e)=>{if(await act(body,e.target))$("pin-dlg").close();};
+  const r1=el("div","row");r1.append(i,btn("Done, I posted it","primary",e=>finish({action:"pin_done",pin_id:p.id,url:i.value},e)));
+  const r2=el("div","row");r2.style.marginTop="10px";
+  r2.append(btn("Not today","",e=>finish({action:"pin_later"},e)),btn("Show a different one","",async e=>{if(await act({action:"pin_skip",pin_id:p.id},e.target))openPin();}),btn("Close","",()=>$("pin-dlg").close()));
+  right.append(r1,r2);g.append(left,right);out.push(g);put("pin-body",out);
+}
+async function openPin(){let j;try{j=await api("/api/pin");}catch(e){toast("Couldn't prepare the pin. Try again in a minute.",true);return;}
+  showPin(j);if(!$("pin-dlg").open)$("pin-dlg").showModal();}
+$("pin-btn").addEventListener("click",openPin);
+async function pinPopup(){  // opens by itself once a day, never over another window or while typing
+  if(document.querySelector("dialog[open]")||document.querySelector("input:focus"))return;
+  let j;try{j=await api("/api/pin");}catch(e){return;}
+  if(!j.due||pinShown===j.day||document.querySelector("dialog[open]"))return;
+  pinShown=j.day;showPin(j);$("pin-dlg").showModal();}
 
 // ---------------------------------------------------------------- products
 const open={};
@@ -238,7 +327,7 @@ async function loadProducts(){
   try{products=await api("/api/products");}catch(e){return;}
   const review=products.filter(p=>p.listings.some(l=>l.can_approve||l.state==="approved")||p.problem);
   put("review",review.length?review.map(p=>productCard(p,"review")):empty("Nothing to review. New products appear here after they pass the quality check."));
-  badge("n-review",products.filter(p=>p.listings.some(l=>l.state==="pending_approval")).length);
+  badge("n-review",products.filter(p=>p.listings.some(l=>l.state==="pending_approval"&&(l.automatic||!(sellState&&sellState.on)))).length);
   const manual=products.filter(p=>p.sheets.length&&p.stage!=="failed"&&p.stage!=="qa_failed");
   put("manual",manual.length?manual.map(manualCard):empty("No copy-paste uploads are prepared yet."));
   const priced=products.filter(p=>p.stage==="awaiting_publish"||p.stage==="published");
@@ -249,7 +338,7 @@ async function refresh(){
   try{const o=await api("/api/overview");renderOverview(o);c.textContent="live · "+new Date().toLocaleTimeString();c.className="muted";}
   catch(e){c.textContent="not connected: reopen YieldFlow Control Center from the app menu";c.className="err";}
 }
-refresh();loadProducts();setInterval(refresh,3000);setInterval(()=>{if(!document.querySelector("input:focus"))loadProducts();},30000);
+refresh();loadProducts();pinPopup();setInterval(pinPopup,600000);setInterval(refresh,3000);setInterval(()=>{if(!document.querySelector("input:focus"))loadProducts();},30000);
 </script>
 </body>
 </html>

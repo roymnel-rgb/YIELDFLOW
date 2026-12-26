@@ -4,6 +4,10 @@
 page to this laptop only (127.0.0.1) and opens it in its own window. From it
 the owner can:
 
+- press SELL (``sell.py``): one switch that makes, lists, promotes and counts
+  sales by itself, with an optional second switch to approve products too;
+- post the day's Pinterest pin from a window that opens by itself
+  (``marketing/pins.py``);
 - START, PAUSE, RESUME and STOP YieldFlow, or start a run now;
 - see what needs him and what YieldFlow is doing (the live monitor's data);
 - review finished products (PDFs, cover, title, price, description) and
@@ -17,9 +21,11 @@ the owner can:
 - read problems in plain English, with what to do about each.
 
 It calls the same functions as the ``yieldflow`` commands, so every safeguard
-still applies: nothing is published without his approval, nothing changes
-payouts, billing or the two "go live" switches (``mode`` and ``go_live`` are
-only ever read), and no secret is ever sent to the page.
+still applies: nothing is published without his approval (or the approval
+switch he ticked himself in the Sell window), nothing changes payouts, billing
+or the two "go live" switches (``mode`` and ``go_live`` are only ever read),
+and no secret is ever sent to the page. The one secret the page can send in is
+a new Gumroad access token, which goes straight into ``secrets.toml``.
 
 Why a local web page and not a native app: YieldFlow already serves its live
 monitor this way with Python's standard library, so this adds no dependency,
@@ -50,7 +56,7 @@ import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import control, monitor, ops, pipeline, store
+from . import control, monitor, ops, pipeline, sell, store
 from .config import Config
 from .db import connect, log_event, now
 
@@ -256,6 +262,7 @@ def overview(conn: sqlite3.Connection, cfg: Config, timer: str | None = None) ->
         "jobs": jobs,
         "sales": _sales(conn),
         "problems": problems,
+        "sell": sell.status(conn, cfg, timer),
         "settings": {  # read-only: the center never changes these
             "payments": cfg.paypal_env,  # "sandbox" unless the owner set mode = "live" AND go_live = true
             "require_approval": cfg.require_approval,
@@ -335,6 +342,81 @@ def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = N
     return ". ".join(summary + needs) + "."
 
 
+def sell_on(conn: sqlite3.Connection, cfg: Config, auto: bool) -> str:
+    from .publishing import marketplaces as mk
+
+    sell.turn_on(conn, auto)
+    mk.ensure_listings(conn, cfg)
+    control.systemctl("enable", "--now", "yieldflow.timer")
+    _run_now(cfg)
+    st = sell.status(conn, cfg)
+    msg = "Sell mode is on and a run has begun."
+    if st["needs_token"]:
+        return msg + " Nothing can go on sale by itself yet: connect Gumroad in the Sell window."
+    if auto:
+        msg += " Finished products that pass every check go on sale without asking you."
+        if st["held"]:
+            msg += f" {len(st['held'])} product(s) still need you to read them first (Review & approve)."
+    elif st["pending"]:
+        msg += f" {st['pending']} product(s) go on sale once you approve them (Review & approve)."
+    return msg
+
+
+def connect_gumroad(conn: sqlite3.Connection, cfg: Config, token: str, adapters: dict | None = None) -> str:
+    """Check the owner's own Gumroad access token with Gumroad, then save it."""
+    from .publishing import gumroad
+    from .publishing import marketplaces as mk
+
+    if not sell.TOKEN_RE.fullmatch(token):
+        raise ActionError("That doesn't look like a Gumroad access token. Copy the whole token and paste it again.")
+    make = (adapters or {}).get("gumroad_client", gumroad.GumroadClient)
+    try:
+        make(token).user()
+    except gumroad.GumroadError as exc:
+        raise ActionError(f"Not saved. {exc}") from None
+    sell.save_gumroad_token(cfg, token)
+    mk.ensure_listings(conn, cfg)
+    sell.requeue_waiting(conn)
+    with conn:
+        conn.execute("UPDATE listings SET state = 'approved', last_error = NULL WHERE marketplace = 'gumroad'"
+                     " AND state = 'waiting_owner' AND approved_at IS NOT NULL AND last_error LIKE '%refused the access token%'")
+        log_event(conn, None, "gumroad_connected", "")
+    return "Gumroad is connected. Approved products now go on sale there by themselves."
+
+
+def pin_action(conn: sqlite3.Connection, a: str, body: dict) -> str:
+    from .marketing import promotions
+
+    if a == "pin_later":
+        with conn:
+            sell.put(conn, "pin_snoozed", _today())
+        return "OK, no more reminders today. 'Today's pin' at the top opens it again."
+    try:
+        pin = int(body.get("pin_id"))
+    except (TypeError, ValueError):
+        raise ActionError("Which pin?") from None
+    if a == "pin_skip":
+        promotions.record(conn, pin, skip=True)
+        return "Skipped. That picture won't be offered again."
+    url = str(body.get("url", "")).strip()
+    if url:
+        promotions.record(conn, pin, url)
+        return "Recorded. The next pin comes tomorrow."
+    promotions.report(conn, pin)
+    return "Noted. The next pin comes tomorrow. (Without its address it isn't counted as a published post.)"
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def todays_pin(conn: sqlite3.Connection, cfg: Config, fetch=None) -> dict:
+    from .marketing import pins
+    from .publishing.marketplaces import fetch_page
+
+    return pins.today(conn, cfg, fetch or (lambda url: fetch_page(url, timeout=6)), sell.get(conn, "pin_snoozed"))
+
+
 def record_link(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str, url: str) -> str:
     """The owner uploaded a product by hand and pastes its link."""
     from .publishing import marketplaces as mk
@@ -392,6 +474,16 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         if control.state(conn) != "running":
             raise ActionError("YieldFlow is paused or stopped. Press Start or Resume first.")
         return _run_now(cfg)
+    if a == "sell_on":
+        return sell_on(conn, cfg, body.get("auto_approve") is True)
+    if a == "sell_off":
+        sell.turn_off(conn)
+        return ("Sell mode is off: no more automatic approvals, and no Bluesky posts unless config.toml says so. "
+                "Products already on sale stay on sale. To stop everything, press Stop.")
+    if a == "connect_gumroad":
+        return connect_gumroad(conn, cfg, str(body.get("token", "")).strip(), adapters)
+    if a in ("pin_done", "pin_skip", "pin_later"):
+        return pin_action(conn, a, body)
     if a in ("approve", "reject"):
         pid = _need_id(body)
         mp = body.get("marketplace") or None
@@ -467,7 +559,7 @@ def _resolve_file(cfg: Config, pid: str, rel: str) -> Path | None:
     if not ID_RE.match(pid):
         return None
     base_name, _, rest = rel.partition("/")
-    base = {"queue": cfg.queue_dir, "work": cfg.work_dir}.get(base_name)
+    base = {"queue": cfg.queue_dir, "work": cfg.work_dir, "promo": cfg.home / "promotions"}.get(base_name)
     if base is None or not rest:
         return None
     root = (base / pid).resolve()
@@ -556,6 +648,8 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
                 if path == "/api/products":
                     with action_lock:
                         return self._json(200, review(conn, cfg))
+                if path == "/api/pin":
+                    return self._json(200, todays_pin(conn, cfg, (adapters or {}).get("fetch")))
                 return self._send(404, b"not found", "text/plain")
             except sqlite3.Error as exc:
                 return self._json(503, {"error": explain(exc)})

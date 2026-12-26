@@ -9,7 +9,7 @@ No paid ads, no scraping, no session-cookie or headless-browser posting.
 |---|---|---|
 | Search engines (SEO) | Each product page on the own store gets a canonical URL, Open Graph and Twitter card tags, and schema.org `Product` JSON-LD with the real price. The store publishes `sitemap.xml` and `robots.txt` (`storefront.py`, `_seo_head`). | Built, tested offline. Test (sandbox) stores tell search engines `Disallow: /` and get no sitemap. |
 | Bluesky | Official AT Protocol XRPC API (`marketing/bluesky.py`): `createSession` with an **app password**, `uploadBlob` for the square promo image, `createRecord` for a post with a link card. | Built, tested against a fake Bluesky server. Not yet run against the real service (needs the owner's account). **Off by default.** |
-| Pinterest | Not built. | Deferred: Trial access pins are visible only to the creator, and Standard access needs a review with a video demo of the OAuth flow. |
+| Pinterest | One prepared pin a day; the owner presses Save (see "Daily pins" below). | Automatic posting deferred: Trial access pins are visible only to the creator, and Standard access needs a review with a video demo of the OAuth flow. |
 | X, Reddit | Not built. | Excluded: X charges per post; Reddit's free API is non-commercial only. |
 
 ## Bluesky rules followed
@@ -75,3 +75,16 @@ YieldFlow never buys advertising. There is no paid-ads code, and the browser eng
 Most channels don't allow YieldFlow to post by itself (Pinterest's API keeps pins private until Standard access is approved; Meta needs app review and removed the Groups API; Reddit's API excludes commercial use). So for every product that can really be bought, YieldFlow prepares one post per suitable channel and the owner posts it by hand: `yieldflow promotions`, then `yieldflow promoted <#> <post address>`. A post counts as published only with its public address. Channel choice, rules and sources: `MARKETING_STATUS.md`.
 
 Every promotional link carries `utm_source` (channel), `utm_medium=social` and `utm_campaign` (product id). Gumroad attributes clicks and sales to UTM links under Analytics → Links and shows referrers ([help article 74](https://gumroad.com/help/article/74-the-analytics-dashboard)). `yieldflow funnel` and `yieldflow phone` show the funnel from YieldFlow's own records and say "unavailable" for what only the platforms can see.
+
+## Daily pins (2026-12-26)
+
+Code: `marketing/pins.py`; window: "Today's pin" in the Control Center, which opens by itself once a day.
+
+- Each product on sale gives several different pictures: the cover, one per section (up to six of its real checklist lines) and "what's inside". A new picture counts as a fresh pin even with the same link; new words on an old picture don't ([Tailwind, a Pinterest partner](https://support.tailwindapp.com/en/articles/13853289-what-does-it-mean-to-post-duplicate-pins-on-pinterest-what-does-pinterest-consider-fresh-content), read 2026-12-26). No picture is offered twice; when all are used, pins resume with the next product.
+- **Open in Pinterest** uses Pinterest's own [Save button link](https://developers.pinterest.com/docs/web-features/buttons/) with picture, link and description filled in. Pinterest has to fetch the picture from a public address, so waiting pins are copied to the own store's `/pins/` folder. A test store still tells every robot to stay out, except Pinterest's for `/pins/`. If the picture isn't online yet, or there is no own store, the window offers save-and-copy steps instead.
+- YieldFlow never signs in to Pinterest or presses Save. "Done" without an address is stored as `reported` and is not counted as a published post; with the pin's address it is `published`, then `verified`.
+- Not yet tried on the real Pinterest site: whether it fetches the picture and keeps the description.
+
+## Sell mode and Bluesky
+
+Sell mode (`sell.py`) counts as the owner's marketing switch, so Bluesky posts run while it is on even if `[marketing] enabled` is false.
