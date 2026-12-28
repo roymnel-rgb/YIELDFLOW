@@ -156,6 +156,27 @@ class Discovery:
         return f"People with the link can buy it. {where} doesn't show it to shoppers yet. Still needed: {step[0].lower() + step[1:] if step[1:2].islower() else step}."
 
 
+def next_steps(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
+    """What the owner can do now to be found by more shoppers, once the sales
+    are there. Empty until a marketplace's own threshold is really reached."""
+    from . import distribution
+
+    d, out = Discovery(conn, cfg), []
+    live = {mp: [pid for m, pid in sorted(d.live) if m == mp] for mp in ("payhip", "gumroad")}
+    if live["payhip"] and d.payhip_sales >= PAYHIP_SALES and distribution.is_enabled(conn, cfg, "payhip"):
+        todo = [pid for pid in live["payhip"] if ("payhip", pid, "listed") not in d.facts]
+        if todo:
+            out.append({"what": f"Payhip's marketplace is open to you now: submit {len(todo)} product(s) once",
+                        "detail": f"Your Payhip store has {_usd(d.payhip_sales)} of sales. On Payhip, open each product's Category & Tags tab and submit it. "
+                                  "Then tick it off in the Marketplaces tab."})
+    if d.gumroad_balance >= GUMROAD_BALANCE and distribution.is_enabled(conn, cfg, "gumroad"):
+        todo = [pid for pid in live["gumroad"] if d.sold.get(("gumroad", pid)) and ("gumroad", pid, "ratings_on") not in d.facts]
+        if todo:
+            out.append({"what": f"Gumroad's Discover needs ratings switched on for {len(todo)} product(s)",
+                        "detail": "On Gumroad, open each product's Share tab and switch ratings on. Then tick it off in the Marketplaces tab."})
+    return out
+
+
 HEADLINES = {
     "kdp": "In Amazon search from the day a book goes live. No sales needed first.",
     "google_books": "In Google Play and Google Books search once a book is live. No sales needed first.",

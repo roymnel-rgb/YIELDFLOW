@@ -10,7 +10,6 @@ local Ollama, free official APIs and the owner's own accounts.
 """
 from __future__ import annotations
 
-import dataclasses
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -44,6 +43,21 @@ PERIODIC = [
     ops.Periodic("improve", every_s=24 * 3600, priority=80),        # after the day's sales are in
     ops.Periodic("dashboards", every_s=60, priority=90),
 ]
+
+
+def wanted(cfg: Config) -> list[ops.Periodic]:
+    """The jobs these settings have work for. Social media is optional and
+    off by default, so its jobs aren't even queued then."""
+    off = set()
+    if not cfg.research_enabled:
+        off.add("research")
+    if not cfg.marketing_enabled:
+        off.add("marketing")
+    if not cfg.metricool_enabled:
+        off.add("metricool_export")
+    if not (cfg.marketing_manual_promotions or cfg.marketing_daily_pin):
+        off.add("promotions")
+    return [p for p in PERIODIC if p.kind not in off]
 
 
 def h_research(conn, ctx: Ctx, payload):
@@ -120,12 +134,13 @@ def h_gumroad_sales(conn, ctx: Ctx, payload):
 
 
 def h_marketing(conn, ctx: Ctx, payload):
-    # Two owner switches: [marketing] enabled in config.toml, or Sell mode.
-    if not ctx.cfg.marketing_enabled and not sell.is_on(conn):
-        return "skipped: marketing is off"
+    """One Bluesky post a day, only if the owner set [marketing] enabled = true.
+    The business doesn't depend on it, so no other switch turns it on."""
+    if not ctx.cfg.marketing_enabled:
+        return "skipped: social posts are off"
     from . import marketing
 
-    return marketing.run_marketing(conn, dataclasses.replace(ctx.cfg, marketing_enabled=True), client=ctx.extra.get("bluesky"))
+    return marketing.run_marketing(conn, ctx.cfg, client=ctx.extra.get("bluesky"))
 
 
 def h_metricool(conn, ctx: Ctx, payload):
@@ -135,13 +150,17 @@ def h_metricool(conn, ctx: Ctx, payload):
 
 
 def h_promotions(conn, ctx: Ctx, payload):
-    """Prepare hand-posting sheets for live products and check recorded post
-    URLs. Writes files only; never posts anything."""
+    """Prepare posts for the owner to put up by hand, and check the ones he
+    recorded. Off unless he asked for it ([marketing] manual_promotions,
+    daily_pin). Writes files only; never posts anything."""
+    if not (ctx.cfg.marketing_manual_promotions or ctx.cfg.marketing_daily_pin):
+        return "skipped: hand-posted promotions are off"
     from .marketing import pins, promotions
 
-    out = promotions.prepare(conn, ctx.cfg, log=ctx.log)
-    pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before he opens the Control Center
-    out["next_pin"] = pin["id"] if pin else None
+    out = promotions.prepare(conn, ctx.cfg, log=ctx.log) if ctx.cfg.marketing_manual_promotions else {}
+    if ctx.cfg.marketing_daily_pin:
+        pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before he opens the Control Center
+        out["next_pin"] = pin["id"] if pin else None
     out["verify"] = promotions.verify(conn, fetch=ctx.extra.get("fetch"))
     return out
 
@@ -197,11 +216,9 @@ def run(conn: sqlite3.Connection, ctx: Ctx, max_jobs: int = 100) -> dict:
     from .research import market
 
     market.sync(conn)             # what similar products cost, for prices and research
-    if not ctx.cfg.research_enabled:
-        periodic = [p for p in PERIODIC if p.kind != "research"]
-    else:
-        periodic = PERIODIC
-    queued = ops.schedule(conn, periodic)
+    for r in conn.execute("SELECT id FROM jobs WHERE kind = 'publish' AND state = 'waiting_owner'").fetchall():
+        ops.retry(conn, r["id"])  # left by an older version; now a marketplace that needs the owner doesn't hold this job up
+    queued = ops.schedule(conn, wanted(ctx.cfg))
     summary = ops.run_worker(conn, ctx, HANDLERS, ctx.stop, max_jobs=max_jobs, log=ctx.log)
     summary.update({"state": control.state(conn), "recovered": recovered, "queued": queued})
     if summary["failed"]:

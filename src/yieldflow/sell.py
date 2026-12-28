@@ -1,10 +1,11 @@
 """Sell mode: the one switch behind the Control Center's "Sell!" button.
 
 Turning it on starts YieldFlow and lets it do every step it is allowed to do
-by itself: make products, list approved ones on Gumroad through the official
-API, post them on Bluesky once a day and copy the sales back. The switch lives
-in the database (table ``settings``), so the 30-minute background runs follow
-it without the window being open.
+by itself: make products, put approved ones on sale on Gumroad through the
+official API, get the Amazon books ready to upload and copy the sales back.
+The switch lives in the database (table ``settings``), so the 30-minute
+background runs follow it without the window being open. It has nothing to do
+with social media: posts have their own switch, ``[marketing] enabled``.
 
 A second switch, off unless the owner ticks it, approves finished products
 for him. It is deliberately narrow:
@@ -170,7 +171,7 @@ def auto_approve(conn: sqlite3.Connection, cfg: Config) -> list[str]:
 
 def status(conn: sqlite3.Connection, cfg: Config, timer: str | None = None) -> dict:
     """What Sell mode can and can't do right now, from recorded facts only."""
-    from .publishing import gumroad
+    from .publishing import distribution, gumroad
 
     connected = bool(gumroad.token(cfg))
     n = lambda sql, *a: conn.execute(sql, a).fetchone()["n"]  # noqa: E731
@@ -181,21 +182,27 @@ def status(conn: sqlite3.Connection, cfg: Config, timer: str | None = None) -> d
                 " AND last_error LIKE '%refused the access token%'")
     pending = _pending(conn, ["gumroad"])
     held = [{"id": r["id"], "title": _title(r), "reason": why} for r in pending if (why := hold_reason(conn, r))]
-    bs = cfg.secrets.get("bluesky", {})
-    bluesky = bool(bs.get("handle") and bs.get("app_password"))
-    posts = n("SELECT COUNT(*) n FROM marketing_posts WHERE platform = 'bluesky'")
     checks = [
         {"name": "Gumroad", "ok": connected and not refused,
          "text": ("Gumroad refused the access token. Paste a new one below." if refused else
                   "Connected. Approved products go on sale there by themselves." if connected else
                   "Not connected yet. Nothing can go on sale by itself until you paste your access token below.")},
-        {"name": "Bluesky", "ok": bluesky,
-         "text": (f"Connected. One post a day about a product that is on sale ({posts} posted so far)." if bluesky else
-                  "Not connected (optional). See SETUP_CHECKLIST.md.")},
         {"name": "Runs by itself", "ok": bool(timer),
          "text": ("Yes, every 30 minutes while the laptop is on." if timer else
                   "The background timer isn't active. Run deploy/install-laptop.sh once.")},
     ]
+    if distribution.is_enabled(conn, cfg, "kdp"):
+        ready = n("SELECT COUNT(*) n FROM listings WHERE marketplace = 'kdp' AND state = 'waiting_owner' AND needs = 'upload'")
+        checks.append({"name": "Amazon", "ok": not ready,
+                       "text": (f"{ready} book(s) ready for you to upload, about 10 minutes each (Marketplaces tab)." if ready else
+                                "Nothing for you to upload right now. Books you approve appear in the Marketplaces tab.")})
+    if cfg.marketing_enabled:
+        bs = cfg.secrets.get("bluesky", {})
+        posts = n("SELECT COUNT(*) n FROM marketing_posts WHERE platform = 'bluesky'")
+        bluesky = bool(bs.get("handle") and bs.get("app_password"))
+        checks.append({"name": "Bluesky", "ok": bluesky,
+                       "text": (f"Connected. One post a day about a product that is on sale ({posts} posted so far)." if bluesky else
+                                "You switched daily posts on in config.toml, but Bluesky isn't connected. See SETUP_CHECKLIST.md.")})
     if payout:
         checks.insert(1, {"name": "Gumroad payout", "ok": False,
                           "text": "Gumroad won't publish until you add how it should pay you: Gumroad → Settings → Payments."})

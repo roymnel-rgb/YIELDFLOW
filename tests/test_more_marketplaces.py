@@ -312,7 +312,7 @@ def test_gumroad_sales_are_copied_without_buyer_details(cfg, conn):
     rep = store.report(conn, "live")
     assert rep["count"] == 2
     usd = rep["currencies"]["USD"]
-    assert (usd["gross"], usd["fees"], usd["refunded"], usd["net"]) == (798, 180, 399, 309)
+    assert (usd["gross"], usd["fees"], usd["refunded"], usd["net"]) == (798, 90, 399, 309)     # Gumroad gives its fee back on a refund
     assert "net 3.09" in store.format_report(rep)
 
 

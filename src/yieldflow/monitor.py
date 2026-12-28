@@ -30,9 +30,9 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import sell, store
+from . import store
 from .config import Config
-from .publishing import distribution
+from .publishing import distribution, eligibility
 
 JOB_TEXT = {
     "research": "Checking market demand",
@@ -72,6 +72,7 @@ ERROR_KINDS = {"error", "job_error", "research_error", "store_sync_failed", "dep
                "brief_rejected", "store:error", "pass_with_errors", "llm_unavailable"}
 ATTENTION_KINDS = {"owner_needed"}
 RECENT_FINISHED = timedelta(hours=2)
+CENTER = "yieldflow center (Marketplaces tab)"
 
 
 # --------------------------------------------------------------------- data
@@ -142,15 +143,6 @@ def _titles(conn: sqlite3.Connection) -> dict[str, str]:
         for r in conn.execute("SELECT id, title FROM opportunities"):
             titles.setdefault(r["id"], r["title"])
     return titles
-
-
-def _listing_rows(conn: sqlite3.Connection, tail: str = "") -> list[sqlite3.Row]:
-    """Listings, also from a database an older version made (no ``needs`` column yet)."""
-    have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
-    needs = "needs" if "needs" in have else "NULL AS needs"
-    if "needs" not in have and "needs" in tail:
-        return []
-    return conn.execute(f"SELECT product_id, marketplace, state, url, last_error, approved_at, updated_at, {needs} FROM listings{tail}").fetchall()
 
 
 def describe_event(kind: str, message: str | None, title: str | None) -> tuple[str, str]:
@@ -274,9 +266,9 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
 
     # Products and their journey
     listings: dict[str, list] = {}
-    for r in _listing_rows(conn):
+    for r in conn.execute("SELECT * FROM listings"):
         listings.setdefault(r["product_id"], []).append(r)
-    products = []
+    products, one_line = [], set()
     for r in conn.execute("SELECT id, stage, price, last_error, qa_report_json, updated_at FROM products ORDER BY updated_at DESC LIMIT 12"):
         step = STAGE_STEP.get(r["stage"], 0)
         mine = listings.get(r["id"], [])
@@ -293,8 +285,11 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
             problem = "failed the quality check" + (f" ({_qa_reasons(r['qa_report_json'])})" if _qa_reasons(r["qa_report_json"]) else "")
         elif r["stage"] == "failed":
             problem = "stopped after repeated errors" + (f": {r['last_error'][:160]}" if r["last_error"] else "")
-        elif any(x["state"] == "failed" or (x["state"] == "waiting_owner" and x["needs"] != "upload") for x in mine):
+        elif any(x["state"] == "failed" or (x["state"] == "waiting_owner" and x["needs"] not in ("upload", "sign_in")) for x in mine):
             problem = "upload needs you"
+        elif places := [distribution.NAMES.get(x["marketplace"], x["marketplace"]) for x in mine if x["state"] == "waiting_owner" and x["needs"] == "sign_in"]:
+            problem = "waiting for you to connect " + " and ".join(places)
+            one_line.add(r["id"])       # listed once per marketplace under "needs you", not once per product
         command = None
         if problem:
             command = f"yieldflow show {r['id']}"
@@ -330,7 +325,8 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
 
     # Uploads
     uploads = []
-    for r in _listing_rows(conn, " WHERE state != 'pending_approval' AND COALESCE(last_error, '') != 'not selected' ORDER BY updated_at DESC LIMIT 8"):
+    for r in conn.execute("SELECT * FROM listings WHERE state != 'pending_approval' AND COALESCE(last_error, '') != ?"
+                          " ORDER BY updated_at DESC LIMIT 8", (distribution.NOT_SELECTED,)):
         uploads.append({"title": titles.get(r["product_id"], r["product_id"]),
                         "where": distribution.NAMES.get(r["marketplace"], r["marketplace"]), "status": distribution.short(r),
                         "url": r["url"] if r["url"] and r["url"].startswith("https://") else None,
@@ -354,25 +350,27 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
                           ((now - timedelta(days=2)).isoformat(timespec="seconds"),)):
         needs.append({"what": JOB_TEXT.get(r["kind"], r["kind"]) + " failed", "detail": (r["last_error"] or "")[:200],
                       "command": f"yieldflow jobs retry {r['id']}"})
-    pending = [p for p in products if p["command"] and p["command"].startswith("yieldflow approve")]
-    # In Sell mode the by-hand sites (Payhip, Ko-fi) are optional extras, so they don't nag.
-    by_hand = " AND marketplace IN ('gumroad', 'store')" if sell.is_on(conn) else ""
-    n_pending = conn.execute(
-        f"SELECT COUNT(DISTINCT product_id) n FROM listings WHERE state = 'pending_approval'{by_hand}").fetchone()["n"]
-    if n_pending:
-        needs.append({"what": f"{n_pending} product(s) waiting for your approval before anything is published",
-                      "detail": ", ".join(p["title"] for p in pending[:3]), "command": "yieldflow listings"})
+    undecided = distribution.undecided(conn, cfg)
+    if undecided:
+        needs.append({"what": f"{len(undecided)} product(s) waiting for your approval before anything is published",
+                      "detail": ", ".join(titles.get(i, i) for i in undecided[:3]), "command": "yieldflow listings"})
     for p in products:
-        if p["problem"]:
+        if p["problem"] and p["id"] not in one_line:
             needs.append({"what": p["title"], "detail": p["now"], "command": p["command"]})
-    by_place: dict[str, list[str]] = {}
-    for r in _listing_rows(conn, " WHERE state = 'waiting_owner' AND needs = 'upload' ORDER BY approved_at, product_id"):
+    waiting: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for r in conn.execute("SELECT * FROM listings WHERE state = 'waiting_owner' AND needs IN ('upload', 'sign_in') ORDER BY approved_at, product_id"):
         if distribution.is_enabled(conn, cfg, r["marketplace"]):
-            by_place.setdefault(r["marketplace"], []).append(titles.get(r["product_id"], r["product_id"]))
-    for mp, names in by_place.items():
-        needs.append({"what": f"{len(names)} product(s) ready for you to upload on {distribution.NAMES[mp]} "
-                              f"({distribution.BY_HAND.get(mp, ('a few minutes',))[0]} each)",
-                      "detail": ", ".join(names[:3]), "command": "yieldflow center (Marketplaces tab)"})
+            waiting.setdefault((r["marketplace"], r["needs"]), []).append(r)
+    for (mp, what), rows in waiting.items():
+        name = distribution.NAMES.get(mp, mp)
+        if what == "sign_in":
+            needs.append({"what": f"{name} needs you once: {len(rows)} product(s) wait for it", "detail": (rows[0]["last_error"] or "")[:200],
+                          "command": CENTER})
+        else:
+            needs.append({"what": f"{len(rows)} product(s) ready for you to upload on {name} "
+                                  f"({distribution.BY_HAND.get(mp, ('a few minutes',))[0]} each)",
+                          "detail": ", ".join(titles.get(r["product_id"], r["product_id"]) for r in rows[:3]), "command": CENTER})
+    needs += [{**step, "command": CENTER} for step in eligibility.next_steps(conn, cfg)]
 
     # Activity feed
     activity = []
@@ -393,7 +391,7 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
         "progress": bars,
         "products": products, "product_counts": stage_counts, "journey": JOURNEY,
         "research": research, "uploads": uploads, "sales": sales,
-        "needs_you": needs, "activity": activity, "errors_24h": errors_24h,
+        "needs_you": needs, "undecided": len(undecided), "activity": activity, "errors_24h": errors_24h,
     }
 
 

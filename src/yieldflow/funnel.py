@@ -11,9 +11,10 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+from . import finance
 from .config import Config
 from .marketing import links, promotions
-from .store import EARNING
+from .publishing import eligibility
 
 UNAVAILABLE = {
     "impressions": "no connected channel reports impressions to YieldFlow (Bluesky and manual posts don't)",
@@ -24,22 +25,14 @@ UNAVAILABLE = {
 }
 
 
-def _all_sales(conn: sqlite3.Connection) -> list[dict]:
-    rows = [dict(r) for r in conn.execute(
-        "SELECT 'paypal' AS channel, product_id, gross_cents, currency, fee_cents, refunded_cents, status, created_at"
-        " FROM sales WHERE env = 'live'")]
-    rows += [dict(r) for r in conn.execute(
-        "SELECT channel, product_id, gross_cents, currency, fee_cents, refunded_cents, status, created_at"
-        " FROM marketplace_sales WHERE env = 'live'")]
-    return rows
-
-
 def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
 def revenue(conn: sqlite3.Connection, today: datetime | None = None) -> dict:
-    """Net revenue (gross − platform fees − refunds) per window, per currency, real sales only."""
+    """Net revenue per window and currency, from the one sales ledger
+    (finance.py). Real sales only. It is revenue after marketplace fees and
+    refunds, not profit."""
     now = (today or datetime.now().astimezone())
     start_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     windows = {
@@ -51,26 +44,26 @@ def revenue(conn: sqlite3.Connection, today: datetime | None = None) -> dict:
     out = {k: {} for k in windows}
     per_product: dict[str, dict] = {}
     totals = {"sales": 0, "refunds": 0, "gross": {}, "fees": {}, "fees_unknown": 0, "refunded": {}, "net": {}}
-    for s in _all_sales(conn):
-        ccy = s["currency"]
-        net = s["gross_cents"] - (s["fee_cents"] or 0) - s["refunded_cents"] if s["status"] in EARNING else 0
-        when = _parse(s["created_at"])
+    for s in finance.ledger(conn, "live"):
+        if s["status"] in finance.NOT_COUNTED:
+            continue
+        ccy, net, when = s["currency"], s["net"], _parse(s["at"])
         for k, since in windows.items():
+            if k in ("today", "this_week") and s["marketplace"] == "kdp":
+                continue   # Amazon's report gives a month, not a day
             if since is None or when >= since:
                 out[k][ccy] = out[k].get(ccy, 0) + net
         totals["sales"] += 1
         if s["status"] in ("refunded", "reversed"):
             totals["refunds"] += 1
-        for key, val in (("gross", s["gross_cents"]), ("refunded", s["refunded_cents"]), ("net", net)):
+        for key, val in (("gross", s["gross"]), ("refunded", s["refunded"]), ("net", net), ("fees", s["kept_fee"])):
             totals[key][ccy] = totals[key].get(ccy, 0) + val
-        if s["fee_cents"] is None:
+        if s["fee"] is None and s["royalty"] is None:
             totals["fees_unknown"] += 1
-        else:
-            totals["fees"][ccy] = totals["fees"].get(ccy, 0) + s["fee_cents"]
         p = per_product.setdefault(s["product_id"] or "(unknown)", {"sales": 0, "net": {}, "channels": set()})
-        p["sales"] += 1
+        p["sales"] += s["units"]
         p["net"][ccy] = p["net"].get(ccy, 0) + net
-        p["channels"].add(s["channel"])
+        p["channels"].add(s["marketplace"])
     best = sorted(per_product.items(), key=lambda kv: (-sum(kv[1]["net"].values()), -kv[1]["sales"]))
     return {"windows": out, "totals": totals,
             "best_products": [{"product": k, "sales": v["sales"], "net": v["net"], "channels": sorted(v["channels"])} for k, v in best[:5]]}
@@ -82,9 +75,10 @@ def snapshot(conn: sqlite3.Connection, cfg: Config) -> dict:
     products = [r["id"] for r in conn.execute("SELECT id FROM products")]
     live = {pid: links.live_links(conn, cfg, pid) for pid in products}
     pending = conn.execute(
-        "SELECT product_id, marketplace, state, last_error FROM listings WHERE state IN"
+        "SELECT product_id, marketplace, state, needs, last_error FROM listings WHERE state IN"
         " ('pending_approval', 'approved', 'waiting_owner', 'failed') ORDER BY product_id, marketplace").fetchall()
     rev = revenue(conn)
+    found = eligibility.Discovery(conn, cfg)
     bluesky_posts = count("SELECT COUNT(*) FROM marketing_posts WHERE uri IS NOT NULL")
     f = {
         "products_created": len(products),
@@ -92,6 +86,7 @@ def snapshot(conn: sqlite3.Connection, cfg: Config) -> dict:
         "products_approved": count("SELECT COUNT(DISTINCT product_id) FROM listings WHERE state IN ('approved', 'published', 'verified')"),
         "products_live": sum(1 for v in live.values() if v),
         "live_listings": sum(len(v) for v in live.values()),
+        "products_findable": len({pid for mp, pid in found.live if found.open_for(mp, pid)}),
         "sandbox_only_listings": count("SELECT COUNT(*) FROM listings WHERE marketplace = 'store' AND state IN ('published', 'verified')")
         if cfg.paypal_env != "live" else 0,
         "pending_listings": len(pending),
@@ -125,6 +120,7 @@ LABELS = [
     ("products_approved", "Approved by you"),
     ("products_live", "Buyable for real money"),
     ("live_listings", "Live listings"),
+    ("products_findable", "Shown in a marketplace's own search"),
     ("sandbox_only_listings", "On the test (sandbox) store only"),
     ("pending_listings", "Listings waiting"),
     ("promotions_prepared", "Posts prepared, not yet posted"),
@@ -172,19 +168,22 @@ def actions(conn: sqlite3.Connection, cfg: Config, snap: dict) -> dict:
         blockers.append("Nothing can be bought for real money yet: no live listing on Gumroad or Payhip, "
                         + ("and your own store is in test mode." if cfg.paypal_env != "live" else "and nothing is on your live store."))
     if not gumroad.token(cfg):
-        todo.append("Gumroad: add a payout method (gumroad.com/settings/payments) and put an access token in secrets.toml "
-                    "(SETUP_CHECKLIST.md, 'Sell on Gumroad').")
+        todo.append("Gumroad: paste your access token once (Control Center, Marketplaces tab), so YieldFlow can publish there by itself.")
     waiting = [p for p in snap["pending"] if p["state"] == "pending_approval"]
     if waiting:
         todo.append(f"{len(waiting)} listing(s) wait for your approval (Control Center → Review & approve).")
-    stuck = [p for p in snap["pending"] if p["state"] in ("waiting_owner", "failed")]
+    uploads = [p for p in snap["pending"] if p["state"] == "waiting_owner" and p["needs"] == "upload"]
+    if uploads:
+        todo.append(f"{len(uploads)} listing(s) are ready for you to upload (Control Center, Marketplaces tab).")
+    stuck = [p for p in snap["pending"] if p["state"] == "failed" or (p["state"] == "waiting_owner" and p["needs"] != "upload")]
     for p in stuck[:5]:
         blockers.append(f"{p['product_id']} on {p['marketplace']}: {p['state'].replace('_', ' ')}"
                         + (f" ({p['last_error'][:140]})" if p.get("last_error") else ""))
-    if f["promotions_prepared"]:
+    if f["promotions_prepared"] and cfg.marketing_manual_promotions:
         todo.append(f"{f['promotions_prepared']} post(s) are ready for you to publish by hand (yieldflow promotions).")
-    if f["products_live"] and not f["promotions_published"]:
-        blockers.append("Live products have no published promotion, so almost nobody will see them.")
+    if f["products_live"] and not f["products_findable"]:
+        blockers.append("Shoppers can't find your products by searching a marketplace yet; only people with the link can. "
+                        "The quickest way in is an Amazon paperback, which is in Amazon's search from its first day.")
     if not cfg.marketing_enabled and cfg.secrets.get("bluesky", {}).get("app_password") and f["products_live"]:
         todo.append("Bluesky is connected but switched off: set enabled = true under [marketing] in config.toml.")
     since = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(timespec="seconds")

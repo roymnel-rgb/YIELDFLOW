@@ -31,6 +31,7 @@ from importlib import resources
 from .. import control, improve, progress
 from ..config import Config
 from ..db import log_event, now
+from ..publishing import distribution
 from . import market, sources
 from .evaluate import RANK, RESTRICTED_RE, RISKY_CATEGORY_RE, evaluate
 from .http import Http, PoliteHttp, SourceError
@@ -258,13 +259,6 @@ def _toml(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def waiting_for_approval(conn: sqlite3.Connection) -> int:
-    """Finished products the owner has said nothing about yet."""
-    return conn.execute(
-        "SELECT COUNT(*) n FROM products p WHERE p.stage = 'awaiting_publish' AND NOT EXISTS"
-        " (SELECT 1 FROM listings l WHERE l.product_id = p.id AND l.state != 'pending_approval')").fetchone()["n"]
-
-
 def start(conn: sqlite3.Connection, cfg: Config, oid: str) -> bool:
     """Write the production brief for one opportunity. False if it was already made."""
     r = conn.execute("SELECT * FROM opportunities WHERE id = ?", (oid,)).fetchone()
@@ -308,7 +302,7 @@ def advance(conn: sqlite3.Connection, cfg: Config) -> list[str]:
     """Send the best qualified opportunities to production, up to the weekly cap."""
     if not cfg.auto_advance:
         return []
-    if (n := waiting_for_approval(conn)) >= cfg.max_waiting_approval:
+    if (n := len(distribution.undecided(conn, cfg))) >= cfg.max_waiting_approval:
         with conn:
             log_event(conn, None, "research_waiting", f"{n} finished products wait for your approval, so no new ones are started")
         return []

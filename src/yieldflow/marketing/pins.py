@@ -1,5 +1,8 @@
 """Daily Pinterest pins, made so posting one takes the owner a few clicks.
 
+Off unless the owner sets ``[marketing] daily_pin = true``: since 2026-12-28
+he doesn't want to post anything by hand, and nothing depends on it.
+
 Pinterest's API keeps pins private until an app has Standard access, so a
 person posts them. YieldFlow does the rest: one fresh pin is always waiting,
 and the Control Center shows it when it opens.
@@ -139,7 +142,7 @@ def public_name(row: sqlite3.Row) -> str:
 
 def site_images(conn: sqlite3.Connection, cfg: Config) -> list[tuple[str, Path]]:
     """Pictures the website should carry: waiting pins and recently used ones."""
-    if not cfg.store_url:
+    if not cfg.store_url or not cfg.marketing_daily_pin:
         return []
     promotions.ensure_schema(conn)
     since = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds")
@@ -166,6 +169,8 @@ def save_link(cfg: Config, row: sqlite3.Row, fetch) -> str | None:
 def today(conn: sqlite3.Connection, cfg: Config, fetch, snoozed: str | None = None, day: date | None = None) -> dict:
     """Everything the Control Center's pin window shows."""
     day = day or datetime.now().astimezone().date()
+    if not cfg.marketing_daily_pin:
+        return {"day": day.isoformat(), "posted_today": False, "pin": None, "due": False, "off": True, "why": "Daily pins are switched off."}
     row = ensure_next(conn, cfg)
     done = posted_on(conn, day)
     out = {"day": day.isoformat(), "posted_today": done, "pin": None,

@@ -112,12 +112,7 @@ def connected(cfg: Config, mp: str) -> bool:
 
 def switch(conn: sqlite3.Connection, mp: str) -> bool | None:
     """The owner's switch in the Control Center, or None if he never touched it."""
-    try:
-        row = conn.execute("SELECT enabled FROM marketplace_settings WHERE marketplace = ?", (mp,)).fetchone()
-    except sqlite3.OperationalError as exc:
-        if "no such table" in str(exc):      # read-only monitor on a database from an older version
-            return None
-        raise
+    row = conn.execute("SELECT enabled FROM marketplace_settings WHERE marketplace = ?", (mp,)).fetchone()
     return bool(row["enabled"]) if row else None
 
 
@@ -153,6 +148,15 @@ def set_enabled(conn: sqlite3.Connection, cfg: Config, mp: str, on: bool) -> str
     if not on:
         return f"{NAMES[mp]} is off. YieldFlow leaves it alone; anything already on sale there stays on sale."
     return f"{NAMES[mp]} is on." + ("" if connected(cfg, mp) else " " + CONNECT[mp])
+
+
+def undecided(conn: sqlite3.Connection, cfg: Config) -> list[str]:
+    """Finished products the owner hasn't said yes or no to anywhere yet,
+    oldest first. A yes for the test store doesn't count: nobody can buy there."""
+    return [r["id"] for r in conn.execute(
+        "SELECT id FROM products p WHERE stage = 'awaiting_publish' AND NOT EXISTS (SELECT 1 FROM listings l WHERE l.product_id = p.id"
+        " AND l.state != 'pending_approval' AND (l.marketplace != 'store' OR ?)) ORDER BY created_at, id",
+        (1 if cfg.paypal_env == "live" else 0,))]
 
 
 # -------------------------------------------------------------- speed limits

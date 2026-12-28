@@ -33,6 +33,12 @@ def gcfg(cfg):
 
 
 @pytest.fixture
+def pcfg(cfg):
+    """The owner asked for the daily pin (off by default)."""
+    return dataclasses.replace(cfg, marketing_daily_pin=True)
+
+
+@pytest.fixture
 def quiet(monkeypatch):
     runs = []
     monkeypatch.setattr(control, "systemctl", lambda *a: False)
@@ -123,14 +129,17 @@ def test_turning_sell_off_forgets_auto_approve(gcfg, conn, quiet):
     assert not sell.auto_on(conn)
 
 
-def test_sell_mode_is_the_bluesky_switch(gcfg, conn, monkeypatch):
+def test_social_posts_have_their_own_switch_and_nothing_depends_on_them(gcfg, conn, monkeypatch):
     seen = []
     monkeypatch.setattr("yieldflow.marketing.run_marketing", lambda conn, cfg, client=None: seen.append(cfg.marketing_enabled))
-    ctx = autopilot.Ctx(gcfg, None)
-    assert "off" in autopilot.h_marketing(conn, ctx, {}) and seen == []
-    sell.turn_on(conn, False)
-    autopilot.h_marketing(conn, ctx, {})
-    assert seen == [True] and gcfg.marketing_enabled is False
+    sell.turn_on(conn, True)
+    assert "off" in autopilot.h_marketing(conn, autopilot.Ctx(gcfg, None), {}) and seen == [], "Sell mode doesn't post"
+    assert not {"marketing", "promotions", "metricool_export"} & {p.kind for p in autopilot.wanted(gcfg)}, "not even queued"
+    assert not any(c["name"] == "Bluesky" for c in sell.status(conn, gcfg)["checks"]), "and not mentioned"
+    on = dataclasses.replace(gcfg, marketing_enabled=True)
+    autopilot.h_marketing(conn, autopilot.Ctx(on, None), {})
+    assert seen == [True] and "marketing" in {p.kind for p in autopilot.wanted(on)}
+    assert any(c["name"] == "Bluesky" and not c["ok"] for c in sell.status(conn, on)["checks"])
 
 
 def test_status_reports_missing_gumroad_and_payout(cfg, gcfg, conn):
@@ -194,14 +203,26 @@ def test_token_is_added_to_a_file_without_gumroad_and_odd_files_are_left_alone(c
 NOT_FOUND = lambda url: (404, "")  # noqa: E731
 
 
-def test_no_pin_until_something_is_really_on_sale(cfg, conn):
+def test_pins_are_off_unless_the_owner_asks_for_them(cfg, conn):
+    pid = _product(cfg, conn)
+    _go_live(conn, pid)
+    out = cc.todays_pin(conn, cfg, NOT_FOUND)
+    assert out["off"] and out["pin"] is None and not out["due"]
+    assert "off" in autopilot.h_promotions(conn, autopilot.Ctx(cfg, None), {})
+    promotions.ensure_schema(conn)
+    assert conn.execute("SELECT COUNT(*) FROM promotions").fetchone()[0] == 0, "nothing is prepared behind his back"
+
+
+def test_no_pin_until_something_is_really_on_sale(pcfg, conn):
+    cfg = pcfg
     pid = _product(cfg, conn)
     _go_live(conn, pid, "store", "https://fixture.pages.dev/p/x.html")  # sandbox store: not a real sale
     out = pins.today(conn, cfg, NOT_FOUND)
     assert out["pin"] is None and not out["due"] and "on sale" in out["why"]
 
 
-def test_one_fresh_pin_a_day_from_real_content_until_they_run_out(cfg, conn, quiet):
+def test_one_fresh_pin_a_day_from_real_content_until_they_run_out(pcfg, conn, quiet):
+    cfg = pcfg
     pid = _product(cfg, conn)
     _go_live(conn, pid)
     content = json.loads(conn.execute("SELECT content_json FROM products").fetchone()[0])
@@ -248,7 +269,8 @@ def test_products_take_turns(cfg, conn):
     assert conn_ids[0] != conn_ids[1] and conn_ids[:2] == conn_ids[2:]
 
 
-def test_not_today_lasts_one_day_and_skip_offers_another(cfg, conn, quiet):
+def test_not_today_lasts_one_day_and_skip_offers_another(pcfg, conn, quiet):
+    cfg = pcfg
     pid = _product(cfg, conn)
     _go_live(conn, pid)
     first = cc.todays_pin(conn, cfg, NOT_FOUND)
@@ -261,7 +283,8 @@ def test_not_today_lasts_one_day_and_skip_offers_another(cfg, conn, quiet):
     assert cc.todays_pin(conn, cfg, NOT_FOUND)["pin"]["id"] != first["pin"]["id"]
 
 
-def test_only_a_real_address_counts_as_published(cfg, conn, quiet):
+def test_only_a_real_address_counts_as_published(pcfg, conn, quiet):
+    cfg = pcfg
     pid = _product(cfg, conn)
     _go_live(conn, pid)
     pin = cc.todays_pin(conn, cfg, NOT_FOUND)["pin"]["id"]
@@ -275,8 +298,8 @@ def test_only_a_real_address_counts_as_published(cfg, conn, quiet):
     assert conn.execute("SELECT state FROM promotions").fetchone()["state"] == "published"
 
 
-def test_pin_picture_goes_on_the_site_and_fills_in_pinterests_save_page(cfg, conn):
-    cfg = dataclasses.replace(cfg, pages_project="fixture", secrets={"paypal": {"sandbox_client_id": "TEST"}})
+def test_pin_picture_goes_on_the_site_and_fills_in_pinterests_save_page(pcfg, conn):
+    cfg = dataclasses.replace(pcfg, pages_project="fixture", secrets={"paypal": {"sandbox_client_id": "TEST"}})
     pid = _product(cfg, conn)
     _go_live(conn, pid)
     pin = pins.ensure_next(conn, cfg)
