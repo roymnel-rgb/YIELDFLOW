@@ -133,7 +133,7 @@ def test_what_a_marketplace_is_told_is_stored_versioned_and_logged(ready):
         catalogue.details(conn, cfg, "ghost", "gumroad")
 
 
-def test_the_owners_own_wording_wins_until_he_takes_it_back(ready):
+def test_the_owners_own_wording_wins_until_they_take_it_back(ready):
     cfg, conn, pid = ready
     auto = catalogue.details(conn, cfg, pid, "gumroad")
     assert catalogue.set_override(conn, cfg, pid, "gumroad", "title", "Roy's Moving Checklist")["title"] == "Roy's Moving Checklist"

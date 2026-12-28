@@ -381,7 +381,7 @@ def units_by_listing(conn: sqlite3.Connection) -> dict[tuple[str, str], int]:
 
 
 def add_cost(conn: sqlite3.Connection, amount: float, currency: str, note: str, product_id: str | None = None) -> None:
-    """A cost the owner paid himself (for example a proof copy)."""
+    """A cost the owner paid personally (for example a proof copy)."""
     from .db import now
 
     if not amount > 0:

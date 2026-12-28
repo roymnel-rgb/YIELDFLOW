@@ -81,8 +81,8 @@ def h_publish(conn, ctx: Ctx, payload):
     """Publish what is approved, then bring live listings up to date.
 
     A marketplace that needs the owner (a sign-in, say) marks its own listings
-    as waiting for him. It doesn't hold up this job, so the others carry on,
-    and it is tried again by itself once he has dealt with it."""
+    as waiting for the owner. It doesn't hold up this job, so the others carry
+    on, and it is tried again by itself once that is dealt with."""
     from .publishing import marketplaces
 
     sell.auto_approve(conn, ctx.cfg)  # does nothing unless the owner switched it on
@@ -150,8 +150,8 @@ def h_metricool(conn, ctx: Ctx, payload):
 
 
 def h_promotions(conn, ctx: Ctx, payload):
-    """Prepare posts for the owner to put up by hand, and check the ones he
-    recorded. Off unless he asked for it ([marketing] manual_promotions,
+    """Prepare posts for the owner to put up by hand, and check the ones they
+    recorded. Off unless they asked for it ([marketing] manual_promotions,
     daily_pin). Writes files only; never posts anything."""
     if not (ctx.cfg.marketing_manual_promotions or ctx.cfg.marketing_daily_pin):
         return "skipped: hand-posted promotions are off"
@@ -159,7 +159,7 @@ def h_promotions(conn, ctx: Ctx, payload):
 
     out = promotions.prepare(conn, ctx.cfg, log=ctx.log) if ctx.cfg.marketing_manual_promotions else {}
     if ctx.cfg.marketing_daily_pin:
-        pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before he opens the Control Center
+        pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before the owner opens the Control Center
         out["next_pin"] = pin["id"] if pin else None
     out["verify"] = promotions.verify(conn, fetch=ctx.extra.get("fetch"))
     return out

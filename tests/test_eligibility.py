@@ -30,7 +30,7 @@ def test_nothing_is_open_before_the_first_sale_except_the_bookshops(conn, cfg):
     assert "Gumroad's Discover doesn't show it" in d.waiting(pid, "gumroad") and "$0.00 of $100.00" in d.waiting(pid, "gumroad")
     assert "Payhip's marketplace doesn't show it" in d.waiting(pid, "payhip") and "$0.00 of $50.00" in d.waiting(pid, "payhip")
     eligibility.confirm(conn, "kdp", "inside_shown", True, pid)
-    assert eligibility.next_steps(conn, cfg) == [], "nothing for him to do yet"
+    assert eligibility.next_steps(conn, cfg) == [], "nothing for the owner to do yet"
 
 
 def test_payhip_counts_what_buyers_paid_and_kept(conn, cfg):
@@ -70,7 +70,7 @@ def test_gumroad_needs_a_balance_after_fees_a_review_and_a_sale_of_each_product(
     assert "ratings switched on for 1 product(s)" in eligibility.next_steps(conn, cfg)[0]["what"], "only the one that has sold"
 
 
-def test_only_the_owner_can_vouch_for_what_no_api_reports_and_he_can_take_it_back(conn, cfg):
+def test_only_the_owner_can_vouch_for_what_no_api_reports_and_can_take_it_back(conn, cfg):
     pid = finished(conn)
     r = rules(conn, cfg, "gumroad")["risk_review"]
     assert r["state"] == "unknown" and r["source"] == "only you can see this" and r["confirm"]
@@ -103,7 +103,7 @@ def test_a_book_on_sale_asks_once_for_pictures_of_its_inside(conn, cfg):
     distribution.set_enabled(conn, cfg, "kdp", False)
     assert eligibility.next_steps(conn, cfg) == [], "switched off means left alone"
     with pytest.raises(ValueError):
-        eligibility.confirm(conn, "gumroad", "ratings_on", False, a, skip=True)       # not one he can skip
+        eligibility.confirm(conn, "gumroad", "ratings_on", False, a, skip=True)       # not one that can be skipped
 
 
 # ------------------------------------------------------------- the matrix

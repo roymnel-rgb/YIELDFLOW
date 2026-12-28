@@ -2,6 +2,8 @@
 
 `yieldflow paste <product>` opens a small window that stays above the browser. Each click puts the next field (title, price, description, file locations, cover, tags) on the clipboard, and the owner pastes it into the form himself. At the end he can paste the Payhip link to record it.
 
+The Control Center does the same without a separate window: **Marketplaces** tab, **Your turn**, one **Copy** button for each field (added 2026-12-28). It also covers Amazon KDP and Google Play Books.
+
 ## Why not a typing macro
 
 The owner asked for a macro that types into his signed-in browser. Terms checked 2026-12-19:

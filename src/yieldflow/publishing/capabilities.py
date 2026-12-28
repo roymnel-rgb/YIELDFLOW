@@ -34,8 +34,8 @@ CLASS_TEXT = {
     NO: "Unsupported",
 }
 
-# The questions the owner asked for every platform, in his order. The last one
-# was added because the answer decides where he is the seller for tax purposes.
+# The questions the owner asked for every platform, in the same order. The last one
+# was added because the answer decides where the owner is the seller for tax purposes.
 FIELDS = [
     ("registration", "Registration costs"),
     ("listing", "Listing costs"),

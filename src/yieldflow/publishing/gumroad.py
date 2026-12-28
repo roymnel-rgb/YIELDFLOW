@@ -81,7 +81,7 @@ class GumroadError(RuntimeError):
 
 class GumroadNeedsOwner(GumroadError):
     """Something only the owner can fix in Gumroad. ``needs``: sign_in (the
-    access token) or decision (anything in his Gumroad settings)."""
+    access token) or decision (anything in the owner's Gumroad settings)."""
 
     def __init__(self, message: str, needs: str = "decision"):
         super().__init__(message)

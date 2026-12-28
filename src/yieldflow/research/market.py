@@ -99,7 +99,7 @@ def sync(conn: sqlite3.Connection) -> int:
 
 def observe(conn: sqlite3.Connection, cfg: Config, topic: str, marketplace: str, title: str, price: float, ratings: int | None = None,
             url: str = "", currency: str = "") -> None:
-    """Something the owner saw for sale himself."""
+    """Something the owner saw for sale."""
     topic, title = " ".join(topic.lower().split()), " ".join(title.split())
     if not words(topic) or not title:
         raise ValueError("Give the topic and the product's title as you saw it.")

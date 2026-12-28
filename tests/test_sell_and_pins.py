@@ -86,7 +86,7 @@ def test_auto_approve_covers_gumroad_only_and_publishes_in_a_background_pass(gcf
     ctx = autopilot.Ctx(gcfg, FakeLLM(), log=lambda *a: None, extra={"marketplaces": {"gumroad": fake}})
     autopilot.h_publish(conn, ctx, {})
     assert fake.calls == [[pid]] and _state(conn, pid) == "published"
-    assert _state(conn, pid, "payhip") == "pending_approval", "by-hand sites are never approved for him"
+    assert _state(conn, pid, "payhip") == "pending_approval", "by-hand sites are never approved for the owner"
     by = conn.execute("SELECT approved_by FROM listings WHERE product_id = ? AND marketplace = 'gumroad'", (pid,)).fetchone()[0]
     assert "automatic" in by
 
@@ -210,7 +210,7 @@ def test_pins_are_off_unless_the_owner_asks_for_them(cfg, conn):
     assert out["off"] and out["pin"] is None and not out["due"]
     assert "off" in autopilot.h_promotions(conn, autopilot.Ctx(cfg, None), {})
     promotions.ensure_schema(conn)
-    assert conn.execute("SELECT COUNT(*) FROM promotions").fetchone()[0] == 0, "nothing is prepared behind his back"
+    assert conn.execute("SELECT COUNT(*) FROM promotions").fetchone()[0] == 0, "nothing is prepared unasked"
 
 
 def test_no_pin_until_something_is_really_on_sale(pcfg, conn):

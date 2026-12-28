@@ -60,7 +60,7 @@ def test_one_approval_covers_exactly_the_ticked_marketplaces(shop):
     assert mk.decide(conn, cfg, pid, ["kdp", "gumroad"]) == ["kdp", "gumroad"]
     assert [row(conn, pid, mp)["state"] for mp in ("kdp", "gumroad", "payhip")] == ["approved", "approved", "rejected"]
     assert say(conn, cfg, pid, "payhip")["key"] == "not_selected", "left unticked isn't the same as refused"
-    assert distribution.undecided(conn, cfg) == [], "he isn't asked again"
+    assert distribution.undecided(conn, cfg) == [], "the owner isn't asked again"
     assert mk.approve(conn, cfg, pid, "payhip") == ["payhip"], "and can still add it later"
     with pytest.raises(ValueError, match="Tick at least one"):
         mk.decide(conn, cfg, pid, [])
@@ -77,7 +77,7 @@ def test_a_marketplace_switched_on_later_can_take_everything_already_approved(sh
     mk.reject(conn, cfg, other)
     distribution.set_enabled(conn, cfg, "google_books", True)
     mk.ensure_listings(conn, cfg)
-    assert mk.approved_elsewhere(conn, "google_books") == [pid], "never one he refused"
+    assert mk.approved_elsewhere(conn, "google_books") == [pid], "never one the owner refused"
     assert mk.approve_everywhere_approved(conn, cfg, "google_books") == [pid]
     assert row(conn, pid, "google_books")["state"] == "approved"
 
@@ -191,7 +191,7 @@ def test_a_refused_listing_fails_after_three_tries(shop):
     assert (r["state"], r["attempts"]) == ("failed", mk.MAX_TRIES) and "Name is too long" in r["last_error"]
     fake = FakeGumroad()
     mk.publish_approved(conn, cfg, G(fake))
-    assert fake.calls == 0, "failed means it waits for him"
+    assert fake.calls == 0, "failed means it waits for the owner"
 
 
 def test_missing_files_are_a_failure_not_an_empty_product(shop):
@@ -261,7 +261,7 @@ def test_switched_off_means_left_alone_and_sales_still_count(shop):
         distribution.set_enabled(conn, cfg, "etsy", True)
 
 
-def test_switching_on_a_place_where_tax_may_be_his_own_job_says_so(conn, cfg):
+def test_switching_on_a_place_where_tax_may_be_the_owners_own_job_says_so(conn, cfg):
     for mp, tax in (("google_books", True), ("kofi", True), ("kdp", False), ("payhip", False)):
         assert ("accountant" in distribution.set_enabled(conn, cfg, mp, True)) is tax, mp
         assert "accountant" not in distribution.set_enabled(conn, cfg, mp, False)
@@ -360,7 +360,7 @@ def test_changed_files_are_sent_once_and_only_where_yieldflow_put_them(shop):
     n = fake.kinds().count("upload")
     assert mk.push_updates(conn, cfg, G(fake))["updated"] == {f"gumroad:{pid}": ["files"]}
     assert fake.kinds().count("upload") == n + 1, "only the file that changed"
-    # A product he put on Gumroad himself keeps the files he chose.
+    # A product the owner put on Gumroad by hand keeps the files it has.
     mine = twin(cfg, conn)
     mk.record_manual(conn, cfg, mine, "gumroad", "https://roy.gumroad.com/l/mine")
     before = len(fake.log)
@@ -416,7 +416,7 @@ def test_an_unreachable_check_proves_nothing(shop):
     assert row(conn, pid)["state"] == "published" and row(conn, pid)["attempts"] == 0
 
 
-# ------------------------------------------------- uploads only he can do
+# ------------------------------------------------- uploads only the owner can do
 
 def test_books_go_from_your_turn_to_checked_to_on_sale(shop):
     cfg, conn, pid = shop
@@ -520,7 +520,7 @@ def test_the_log_tells_the_whole_story_and_never_the_token(shop):
         assert TOKEN not in str([tuple(r) for r in conn.execute(f"SELECT * FROM {table}")])
 
 
-def test_a_refused_token_waits_for_him_and_is_looked_at_again(shop):
+def test_a_refused_token_waits_for_the_owner_and_is_looked_at_again(shop):
     cfg, conn, pid = shop
     mk.approve(conn, cfg, pid, "gumroad")
     with pytest.raises(ops.OwnerNeeded):

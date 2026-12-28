@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS sales_imports (
     imported_at TEXT NOT NULL
 );
 
--- Money the owner says he spent (a proof copy, for example). YieldFlow never
+-- Money the owner says they spent (a proof copy, for example). YieldFlow never
 -- spends anything, so nothing else ever writes here.
 CREATE TABLE IF NOT EXISTS costs (
     id INTEGER PRIMARY KEY,

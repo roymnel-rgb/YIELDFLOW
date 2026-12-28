@@ -186,7 +186,7 @@ def pending_changes(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str) ->
 
 
 def chosen(conn: sqlite3.Connection, pid: str, mp: str) -> set[str]:
-    """Fields whose wording the owner fixed himself, or accepted from a suggestion."""
+    """Fields whose wording the owner chose, or accepted from a suggestion."""
     row = _row(conn, pid, mp)
     return set(json.loads(row["overrides_json"])) if row else set()
 

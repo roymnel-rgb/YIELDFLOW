@@ -1,5 +1,7 @@
 # Marketing status
 
+> **Older report.** It describes 2026-12-21. Since 2026-12-28 nothing depends on social media, and you don't have to post anything. How products get found now: [docs/DISCOVERY.md](docs/DISCOVERY.md).
+
 _Checked 2026-12-21. "Prepared" material is not counted as published; an uploaded product is not counted as marketed. Every publication, promotion and sale needs a public URL or a platform record._
 
 ## Summary

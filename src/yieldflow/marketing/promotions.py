@@ -13,7 +13,7 @@ States (``promotions.state``)::
     prepared --owner posts it, gives no address--> reported
     prepared --owner skips it--> skipped
 
-``reported`` means "the owner says he posted it": it leaves his to-do list but
+``reported`` means "the owner says they posted it": it leaves the to-do list but
 is not counted as published. Pinterest gets a series of different pins per
 product (``variant``, see ``pins.py``); every other channel gets one post.
 
@@ -288,7 +288,7 @@ def record(conn: sqlite3.Connection, promo_id: int, post_url: str | None = None,
 
 
 def report(conn: sqlite3.Connection, promo_id: int) -> str:
-    """The owner says he posted it but gives no address. It leaves his to-do
+    """The owner says they posted it but gives no address. It leaves the to-do
     list; without an address it is never counted as published."""
     ensure_schema(conn)
     with conn:

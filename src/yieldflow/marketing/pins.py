@@ -1,7 +1,7 @@
 """Daily Pinterest pins, made so posting one takes the owner a few clicks.
 
-Off unless the owner sets ``[marketing] daily_pin = true``: since 2026-12-28
-he doesn't want to post anything by hand, and nothing depends on it.
+Off unless the owner sets ``[marketing] daily_pin = true``: the owner decided
+on 2026-12-28 not to post anything by hand, so nothing depends on it.
 
 Pinterest's API keeps pins private until an app has Standard access, so a
 person posts them. YieldFlow does the rest: one fresh pin is always waiting,
@@ -20,7 +20,7 @@ and the Control Center shows it when it opens.
 Pictures of waiting pins are also put on the owner's website, because
 Pinterest's own Save link (developers.pinterest.com/docs/web-features/buttons)
 fills in picture, link and description from a public picture address. The
-owner still picks the board and presses Save himself.
+owner still picks the board and presses Save.
 """
 from __future__ import annotations
 

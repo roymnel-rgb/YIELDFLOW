@@ -132,7 +132,7 @@ def test_the_kdp_package_has_everything_and_answers_the_ai_question(ready):
     assert "Low-content book" in text and "without an ISBN" in text and "Rights and Pricing" in text
     for value in (d["title"], d["subtitle"], d["description"], *d["tags"], f"{d['price']:.2f} USD", f"yieldflow submitted {pid} kdp"):
         assert value in text
-    assert "PayPal" in text, "he is told that Amazon doesn't pay to PayPal"
+    assert "PayPal" in text, "the owner is told that Amazon doesn't pay to PayPal"
     assert set(re.findall(r"</?([a-z0-9]+)", d["description_html"])) <= books.KDP_HTML_TAGS
     after = text.partition(f"## {books.INSIDE_HEADING}")[2].partition("\n---\n")[0]
     assert "Standard Image & Text Overlay" in after and all(f"`amazon-kdp/{x['file']}`: {x['alt']}" in after for x in d["pictures"])
@@ -186,7 +186,7 @@ def test_the_title_and_author_of_a_paperback_on_sale_never_change(ready):
     rename("Third Title Checklist")
     now_ = catalogue.details(conn, cfg, pid, "kdp")
     assert [now_[k] for k in ("title", "subtitle", "author")] == [first[k] for k in ("title", "subtitle", "author")], (
-        "what he sent in is what Amazon shows for good")
+        "what was sent in is what Amazon shows for good")
     assert not {"title", "subtitle"} & {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "kdp")}
     assert "Third Title" in catalogue.details(conn, cfg, pid, "gumroad")["title"], "elsewhere it can change"
 
@@ -267,7 +267,7 @@ def test_kdp_takes_two_new_books_a_week_counted_from_sunday(conn):
     said("b", "published", "2026-12-28T11:00:00+00:00")        # the same title, not a second one
     at = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
     assert (books.kdp_slots(conn, at)["used"], books.kdp_slots(conn, at)["left"]) == (1, 1)
-    said("c", "published", "2026-12-28T11:30:00+00:00")        # he forgot to say it was submitted
+    said("c", "published", "2026-12-28T11:30:00+00:00")        # nobody said it was submitted
     slots = books.kdp_slots(conn, at)
     assert slots["left"] == 0 and slots["resets_at"].startswith("2027-01-03T00:00:00")
 

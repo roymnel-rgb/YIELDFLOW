@@ -1,17 +1,26 @@
 # Implementation Roadmap
 
-_Updated 2026-12-16 after the owner chose Payhip Free Forever._
+_Updated 2026-12-28 for the marketplace-first change._
 
-## Plain-English assessment
+## Where things stand, in plain English
 
-Phase 1 found no existing app, so YieldFlow is being built from scratch. The first working piece now exists. It takes a product idea backed by real evidence and uses a free AI model on your laptop to write the content. It then lays out a professional printable PDF, makes the cover and promo images, checks quality, and prepares everything for Payhip. It also builds a free website with Payhip buy buttons. Payhip handles checkout, PayPal payouts, delivery, and EU/UK VAT, so buyers can buy and download while your laptop is off.
+YieldFlow researches ideas, makes products with a free AI on your laptop, checks them, writes a listing for every marketplace, publishes on Gumroad through its official API after you approve, and prepares complete packages for Amazon, Payhip and Google. It counts sales from all of them, works out what is left after fees and refunds, and suggests what to change.
 
-What still needs you (all in `SETUP_CHECKLIST.md`):
-- One manual step per product, because Payhip's API can't create products. Each one takes about two minutes, and the instructions are generated for you.
-- A one-time setup, in `SETUP_CHECKLIST.md`.
-- A decision on taxes outside EU/UK VAT.
+Nothing has been sold for real yet. What stands between here and a first sale is in [MANUAL_ACTIONS_REQUIRED.md](MANUAL_ACTIONS_REQUIRED.md): your Amazon KDP account, your Gumroad token, and your approval of the first products.
 
-Basic automatic research now runs by itself, using real Wikipedia page views. Marketing, sales tracking and the learning loop come next. Real sales data will matter more than any free research source.
+## Next: Phase 8, first real sales
+
+Nothing here costs money. In this order:
+
+1. **Run the new version on the laptop** and look at the three books it makes from the existing products. Watch the first pass, because this is the first time all of it runs there.
+2. **First Amazon upload.** Whatever KDP's own previewer or review says goes into the checks in `publishing/books.py`.
+3. **First real Gumroad publication** from the saved token. Confirm the three things only the real API can show: that the token may edit products, that prices are in cents, and that the uploaded files open.
+4. **First real reports.** Import the first Amazon report and the first Payhip export, and compare the totals with the marketplaces' own pages.
+5. **Then more products, not more marketplaces.** At most 3 a week, best-proven ideas first. The first 30 days of listings give `improve.py` something to work with.
+
+Later, only if real sales ask for it: Google Play Books, more product types (chosen by what sells), your own store with live payments.
+
+# What was built, in order
 
 ## Phase 1: Audit ✅ (2026-12-16)
 No existing code found. Project documents created.
@@ -21,7 +30,7 @@ Python package, SQLite, pause switch, single-instance lock, CI, licence register
 
 ## Phase 2: First production pipeline ✅ built, offline-tested (2026-12-16)
 Brief → local AI content → PDFs and images → QA → Payhip listing package → storefront → Cloudflare deploy. Resumable across shutdowns, with 15 tests.
-**Done when it's live:** the owner completes checklist items 1-4, one real run produces a product, and it is published on Payhip. Then DEVELOPMENT_STATUS can move items to **Working**.
+One real run has since produced three products on the owner's laptop. Publishing them is Phase 8.
 
 ## Phase 2b: Automatic research and simpler setup ✅ built, offline-tested (2026-12-16)
 Wikipedia page-view research writes evidence-backed briefs, up to 3 products a week. Adds `set-price`, auto-download of the AI model, and makes the website optional. This pulls the basic part of Phase 4 forward, so the owner no longer writes briefs.
@@ -40,20 +49,16 @@ Discovery, deduplication, evidence from 4 permitted free sources (with URLs, tim
 
 ## Phase 3: Own store, PayPal payments, delivery and sales ledger ✅ built, runtime-tested locally (2026-12-16)
 The owner asked for automatic publishing with PayPal and no subscriptions. Payhip's API can't create products, so YieldFlow now runs its own store on Cloudflare's free plan with PayPal Checkout. Payhip is kept for EU/UK buyers. Covered: verified server-side capture, verified and de-duplicated webhooks, expiring and limited downloads, refund and dispute handling, a D1 ledger, laptop publishing, price sync and `yieldflow sales`. Investigation, design and limitations are in `docs/PAYMENTS.md`.
-- **Next (needs the owner's accounts, `SETUP_CHECKLIST.md` steps 2, 3 and 5):** `yieldflow store setup`, then a real PayPal sandbox purchase through the browser. Fix whatever that shows, then mark capabilities 8–10 "Working".
-- Going live is the owner's decision (`SETUP_CHECKLIST.md` step 7), after the tax check (step 4).
-- Later: a local sales dashboard page, and reconciliation against PayPal's transaction report.
+- Set up for real on 2026-12-19, with one sandbox purchase by the owner.
+- Going live is the owner's decision (`SETUP_CHECKLIST.md`, "Your own PayPal store"), after the tax check. Not needed for the marketplaces.
 
-## Phase 4b: Research improvements
-- Google Trends adapter if the owner is granted alpha access.
-- The site's own analytics, and Payhip sales, fed back as the strongest demand signal.
-- Seasonal timing: produce seasonal products shortly before their peak instead of only ranking them lower.
-- Candidate scoring with cited evidence, and auto-generated briefs from qualifying candidates.
-- Pricing tuned from YieldFlow's own sales history once it exists. A free, terms-compliant automated competitor-price source gets added if one appears.
+## Phase 4b: Research improvements (mostly built 2026-12-28)
+- Done: scoring that separates interest from buyers, similar products seen for sale, the owner's own sales as the strongest signal, and price suggestions from real sales.
+- Open: a Google Trends adapter if the owner is granted alpha access. Seasonal timing: make seasonal products shortly before their peak instead of only ranking them lower.
 
 ## Phase 5: Free organic marketing ✅ built, offline-tested (2026-12-17)
 - Done: SEO tags, Product JSON-LD, sitemap and robots.txt for the own store; Bluesky posting through the official API (account self-labelled `bot`, app password, 1 post a day, owner switch, off by default). See `docs/MARKETING.md`.
-- Next: first real Bluesky post once the owner adds the account. Pinterest only after Standard access approval.
+- Off since 2026-12-28, by the owner's decision not to depend on social media. The search-engine part stays.
 
 ## Phase 6a: Autonomous operation and browser automation ✅ built, offline-tested (2026-12-18)
 Owner request of 2026-12-18. Audit found the store, PayPal checkout, delivery, research, local AI, Payhip helper and Bluesky in place, so they were kept and built on. Built in this order, each with tests:
@@ -63,12 +68,15 @@ Owner request of 2026-12-18. Audit found the store, PayPal checkout, delivery, r
 4. Product formats: DOCX, XLSX, CSV and ZIP next to the PDFs, with functionality and originality checks.
 5. Marketing: Metricool CSV posting plan within the Free plan (API is paid; terms forbid other integration).
 6. Operations dashboard.
-- **Next (needs the owner):** sign in once with `yieldflow payhip signin`, approve the first product and watch its upload; confirm `payhip_selectors.toml` labels. Optionally enable Metricool and import the first file.
+- Payhip's security check blocked the browser on 2026-12-19, so uploads by browser stay off.
 
-## Phase 6: Learning loop
-- Funnel metrics per product. Configurable revise and unlist rules.
-- More product types (spreadsheet templates, planners) chosen by real performance.
+## Phase 6: Marketplace-first ✅ built, offline-tested (2026-12-28)
+Owner request of 2026-12-28. What was reused and what changed: `docs/IMPLEMENTATION_ASSESSMENT.md`.
+- Capability matrix from official pages; Marketplace Distribution Engine with one approval, a switch per marketplace, limits, retries, no duplicates, logs and nine plain statuses.
+- Amazon KDP as the first route to buyers: write-in planner, print-ready inside and cover, checks, upload sheet, pictures of the inside.
+- One sales ledger over every marketplace, report imports, net revenue and estimated profit.
+- Learning loop: suggestions from real sales, and research scores that follow them.
+- Social media switched off.
 
-## Phase 7: Hardening
-- Backups of the data folder, alerts to the owner (failed runs, webhook errors, refunds), and a quarterly re-check of platform terms.
-- Re-evaluate whether any compliant platform now offers automated product creation. If one does, add a new `Publisher` adapter.
+## Phase 7: Hardening (open)
+- Backups of the data folder, alerts to the owner (failed runs, refunds), and a check of every marketplace's rules every few months: `publishing/capabilities.py` says when each was last read.

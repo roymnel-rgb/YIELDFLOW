@@ -566,7 +566,7 @@ def cmd_submitted(args):
 
 
 def cmd_changed(args):
-    """The owner copied a changed price or text to a live listing himself."""
+    """The owner copied a changed price or text to a live listing by hand."""
     _do("changed", id=args.id, marketplace=args.marketplace)
 
 

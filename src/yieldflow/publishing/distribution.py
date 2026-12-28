@@ -15,7 +15,7 @@ The global emergency stop is PAUSE/STOP (control.py). It is checked before
 every product and before every write, for every marketplace.
 
 ``status()`` answers in the owner's own nine words (``LABELS``), each with one
-sentence saying what is going on and what, if anything, is his to do.
+sentence saying what is going on and what, if anything, is theirs to do.
 """
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ CONNECT = {
     "gumroad": "YieldFlow needs your Gumroad access token once. Paste it in the Marketplaces tab.",
     "store": "Your own store isn't set up yet (SETUP_CHECKLIST.md).",
 }
-# Said once, when he switches one on: places where sales tax may be his own job.
+# Said once, when the owner switches one on: places where sales tax may be their own job.
 TAX_FIRST = {
     "google_books": "Before you sell there, ask your accountant about sales tax: Google says it may not be the seller of books.",
     "kofi": "You are the seller there, so sales tax and VAT are yours to handle. Ask your accountant first.",
@@ -117,7 +117,7 @@ def connected(cfg: Config, mp: str) -> bool:
 
 
 def switch(conn: sqlite3.Connection, mp: str) -> bool | None:
-    """The owner's switch in the Control Center, or None if he never touched it."""
+    """The owner's switch in the Control Center, or None if they never touched it."""
     row = conn.execute("SELECT enabled FROM marketplace_settings WHERE marketplace = ?", (mp,)).fetchone()
     return bool(row["enabled"]) if row else None
 

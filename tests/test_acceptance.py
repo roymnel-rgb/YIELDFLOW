@@ -76,7 +76,7 @@ def test_from_an_idea_to_net_earnings_without_any_marketing(home, monkeypatch):
     assert item["new"] and item["price"] == p["price"]
     cc.act(conn, cfg, {"action": "decide", "id": PID, "marketplaces": ["kdp", "gumroad"]})
 
-    # Gumroad needs nothing more from him: draft, files, category, on sale, confirmed.
+    # Gumroad needs nothing more from the owner: draft, files, category, on sale, confirmed.
     next_pass()
     (live,) = gum.product_list
     assert live["published"] and live["price"] == round(p["price"] * 100) and live["category"]

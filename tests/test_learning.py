@@ -195,7 +195,7 @@ def test_no_new_products_while_many_wait_for_approval(cfg, conn):
     finished(conn, "p2")
     assert engine.advance(conn, cfg) == []
     assert conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'research_waiting'").fetchone()[0] == 1
-    on_sale(conn, "p1", "kdp")                                     # he decided about one of them
+    on_sale(conn, "p1", "kdp")                                     # one of them is decided
     assert engine.advance(conn, cfg) == ["a"]
 
 
@@ -211,7 +211,7 @@ def test_new_products_are_priced_from_real_asking_prices(cfg, conn):
     d = pipeline.reprice(conn, cfg, "moving")
     assert d.case == "competitors" and d.price == cfg.max_price and "4 competitor prices" in d.detail
     d = pipeline.add_competitor_prices(conn, cfg, "moving", [5.0, 6.0, 7.0], "owner")
-    assert "3 competitor prices" in d.detail and d.price < 5                                      # his own figures win
+    assert "3 competitor prices" in d.detail and d.price < 5                                      # the owner's own figures win
 
 
 # -------------------------------------------------------------- suggestions
@@ -406,7 +406,7 @@ def test_add_planner_is_offered_only_for_products_already_shown(cfg, conn, monke
     monkeypatch.setattr(pipeline, "add_planner", lambda conn, cfg, pid: False)
     with pytest.raises(ValueError, match="nothing was changed"):
         improve.accept(conn, cfg, s["id"])
-    assert kinds(conn) == [("add_planner", "old")]                  # still open, so he can try again
+    assert kinds(conn) == [("add_planner", "old")]                  # still open, so the owner can try again
 
 
 def test_the_daily_job_runs_the_suggestions(cfg, conn, quiet):

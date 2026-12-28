@@ -215,7 +215,7 @@ def _record(cfg: Config, pid: str, content: dict, brief: dict, price: float | No
 
 
 def _book_details(conn, cfg: Config, record: dict) -> dict:
-    """The book's title and texts, with any wording the owner fixed himself."""
+    """The book's title and texts, with any wording the owner chose."""
     row = conn.execute("SELECT overrides_json FROM listing_details WHERE product_id = ? AND marketplace = 'kdp'", (record["id"],)).fetchone()
     return {**books.build_details(cfg, record, "kdp"), **(json.loads(row["overrides_json"]) if row else {})}
 
@@ -455,10 +455,10 @@ def mark_published(conn: sqlite3.Connection, cfg: Config, pid: str, url: str) ->
     if other := marketplaces.taken_by(conn, "payhip", pid, key=key, url=url.strip()):
         raise ValueError(f"That Payhip link already belongs to '{other}'. Each product needs its own listing.")
     _advance(conn, pid, "published", payhip_url=url.strip(), payhip_key=key)
-    with conn:  # the owner uploaded it himself: that is his approval for Payhip
+    with conn:  # the owner uploaded it by hand: that is their approval for Payhip
         n = conn.execute(
             "UPDATE listings SET state = 'published', url = ?, external_key = ?, published_at = ?, last_error = NULL,"
-            " approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)'),"
+            " approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it by hand)'),"
             " attempts = 0, needs = NULL, updated_at = ? WHERE product_id = ? AND marketplace = 'payhip' AND state != 'verified'",
             (url.strip(), key, now(), now(), now(), pid),
         ).rowcount

@@ -35,7 +35,7 @@ CONFIRMABLE = {
     ("kdp", "inside_shown"): (False, "I added the pictures of the inside on Amazon"),
     ("google_books", "account_approved"): (True, "Google has approved my partner account"),
 }
-OPTIONAL = {("kdp", "inside_shown")}        # worth doing, but he may skip it, and then he isn't asked again
+OPTIONAL = {("kdp", "inside_shown")}        # worth doing, but the owner may skip it and isn't asked again
 
 
 @dataclass

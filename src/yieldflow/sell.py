@@ -8,7 +8,7 @@ background runs follow it without the window being open. It has nothing to do
 with social media: posts have their own switch, ``[marketing] enabled``.
 
 A second switch, off unless the owner ticks it, approves finished products
-for him. It is deliberately narrow:
+on the owner's behalf. It is deliberately narrow:
 
 - it only works while Sell mode is on;
 - only products that passed every quality check, and only for Gumroad and the
@@ -17,7 +17,7 @@ for him. It is deliberately narrow:
   ``[site] auto_publish``;
 - the quality check cannot tell whether a fact is right, so products that
   touch safety, health, legal or money topics (``CAREFUL_RE``) always wait for
-  the owner, and so does anything he rejected somewhere.
+  the owner, and so does anything they rejected somewhere.
 
 Neither switch touches payments, payouts, ``mode``, ``go_live`` or
 ``require_approval``. PAUSE and STOP override both.
@@ -139,7 +139,7 @@ def _pending(conn: sqlite3.Connection, marketplaces: list[str]) -> list[sqlite3.
 
 def auto_approve(conn: sqlite3.Connection, cfg: Config) -> list[str]:
     """Approve finished products if the owner switched that on. Only listings
-    still waiting for a first decision; never one he rejected."""
+    still waiting for a first decision; never one the owner rejected."""
     if not auto_on(conn) or control.is_paused(conn):
         return []
     from .publishing import marketplaces as mk

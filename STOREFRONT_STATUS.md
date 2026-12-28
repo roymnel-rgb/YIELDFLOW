@@ -1,5 +1,7 @@
 # Storefront status
 
+> **Older report.** It describes 2026-12-21. Where products are sold now: [docs/MARKETPLACES.md](docs/MARKETPLACES.md). Today's state: [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+
 _Checked 2026-12-21 13:45 UTC. Nothing here is inferred from code alone._
 
 | Storefront | Account | Products live | Can take real money? | Tax handled | Evidence |

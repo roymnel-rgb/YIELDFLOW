@@ -67,7 +67,7 @@ def test_review_shows_what_the_owner_decides_on(cfg, conn):
     assert {x["marketplace"] for x in p["listings"]} == set(mk.distribution.enabled(conn, cfg)), "one line per switched-on marketplace"
     lst = next(x for x in p["listings"] if x["marketplace"] == "payhip")
     assert lst["state"] == "pending_approval" and lst["can_approve"] and lst["can_reject"]
-    assert "You upload it" in lst["offer"]["who"] and 0 < lst["offer"]["net"] < p["price"], "what a yes means, before he says it"
+    assert "You upload it" in lst["offer"]["who"] and 0 < lst["offer"]["net"] < p["price"], "what a yes means, before saying it"
     book = next(x for x in p["listings"] if x["marketplace"] == "kdp")["offer"]
     assert book["price"] > p["price"] and "Amazon's search" in book["shoppers"]
     assert p["qa"] and all(c["ok"] for c in p["qa"])

@@ -8,7 +8,7 @@ that is switched on (distribution.py):
                                        \\--> waiting_owner --> submitted (Amazon is checking it) --> published, or failed if it says no
 
 - Nothing is published before the owner approves it (``[publishing]
-  require_approval = true``, the default). He approves once and ticks the
+  require_approval = true``, the default). The owner approves once and ticks the
   marketplaces (``decide``). The own store's existing ``auto_publish`` switch
   counts as approval for the own store only.
 - Duplicates are prevented by: one row per product and marketplace (primary
@@ -951,22 +951,21 @@ def summary(conn) -> list[dict]:
         " FROM listings l JOIN products p ON p.id = l.product_id ORDER BY l.updated_at DESC")]
 
 
-# -------------------------------------------------- what the owner did himself
+# -------------------------------------------------- what the owner did by hand
 
 def _owner_row(conn, pid: str, mp: str) -> sqlite3.Row:
-    """The listing row for something the owner did by hand, which is also his approval."""
+    """The listing row for something the owner did by hand, which is also their approval."""
     if not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
         raise KeyError(f"no product {pid!r}")
     conn.execute("INSERT OR IGNORE INTO listings (product_id, marketplace, state, updated_at) VALUES (?, ?, 'pending_approval', ?)", (pid, mp, now()))
-    conn.execute("UPDATE listings SET approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)')"
+    conn.execute("UPDATE listings SET approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it by hand)')"
                  " WHERE product_id = ? AND marketplace = ?", (now(), pid, mp))
     return conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
 
 
 def record_manual(conn, cfg: Config, pid: str, mp: str, url: str) -> str:
     """The owner uploaded a product by hand (Amazon, Google Play, Ko-fi, or
-    Gumroad without a token) and gives its link. Doing the upload himself is
-    his approval."""
+    Gumroad without a token) and gives its link. That counts as approval."""
     from . import books, manual_listing
 
     key = None
@@ -1039,7 +1038,7 @@ def confirm_shown(conn, cfg: Config, pid: str, mp: str) -> None:
 
 
 def confirm_change(conn, cfg: Config, pid: str, mp: str) -> list[str]:
-    """The owner changed a live listing himself to match."""
+    """The owner changed a live listing by hand to match."""
     diff = catalogue.pending_changes(conn, cfg, pid, mp)
     confirm_shown(conn, cfg, pid, mp)
     if diff:

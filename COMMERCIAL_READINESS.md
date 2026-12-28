@@ -1,5 +1,7 @@
 # Commercial readiness
 
+> **Older report.** It describes 2026-12-21, before YieldFlow moved to selling through marketplaces. Today's state is in [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md), and what to do is in [MANUAL_ACTIONS_REQUIRED.md](MANUAL_ACTIONS_REQUIRED.md).
+
 _Audit date: 2026-12-21. Sources: the owner's live database (`~/yieldflow-data/yieldflow.sqlite3`, read-only copy), his Gumroad account through Gumroad's official connector, the public store at `yieldflow-printables.pages.dev`, and this repository. Every claim below names what was checked._
 
 **Bottom line: YieldFlow cannot take real money today.** There are 0 live listings, 0 published promotions, 0 genuine sales and $0.00 net revenue. The production machinery works; the selling and marketing ends are not switched on.

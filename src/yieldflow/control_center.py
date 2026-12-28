@@ -8,11 +8,11 @@ the owner can:
   itself, with an optional second switch to approve products too;
 - START, PAUSE, RESUME and STOP YieldFlow (STOP is the emergency stop for
   every marketplace), or start a run now;
-- see what needs him and what YieldFlow is doing (the live monitor's data);
-- review a finished product once and approve it for the marketplaces he
-  ticks, then see where every product stands on each of them;
+- see what needs the owner and what YieldFlow is doing (the live monitor's data);
+- review a finished product once and approve it for the marketplaces ticked
+  there, then see where every product stands on each of them;
 - switch each marketplace on or off, connect Gumroad, and see how close each
-  one is to showing his products to its own shoppers;
+  one is to showing the products to its own shoppers;
 - do the uploads no software may do (Amazon, Google, Payhip, Ko-fi) with a
   copy button for every field, and record the result;
 - see sales from every marketplace in one place, import the reports of the
@@ -20,8 +20,8 @@ the owner can:
 - set prices, and read problems in plain English with what to do about each.
 
 It calls the same functions as the ``yieldflow`` commands, so every safeguard
-still applies: nothing is published without his approval (or the approval
-switch he ticked himself in the Sell window), nothing changes payouts, billing
+still applies: nothing is published without the owner's approval (or the
+approval switch in the Sell window), nothing changes payouts, billing
 or the two "go live" switches (``mode`` and ``go_live`` are only ever read),
 and no secret is ever sent to the page. The one secret the page can send in is
 a new Gumroad access token, which goes straight into ``secrets.toml``.
@@ -178,7 +178,7 @@ def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = N
         return ("Nothing approved is waiting for an automatic upload."
                 + (f" {by_hand} approved listing(s) are for marketplaces you upload to by hand: see Your turn." if by_hand else ""))
     with _alone(cfg):
-        with conn:  # he pressed the button, so don't wait for the next planned try
+        with conn:  # the owner pressed the button, so don't wait for the next planned try
             conn.executemany("UPDATE listings SET next_attempt_at = NULL WHERE product_id = ? AND marketplace = ? AND state = 'approved'", todo)
         try:
             mk.publish_approved(conn, cfg, adapters, log=_quiet, only=AUTOMATIC)
@@ -387,7 +387,7 @@ def open_folder(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str = "") -
         raise ActionError("That product's listing folder doesn't exist yet (it appears after the quality check).")
     waiting = conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state NOT IN ('published', 'verified')", (pid, mp))
     if mp in books.FOLDERS and waiting.fetchone() and not books.package_current(conn, cfg, pid, mp):
-        _ready_uploads(conn, cfg)               # the title, wording or author changed: never let him upload the old files
+        _ready_uploads(conn, cfg)               # the title, wording or author changed: never let the owner upload the old files
         if not books.package_current(conn, cfg, pid, mp):
             raise ActionError("YieldFlow is making these files again, because something about the book changed. Try again in a few minutes.")
     if (inside := folder / books.FOLDERS.get(mp, "upload-these-files")).is_dir():

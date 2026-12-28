@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "yieldflow"
 version = "0.1.0"
-description = "Local-first pipeline that turns owner briefs into QA-checked digital products and Payhip-ready listing packages."
+description = "Local-first business that makes original digital products and sells them on marketplaces, at no upfront cost."
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
 dependencies = [

@@ -1,6 +1,6 @@
 # Market research and opportunity discovery
 
-_Last updated: 2026-12-19. Code: `src/yieldflow/research/`._
+_Last updated: 2026-12-28 (new scoring). Code: `src/yieldflow/research/`._
 
 ## What it does
 
@@ -9,9 +9,10 @@ About once a week, and never while YieldFlow is paused, the engine:
 1. **Discovers** candidate problems. They come from a curated library of practical problems people try to solve (`research/seeds.toml`, 28 topics, extendable in `~/yieldflow-data/seeds.toml`). They also come from related topics of the strongest opportunities, found with Wikipedia's "more like this" search, and from the searches trending in the US right now (Google Trends RSS, at most 3 new ideas per run, see below). A candidate is only a hypothesis until the evidence says otherwise.
 2. **Deduplicates.** Candidates are matched by resolved Wikipedia article, and by word overlap with existing opportunities (Jaccard ≥ 0.6).
 3. **Collects evidence** from the permitted sources below. Each item stores its source URL, retrieval time (UTC), whether it is **observed** or an **estimate**, and a confidence level (`opportunity_evidence` table).
-4. **Evaluates** each opportunity against the 13 questions the owner asked. Each answer is labelled observed, estimate or no data. The engine then gives a transparent score from 0 to 100.
-5. **Rejects** opportunities on insufficient evidence, restricted topics or copyright/trademark risk.
-6. **Advances** qualifying opportunities into production when `auto_advance` is on. That means a score of at least 60 with medium or high confidence. Evergreen topics go first, then the highest score, up to `max_new_products_per_week`.
+4. **Compares** it with similar products seen for sale, and with your own sales on the same shelf (both explained below).
+5. **Evaluates** each opportunity against the questions the owner asked. Each answer is labelled observed, estimate or no data. The engine then gives a transparent score from 0 to 100.
+6. **Rejects** opportunities on insufficient evidence, restricted topics or copyright/trademark risk.
+7. **Advances** qualifying opportunities into production when `auto_advance` is on. That means a score of at least 60 with medium or high confidence. Ideas with the best proof that people pay go first, then evergreen topics, then the highest score, up to `max_new_products_per_week`. While 10 finished products wait for your approval, no new ones are started (`max_waiting_approval`).
 
 Commands: `yieldflow research` (run now), `yieldflow research --check-sources`, `yieldflow opportunities`, and `yieldflow dashboard --open`. Scheduled runs happen inside `yieldflow run`, which the systemd timer triggers.
 
@@ -33,22 +34,44 @@ Terms were checked on 2026-12-16 (Google Trends RSS on 2026-12-19). The same tab
 | eBay Browse API | ❌ | Bars price modelling and aggregate statistics without permission. |
 | Amazon reviews | ❌ | There is no free review API, and scraping is prohibited. |
 | YouTube Data API | ❌ | Needs an owner key. Its policies restrict storing data and deriving metrics. |
-| Payhip / Gumroad | ❌ | No search or listing API. |
+| Payhip / Gumroad | ❌ in the running app | No search API for sellers. Gumroad's catalogue was searched during development through its official connector; see "Similar products" below. |
 
-## Scoring (0–100)
+## Scoring (0–100, new on 2026-12-28)
 
-| Part | Max | Basis | How |
-|---|---|---|---|
-| Demand | 30 | observed | Typical (median) Wikipedia human views per day over the last 60 days, log scale (10/day = 0, 5,000/day = 30) |
-| Momentum | 10 | observed | Typical day in the last 60 days vs the previous 60 |
-| Evergreen | 15 | observed | Typical day in the busiest 30-day block divided by the median block over 360 days. A ratio of 1.6 or less is evergreen and scores full points |
-| Market validation | 15 | estimate (from an observed count) | Existing books suggest people pay for this information |
-| Room to compete | 10 | estimate (from an observed count) | Over 2,000 books counts as crowded |
-| Forum discussion | 5 | observed | Hacker News titles in the last 12 months |
-| Feasibility | 10 | estimate | Product-type profile (printable checklist = low complexity) |
-| Low support burden | 5 | estimate | Product-type profile |
+The score answers three questions. Reading about a topic, borrowing a book on it or searching for it is *interest*. It earns no points for "do people pay".
 
-**Confidence:** high when 3 independent sources returned data, medium with 2, low with 1. Google Trends is not counted.
+| Question | Part | Points | Basis | How |
+|---|---|---|---|---|
+| Is there interest? | Demand (public interest) | 0 to 20 | observed | Typical (median) Wikipedia human views per day over the last 60 days, log scale: 50 a day gives about 6 points, 900 about 16, 3,000 or more 20 |
+| | Momentum | 0 to 5 | observed | Typical day in the last 60 days against the 60 before |
+| | Evergreen | 0 to 15 | observed | Typical day in the busiest 30-day block divided by the median block over 360 days. 1.6 or less is evergreen and earns all 15 |
+| Do people pay? | People pay for similar products | 0 to 20 | observed | Buyer ratings on similar paid products. If only asking prices are known: 8 points at most. Half the points if the products are only on the same shelf, not the same topic |
+| | Your own sales on this shelf | −10 to +10 | observed | Real copies sold from your products on that shelf earn 4 to 10. From 90 known days on sale without a sale, it costs 3 to 10 |
+| Is it worth making? | Room to compete | 0 to 10 | observed, or an estimate | Fewer similar products is better, and free ones cost most. If nobody has looked, the number of books on the topic gives 5 points at most |
+| | Marketplace search | 0 to 10 | estimate | Whether it belongs on a real shelf and shoppers can type it in a few words. No marketplace tells sellers how often a phrase is searched |
+| | Feasibility | 0 to 5 | estimate | How much work the product is |
+| | Money left per sale | 0 to 5 | estimate | What one download or one paperback leaves after published fees and printing |
+
+**How good the proof is** is shown in words next to the score, best first: your own products like this have sold; similar paid products have buyer ratings; others charge for it, but nothing shows how many people buy; interest only.
+
+**Confidence:** high when 3 independent sources returned data, medium with 2, low with 1. Google Trends and earlier marketplace searches are not counted.
+
+**Not scored:** forum discussion and Open Library's book count as proof of buyers. Earlier versions gave points for both. They are still shown.
+
+## Similar products (added 2026-12-28)
+
+No marketplace gives sellers a free search API, so the running app searches none of them. What it knows about rivals comes from two places, each with a date and a link:
+
+- `research/observations.toml`: 16 searches of Gumroad's catalogue made on 2026-12-28 during development, through Gumroad's official connector.
+- What you type in when you see something: `yieldflow observe "home maintenance" kdp "Title you saw" 8.99 --ratings 120`.
+
+An asking price shows what a seller hopes to get. It is never counted as a sale. The Gumroad searches showed no ratings, so they can earn an idea 8 points at most. Searches older than a year are ignored. The same prices set a new product's price (`pricing.py`).
+
+**Underserved?** YieldFlow says "possibly" only when a search returned at least 20 results and 5 or fewer were about the topic. Otherwise it says "not known" or "not by what was seen".
+
+## Learning from your own sales (added 2026-12-28)
+
+Real sales are the best evidence there is, and they change what gets made next. Every product belongs to a shelf (home, outdoors, weddings and so on, `publishing/discovery.py`). A shelf that sells scores higher at the next research run, and one that doesn't scores lower. Days only count against a shelf when the sales figures for them are really known (`finance.Known`), so a missing Amazon report is never read as "nothing sold". What happens to a product that doesn't sell is in [DISCOVERY.md](DISCOVERY.md#when-something-doesnt-sell).
 
 ## Google Trends "Trending now" RSS (added 2026-12-19, owner suggestion)
 
@@ -72,7 +95,7 @@ Feed: `https://trends.google.com/trending/rss?geo=US` (`[research] google_trends
 
 ## First live run (2026-12-16)
 
-30 real topics researched: 18 qualified, 11 rejected (all under 50 Wikipedia views a day), 1 evaluated below the threshold, 3 sent to production (minimalist living, homeschool planning, do it yourself). Top score: home maintenance, 79.6. Two transient source errors (a Wikipedia 429 and an Open Library connection reset) were recorded, not hidden. Full table in `DEVELOPMENT_STATUS.md`.
+30 real topics researched: 18 qualified, 11 rejected (all under 50 Wikipedia views a day), 1 evaluated below the threshold, 3 sent to production (minimalist living, homeschool planning, do it yourself). Top score: home maintenance, 79.6 (with the scoring of that time; the numbers can't be compared with today's). Two transient source errors (a Wikipedia 429 and an Open Library connection reset) were recorded, not hidden. Full table in `DEVELOPMENT_STATUS.md`.
 
 ## Traffic spikes (fixed 2026-12-18)
 
@@ -80,12 +103,13 @@ Views used to be averaged. Some articles get isolated days of thousands of views
 
 ## Limitations (read these)
 
-- **No source measures purchase intent or sales directly.** The score ranks *public interest and validation signals*. It is not a sales forecast. Real sales (roadmap Phase 6) must override it.
+- **No source measures purchase intent or sales directly.** The score is not a sales forecast. Only buyer ratings and your own sales say anything about buyers, and until you have some, most ideas are marked "interest only" or "others charge for it".
 - **Wikipedia readership undercounts practical how-to demand.** People search the web for "moving house checklist" rather than reading the Wikipedia article. The first live run showed "Relocation (personal)" at about 15 views/day. That's why the floor is 50/day and not the 200/day first assumed. Some genuinely popular topics will be rejected because their Wikipedia article is unpopular or badly matched.
 - **The article mapping matters.** Each topic is measured through one Wikipedia article. A poor match understates or overstates interest.
-- **Competitor pricing and customer dissatisfaction have no permitted automatic source.** They show as "no data". Pricing uses owner-entered competitor prices (`yieldflow comps`) or a labelled fallback.
-- **Open Library counts are a rough proxy.** They count books matching the words, not digital printables.
-- **Hacker News is tech-centric.** It's weighted at 5 points. It needed typo tolerance switched off: in the first live run, "composting" also matched "composing", which inflated the count from 8 to 1,528.
+- **Competitor prices and customer dissatisfaction have no permitted automatic source.** Prices come from the dated searches above and from what you type in (`yieldflow observe`, or `yieldflow comps` for one product), otherwise from a labelled fallback. Complaints show as "no data".
+- **The Gumroad searches are one day's picture of one marketplace.** They say nothing about Amazon, where the paperbacks go on sale. YieldFlow has no free, permitted way to look there (see the table above), so prices and ratings you happen to see on Amazon are the most useful thing you could type in. It's optional.
+- **Open Library counts are a rough proxy.** They count books matching the words, not digital printables. They only give up to 5 points for "room to compete", when no similar products were looked up.
+- **Hacker News is tech-centric.** It's shown but earns no points. It needed typo tolerance switched off: in the first live run, "composting" also matched "composing", which inflated the count from 8 to 1,528.
 - **Problem statements and audiences are hypotheses.** They come from the curated library, or from a template for related topics, and are labelled as such.
 - **Speed.** A full run of about 30 topics takes roughly 10 minutes, because of polite pacing and slow Open Library responses. It runs in the background weekly.
 - **Google Trends.** Only the "Trending now" RSS feed is used. In practice most trending searches are people, sport and news, so expect few evergreen ideas from it. Keyword history (the best search-demand source) needs the invitation-only API; if the owner gets alpha access, add an adapter in `research/sources.py`.

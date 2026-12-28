@@ -2,7 +2,9 @@
 
 _Researched and built 2026-12-16 (Phase 3). Every platform claim below was checked against the official documentation on that date. Re-check before relying on it, because platforms change their terms._
 
-## Decision
+> **Since 2026-12-28 the marketplaces come first** ([MARKETPLACES.md](MARKETPLACES.md)). This store has no shoppers of its own. It stays because it hosts the pictures Gumroad needs, receives Payhip's sales messages, and leaves the most from a sale if you ever switch it to live payments.
+
+## Decision (2026-12-16)
 
 YieldFlow runs **its own store on Cloudflare's free plan** with **PayPal Checkout** (official Orders v2 REST API) for payment. **Payhip stays** as a second channel: it serves EU and UK buyers, because it collects and pays their VAT, and it gives you Payhip's marketplace page.
 
@@ -24,8 +26,8 @@ YieldFlow runs **its own store on Cloudflare's free plan** with **PayPal Checkou
 | Option | Finding (official source, 2026-12-16) | Verdict |
 |---|---|---|
 | **Payhip API** | [API reference](https://payhip.com/api-reference): only **coupons** and **licence keys**. "Currently supports only the Coupon and License Key resources". There are no product, price or file endpoints. [Webhooks](https://help.payhip.com/article/115-webhooks): `paid`, `refunded`, `subscription.created`, `subscription.deleted`. Its `signature` field is SHA-256 of your API key. | It can't publish automatically. Kept for EU/UK buyers. Its webhooks feed the ledger. |
-| **Gumroad API** | Its [create product](https://www.mintlify.com/antiwork/gumroad/api/products/create) endpoint is documented as not implemented (404). Products must be created in the dashboard. | No gain over Payhip. Not used. |
-| **Ko-fi shop** | [Ko-fi fees](https://help.ko-fi.com/hc/en-us/articles/360002506494-Does-Ko-fi-take-a-fee): 5% on shop sales on the free plan, plus PayPal fees. No API for creating shop items is documented. | Manual publishing again. Not used. |
+| **Gumroad API** | On 2026-12-16 an outdated third-party copy of its docs said products can't be created. That was wrong: [Gumroad's own API page](https://gumroad.com/api) creates products, uploads files and publishes. | Used since 2026-12-19. |
+| **Ko-fi shop** | [Ko-fi fees](https://help.ko-fi.com/hc/en-us/articles/360002506494-Does-Ko-fi-take-a-fee): 5% on shop sales on the free plan, plus PayPal fees. No API for creating shop items is documented. | Manual publishing again. Built on 2026-12-19, off by default. |
 | **Lemon Squeezy** | [Getting paid](https://docs.lemonsqueezy.com/help/getting-started/getting-paid): no longer accepting sign-ups; shutting down on 31 March 2027. | Excluded. |
 | **PayPal** | REST APIs with sandbox and live ([get started](https://developer.paypal.com/api/rest/)). Orders v2 create and capture are called server-side ([Orders API](https://developer.paypal.com/api/rest/integration/orders-api/)). Webhooks are verified with `POST /v1/notifications/verify-webhook-signature` (the [current method](https://developer.paypal.com/community/blog/paypal-has-updated-its-webhook-verification-endpoint)). US fees ([merchant fees, 23 Nov 2026](https://www.paypalobjects.com/marketing/ua/pdf/US/us-merchant-fees-23-november-2026.pdf)): **3.49% + $0.49** per sale with no monthly fee. Refunds are free, but the original fee isn't returned. **The dispute fee is $15.** | Used. |
 | **Cloudflare Workers / Pages** | [Free plan](https://developers.cloudflare.com/workers/platform/pricing/): 100,000 requests a day and 10 ms CPU per request. Static assets are free and unlimited. Pages Functions count as Workers. | Used. Only `/api/*` and `/d/*` run code (`_routes.json`). |
@@ -65,7 +67,7 @@ Buyer's browser                     Store worker (Cloudflare)                 Pa
 
 ## Tax routing
 
-PayPal doesn't collect sales tax or VAT. Payhip does collect EU and UK VAT. By default, buyers whose PayPal address is in the EU or UK are offered your Payhip page **before** any money is taken (`route_to_payhip_countries` in `config.toml`). Since 1 July 2026 Payhip also collects US state sales tax as a marketplace facilitator (except Colorado, Missouri, Mississippi and Wyoming) and Canadian tax, but only on sales made through Payhip. On this store you are the seller. Whether you owe tax on it, in Georgia, other US states or elsewhere, is a question for you and an accountant: see [TAX_AND_LEGAL_GEORGIA.md](TAX_AND_LEGAL_GEORGIA.md) and item 4 of `SETUP_CHECKLIST.md`. Routing uses the buyer's PayPal account country, which won't always match where they live.
+PayPal doesn't collect sales tax or VAT. Payhip does collect EU and UK VAT. By default, buyers whose PayPal address is in the EU or UK are offered your Payhip page **before** any money is taken (`route_to_payhip_countries` in `config.toml`). Since 1 July 2026 Payhip also collects US state sales tax as a marketplace facilitator (except Colorado, Missouri, Mississippi and Wyoming) and Canadian tax, but only on sales made through Payhip. On this store you are the seller. Whether you owe tax on it, in Georgia, other US states or elsewhere, is a question for you and an accountant: see [TAX_AND_LEGAL_GEORGIA.md](TAX_AND_LEGAL_GEORGIA.md) and step 5 of `SETUP_CHECKLIST.md`. Routing uses the buyer's PayPal account country, which won't always match where they live.
 
 ## Tests
 

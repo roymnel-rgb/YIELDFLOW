@@ -20,7 +20,7 @@ from .plain import hint
 from .publishing import books, capabilities, catalogue, distribution, eligibility, fees, manual_listing
 from .publishing import marketplaces as mk
 
-# Where the owner starts an upload, in his own browser.
+# Where the owner starts an upload, in their own browser.
 START_AT = {
     "kdp": "https://kdp.amazon.com/en_US/bookshelf",
     "google_books": "https://play.google.com/books/publish",
@@ -106,7 +106,7 @@ def _product_files(cfg: Config, pid: str) -> list[dict]:
 
 
 def _place(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) -> dict:
-    """One product on one marketplace: where it stands and what he can press."""
+    """One product on one marketplace: where it stands and what the owner can press."""
     st = row["state"]
     return {
         "marketplace": row["marketplace"], "name": distribution.NAMES.get(row["marketplace"], row["marketplace"]), "state": st,
@@ -194,7 +194,7 @@ def _steps(cfg: Config, pid: str, mp: str, do: str = "upload") -> str:
 
 
 def _turn(conn: sqlite3.Connection, cfg: Config, pid: str, title: str, mp: str, st: dict) -> dict:
-    """Something only the owner can do on a marketplace, with what he needs for it."""
+    """Something only the owner can do on a marketplace, with what they need for it."""
     out = {"id": pid, "title": title, "marketplace": mp, "name": distribution.NAMES[mp], "do": st["do"], "text": st["text"],
            "start": START_AT.get(mp), "submit": mp in catalogue.BOOKS and st["do"] == "upload", "fields": [], "steps": ""}
     if st["do"] == "link":
@@ -252,7 +252,7 @@ def _log(conn: sqlite3.Connection, titles: dict[str, str], n: int = 30) -> list[
 
 
 def marketplaces(conn: sqlite3.Connection, cfg: Config) -> dict:
-    """The Marketplaces tab: what is waiting for him, where each product is,
+    """The Marketplaces tab: what waits for the owner, where each product is,
     each marketplace's switch and rules, and what happened."""
     mk.ensure_listings(conn, cfg)
     now_, found = distribution.situation(conn, cfg), eligibility.report(conn, cfg)
