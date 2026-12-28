@@ -53,8 +53,8 @@ REPORTS = {
 # -------------------------------------------------------------- reading files
 
 def _key(name: object) -> str:
-    """'Sale Price ($)' -> 'sale price'."""
-    return " ".join(re.sub(r"\([^)]*\)", " ", str(name or "")).replace("/isbn", "").lower().replace("*", "").split())
+    """'Sale Price ($)' -> 'sale price', 'ASIN/ISBN' -> 'asin'."""
+    return " ".join(re.sub(r"\([^)]*\)", " ", str(name or "")).lower().replace("/isbn", "").replace("*", "").split())
 
 
 def _header_row(rows: list[list]) -> tuple[str, int] | None:
@@ -126,8 +126,8 @@ def cents(value: object, what: str) -> int | None:
     text = value.strip()
     negative = text.startswith("(") or "-" in text[:2]
     digits = re.sub(r"[^\d.,]", "", text)
-    if re.fullmatch(r"\d+,\d{2}", digits):          # 3,99
-        digits = digits.replace(",", ".")
+    if re.search(r",\d{2}$", digits):               # 3,99 or 1.234,50
+        digits = digits.replace(".", "").replace(",", ".")
     digits = digits.replace(",", "")
     try:
         n = round(float(digits) * 100)
@@ -168,13 +168,16 @@ def when(value: object, what: str = "date") -> datetime:
         raise ImportProblem(f"The {what} \"{text[:30]}\" isn't a date YieldFlow can read. Nothing was imported.") from None
 
 
+MONTHS = {**{n.lower(): i for i, n in enumerate(month_name) if n}, **{n[:3].lower(): i for i, n in enumerate(month_name) if n}, "sept": 9}
+
+
 def report_month(text: str) -> str | None:
-    """'December 2026' or '2026-12' anywhere in the text -> '2026-12'."""
-    names = "|".join(m for m in month_name if m)
-    if m := re.search(rf"\b({names}|{'|'.join(n[:3] for n in month_name if n)})\w*\.?[ _-]+(20\d\d)\b", text, re.IGNORECASE):
-        i = [n[:3].lower() for n in month_name].index(m.group(1)[:3].lower())
-        return f"{m.group(2)}-{i:02d}"
-    if m := re.search(r"(?<!\d)(20\d\d)[-_ ]?(0[1-9]|1[0-2])(?!\d{2}[-_]?\d)", text):
+    """'December 2026' or '2026-12' anywhere in the text -> '2026-12'. A full
+    date is ignored: it is more likely the day the file was downloaded."""
+    names = "|".join(sorted(MONTHS, key=len, reverse=True))
+    if m := re.search(rf"(?<![a-z])({names})\.?[ _-]+(20\d\d)(?!\d)", text, re.IGNORECASE):
+        return f"{m.group(2)}-{MONTHS[m.group(1).lower()]:02d}"
+    if m := re.search(r"(?<!\d)(20\d\d)[-_ ]?(0[1-9]|1[0-2])(?![-_ ]?\d)", text):
         return f"{m.group(1)}-{m.group(2)}"
     return None
 

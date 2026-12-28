@@ -217,7 +217,7 @@ def cmd_marketplaces(args):
     from .publishing import capabilities, distribution, eligibility
 
     if args.matrix:
-        print(capabilities.matrix_markdown())
+        print(capabilities.matrix_markdown(), end="")
         return
     if args.action:
         if not args.name:

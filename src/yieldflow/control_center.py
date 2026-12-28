@@ -226,7 +226,7 @@ def approve(conn: sqlite3.Connection, cfg: Config, body: dict) -> str:
     pid, by = _need_id(body), "owner (Control Center)"
     if body["action"] == "decide":
         chosen = body.get("marketplaces")
-        if not isinstance(chosen, list) or not all(m in NAMES for m in chosen):
+        if not isinstance(chosen, list) or not all(isinstance(m, str) and m in NAMES for m in chosen):
             raise ActionError("Tick at least one marketplace.")
         done = mk.decide(conn, cfg, pid, chosen, by)
     else:

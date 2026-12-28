@@ -1,6 +1,7 @@
 """The central catalogue and the listing text made from it: honest, within every marketplace's limits, logged."""
 from __future__ import annotations
 
+import copy
 import re
 
 import pytest
@@ -20,8 +21,10 @@ TOPICS = {
 
 def made(topic="Moving house checklist", title=None, audience="First-time movers", tags=None, **extra):
     """TEST DATA: a finished product's record, without a database."""
-    content = {**GOOD_CONTENT, "title": title or topic, "listing": {**GOOD_CONTENT["listing"], "tags": tags or ["checklist", "printable"],
-               "description": f"A clear plan for {discovery.core_topic(topic)}. " + "Each part lists practical tasks so nothing gets forgotten. " * 3}}
+    content = copy.deepcopy(GOOD_CONTENT)
+    content["title"] = title or topic
+    content["listing"] |= {"tags": tags or ["checklist", "printable"], "description": f"A clear plan for {discovery.core_topic(topic)}. "
+                           + "Each part lists practical tasks so nothing gets forgotten. " * 3}
     brief = {"id": "x", "topic": topic, "audience": audience}
     return catalogue.from_content("x", content, brief, 3.99, "USD", **{"has_bundle": True, "has_planner": True, **extra})
 

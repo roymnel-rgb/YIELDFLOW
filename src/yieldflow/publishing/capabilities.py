@@ -276,7 +276,8 @@ def matrix_markdown() -> str:
         "**Neither Gumroad nor Payhip can bring you your first buyer.** Both open their marketplace only after you have "
         "already sold something: $100 on Gumroad, $50 on Payhip. **Amazon KDP can.** A paperback is in Amazon's search from "
         "the day it goes live. So YieldFlow turns each product into a book as well as a download, and treats the Gumroad "
-        "and Payhip marketplaces as something to unlock later.",
+        "and Payhip marketplaces as something to unlock later. Being findable makes a first sale possible, not certain: "
+        "many similar planners are already on sale there.",
         "",
         "## Who does what",
         "",
@@ -295,7 +296,8 @@ def matrix_markdown() -> str:
         out += ["", "| Step | Class | How |", "|---|---|---|"]
         out += [f"| {label} | {CLASS_TEXT[p.ops[key][0]]} | {p.ops[key][1]} |" for key, label in OPERATIONS]
         out.append("")
-    out += ["## Looked at and not added", "", "| Marketplace | Why not |", "|---|---|"]
+    out += ["## Looked at and not added", "", "Nothing was built for these, so some reasons rest on news or other third-party pages "
+            "instead of the marketplace's own.", "", "| Marketplace | Why not |", "|---|---|"]
     out += [f"| {name} | {why} |" for name, why in NOT_ADDED]
     out.append("")
     return "\n".join(out)
