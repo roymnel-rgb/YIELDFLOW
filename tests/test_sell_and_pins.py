@@ -284,7 +284,7 @@ def test_pin_picture_goes_on_the_site_and_fills_in_pinterests_save_page(cfg, con
     assert (site / "pins" / f"{pid}-cover.png").is_file()
     robots = (site / "robots.txt").read_text()
     assert robots.startswith("User-agent: *\nDisallow: /\n") and "Pinterestbot\nAllow: /pins/\nDisallow: /" in robots
-    out = pins.today(conn, cfg, lambda url: (200, "") if url == f"https://fixture.pages.dev/pins/{pid}-cover.png" else (404, ""))
+    out = pins.today(conn, cfg, lambda url: (200, "\ufffdPNG") if url == f"https://fixture.pages.dev/pins/{pid}-cover.png" else (200, "<!doctype html>"))
     u = urlsplit(out["pin"]["save_url"])
     q = parse_qs(u.query)
     assert u.netloc == "www.pinterest.com" and q["url"] == [pin["link"]] and q["description"] == [pin["text"]]

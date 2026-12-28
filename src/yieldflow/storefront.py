@@ -132,16 +132,19 @@ def _seo_head(site_url: str, pid: str, c: dict, price: float, currency: str, img
 
 
 def build(products: list[dict], site_dir: Path, store_name: str, currency: str, payments: dict | None = None, site_url: str = "",
-          pins: list[tuple[str, Path]] | None = None) -> Path:
+          pins: list[tuple[str, Path]] | None = None, covers: list[tuple[str, Path]] | None = None) -> Path:
     """payments: {"client_id": public PayPal client id, "env": "sandbox"|"live"} once the store is set up.
     site_url: the public address (https://<project>.pages.dev) for link previews and the sitemap.
-    pins: (file name, picture) of pins waiting to be posted, so Pinterest can fetch them (marketing/pins.py)."""
+    pins: (file name, picture) of pins waiting to be posted, so Pinterest can fetch them (marketing/pins.py).
+    covers: (file name, picture) of products approved for Gumroad, which fetches covers from a web address."""
     tmp = site_dir.with_name(site_dir.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp)
     (tmp / "p").mkdir(parents=True)
     (tmp / "img").mkdir()
     (tmp / "style.css").write_text(CSS)
+    for name, src in covers or []:
+        shutil.copy2(src, tmp / "img" / name)
     if pins:
         (tmp / "pins").mkdir()
         for name, src in pins:

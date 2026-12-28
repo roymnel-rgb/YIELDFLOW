@@ -454,7 +454,7 @@ def cmd_listed(args):
         url = marketplaces.record_manual(conn, cfg, args.id, args.marketplace, args.url)
     except (KeyError, ValueError) as exc:
         sys.exit(str(exc))
-    print(f"Recorded: {args.id} is on {marketplaces.MARKET_NAMES[args.marketplace]} at {url}.")
+    print(f"Recorded: {args.id} is on {marketplaces.NAMES[args.marketplace]} at {url}.")
 
 
 def cmd_gumroad(args):

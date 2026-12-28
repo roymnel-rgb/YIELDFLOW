@@ -25,17 +25,18 @@ from .briefs import Brief, load_dir
 from .config import Config
 from .db import log_event, now
 from .llm import LLM, LLMUnavailable
+from .publishing import books, catalogue, discovery
 from .publishing.payhip import PayhipManualPublisher
-from .render import images, office, pdf
+from .render import images, office, pdf, planner
 
 MAX_ATTEMPTS = 3
 ACTIVE_STAGES = ("new", "generated", "rendered", "qa_passed")
 # What the next step does, and how many steps remain, for each active stage.
 STEP_TEXT = {
     "new": "Writing the content with local AI",
-    "generated": "Designing the PDF, cover images and editable files",
+    "generated": "Designing the PDF, planner, book, cover images and editable files",
     "rendered": "Quality-checking",
-    "qa_passed": "Preparing the listing (title, description, price, images)",
+    "qa_passed": "Preparing the listings (titles, descriptions, keywords, price, images)",
 }
 STEPS_LEFT = {"new": 4, "generated": 3, "rendered": 2, "qa_passed": 1}
 
@@ -156,7 +157,8 @@ def add_competitor_prices(conn, cfg: Config, pid: str, prices: list[float], sour
     return reprice(conn, cfg, pid)
 
 
-def _files(cfg: Config, pid: str) -> dict:
+def product_files(cfg: Config, pid: str) -> dict:
+    """Every file made for a product. Books live in work/<id>/book (publishing/books.py)."""
     d = cfg.work_dir / pid
     return {
         "pdf_letter": d / f"{pid}-us-letter.pdf",
@@ -169,7 +171,34 @@ def _files(cfg: Config, pid: str) -> dict:
         "xlsx": d / f"{pid}-tracker.xlsx",
         "csv": d / f"{pid}-list.csv",
         "zip": d / f"{pid}-editable-bundle.zip",
+        # The full write-in planner (render/planner.py), in both paper sizes.
+        "planner_letter": d / f"{pid}-planner-us-letter.pdf",
+        "planner_a4": d / f"{pid}-planner-a4.pdf",
     }
+
+
+_files = product_files
+
+
+def _record(cfg: Config, pid: str, content: dict, brief: dict, price: float | None) -> dict:
+    files = product_files(cfg, pid)
+    return catalogue.from_content(pid, content, brief, price, cfg.currency, has_bundle=files["zip"].is_file(),
+                                  has_planner=files["planner_letter"].is_file(), files=files)
+
+
+def _book_details(conn, cfg: Config, record: dict) -> dict:
+    """The book's title and texts, with any wording the owner fixed himself."""
+    row = conn.execute("SELECT overrides_json FROM listing_details WHERE product_id = ? AND marketplace = 'kdp'", (record["id"],)).fetchone()
+    return {**books.build_details(cfg, record, "kdp"), **(json.loads(row["overrides_json"]) if row else {})}
+
+
+def render_planner(conn, cfg: Config, pid: str, content: dict, brief: dict, price: float | None) -> None:
+    """The planner edition (download) and the paperback made from it."""
+    files, record = product_files(cfg, pid), _record(cfg, pid, content, brief, price)
+    title, subtitle = discovery.book_title(record)
+    planner.render_editions(record, discovery.family_for(record).key, files["planner_letter"], files["planner_a4"], title=title,
+                            subtitle=subtitle, author=books.author(cfg), accent=images.palette_for(pid)[0])
+    books.ensure_files(cfg, record, _book_details(conn, cfg, record))
 
 
 def _advance(conn, pid: str, stage: str, **fields) -> None:
@@ -207,11 +236,14 @@ def step(conn: sqlite3.Connection, cfg: Config, llm: LLM, row: sqlite3.Row) -> N
         images.render_square(content["title"], pid, files["square"])
         images.render_pin(content["title"], content["subtitle"], pid, files["pin"])
         office.render_all(content, files, cfg.store_name)
+        render_planner(conn, cfg, pid, content, brief.to_dict(), row["price"])
         _advance(conn, pid, "rendered")
     elif stage == "rendered":
         content = json.loads(row["content_json"])
         if not files["zip"].exists():  # rendered by a version without editable formats
             office.render_all(content, files, cfg.store_name)
+        if not files["planner_letter"].exists():  # ... or without the planner edition
+            render_planner(conn, cfg, pid, content, brief.to_dict(), row["price"])
         others = [
             json.loads(r["content_json"])
             for r in conn.execute("SELECT content_json FROM products WHERE id != ? AND content_json IS NOT NULL", (pid,))
@@ -225,21 +257,94 @@ def step(conn: sqlite3.Connection, cfg: Config, llm: LLM, row: sqlite3.Row) -> N
             if r["t"]
         }
         report = qa.run(content, {k: str(v) for k, v in files.items()}, row["price"], len(brief.evidence), titles, others)
+        record = _record(cfg, pid, content, brief.to_dict(), row["price"])
+        details = _book_details(conn, cfg, record)
+        books.ensure_files(cfg, record, details)
+        report["checks"] += books.check(cfg, record, details)
+        report["passed"] = all(c["ok"] for c in report["checks"])
         _advance(conn, pid, "qa_passed" if report["passed"] else "qa_failed", qa_report_json=json.dumps(report))
     elif stage == "qa_passed":
-        publisher = PayhipManualPublisher(cfg.store_name, cfg.currency)
-        product = {
-            "id": pid,
-            "content": json.loads(row["content_json"]),
-            "price": row["price"],
-            "price_source": row["price_source"],
-            "brief": brief.to_dict(),
-            "net_estimate": pricing.net_after_fees(
-                row["price"], cfg.payhip_fee_percent, cfg.paypal_fee_percent, cfg.paypal_fixed_fee
-            ),
-        }
-        publisher.prepare(product, {k: str(v) for k, v in files.items()}, cfg.queue_dir)
+        prepare_listing(conn, cfg, pid)
         _advance(conn, pid, "awaiting_publish")
+
+
+def prepare_listing(conn: sqlite3.Connection, cfg: Config, pid: str) -> Path:
+    """Write the product's listing-queue folder: files to upload, pictures and
+    one instruction sheet for each marketplace. Swapped in whole."""
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    content, brief, files = json.loads(row["content_json"]), json.loads(row["brief_json"]), product_files(cfg, pid)
+    product = {
+        "id": pid,
+        "content": content,
+        "price": row["price"],
+        "price_source": row["price_source"],
+        "brief": brief,
+        "net_estimate": pricing.net_after_fees(row["price"], cfg.payhip_fee_percent, cfg.paypal_fee_percent, cfg.paypal_fixed_fee),
+    }
+    record = _record(cfg, pid, content, brief, row["price"])
+
+    def add_books(folder: Path) -> None:
+        for mp in catalogue.BOOKS:
+            books.write_package(cfg, record, catalogue.details(conn, cfg, pid, mp), mp, folder)
+
+    return PayhipManualPublisher(cfg.store_name, cfg.currency).prepare(
+        product, {k: str(v) for k, v in files.items()}, cfg.queue_dir,
+        listing=catalogue.details(conn, cfg, pid, "payhip"), extras=add_books if record["has_planner"] else None)
+
+
+def add_planner(conn: sqlite3.Connection, cfg: Config, pid: str) -> bool:
+    """Give a product finished by an older version its planner edition and
+    book. Same text, so no AI is needed and its stage doesn't change. False if
+    the book fails its checks (the product stays as it was)."""
+    row = conn.execute("SELECT content_json, brief_json, price, qa_report_json FROM products WHERE id = ?", (pid,)).fetchone()
+    content, brief = json.loads(row["content_json"]), json.loads(row["brief_json"])
+    render_planner(conn, cfg, pid, content, brief, row["price"])
+    record = _record(cfg, pid, content, brief, row["price"])
+    checks = books.check(cfg, record, _book_details(conn, cfg, record))
+    if not all(c["ok"] for c in checks):
+        for key in ("planner_letter", "planner_a4"):
+            product_files(cfg, pid)[key].unlink(missing_ok=True)
+        with conn:
+            log_event(conn, pid, "planner_failed", "; ".join(f"{c['name']}: {c['detail']}" for c in checks if not c["ok"])[:500])
+        return False
+    report = json.loads(row["qa_report_json"] or '{"passed": true, "checks": []}')
+    report["checks"] = [c for c in report["checks"] if not c["name"].startswith("book: ")] + checks
+    with conn:
+        conn.execute("UPDATE products SET qa_report_json = ? WHERE id = ?", (json.dumps(report), pid))
+    prepare_listing(conn, cfg, pid)
+    with conn:
+        log_event(conn, pid, "planner_added", "")
+    return True
+
+
+def without_planner(conn: sqlite3.Connection, cfg: Config) -> list[sqlite3.Row]:
+    """Finished products made before planners existed. ``shown``: how many
+    marketplaces have it on sale or approved (the test store doesn't count,
+    because nobody can buy there)."""
+    rows = conn.execute(
+        "SELECT p.id, (SELECT COUNT(*) FROM listings l WHERE l.product_id = p.id AND (l.marketplace != 'store' OR ?)"
+        " AND l.state NOT IN ('pending_approval', 'rejected')) shown FROM products p"
+        " WHERE p.stage IN ('awaiting_publish', 'published') AND p.content_json IS NOT NULL ORDER BY p.created_at, p.id",
+        (1 if cfg.paypal_env == "live" else 0,)).fetchall()
+    return [r for r in rows if not product_files(cfg, r["id"])["planner_letter"].is_file()]
+
+
+def upgrade_finished(conn: sqlite3.Connection, cfg: Config, stop: StopRequested | None = None) -> list[str]:
+    """Add the planner edition to finished products nobody has approved yet.
+    Approved ones are left alone: improve.py asks the owner first."""
+    done = []
+    for r in without_planner(conn, cfg):
+        if r["shown"] or control.is_paused(conn) or (stop and stop.flag):
+            continue
+        if conn.execute("SELECT 1 FROM events WHERE product_id = ? AND kind = 'planner_failed'", (r["id"],)).fetchone():
+            continue                                   # tried already; the checks said no
+        try:
+            if add_planner(conn, cfg, r["id"]):
+                done.append(r["id"])
+        except Exception as exc:                       # one product must not stop the others
+            with conn:
+                log_event(conn, r["id"], "planner_failed", str(exc)[:500])
+    return done
 
 
 def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequested | None = None, max_steps: int = 1000) -> dict:
@@ -259,6 +364,7 @@ def run_once(conn: sqlite3.Connection, cfg: Config, llm: LLM, stop: StopRequeste
         if left:
             progress.finish(conn, "produce", f"{summary['steps']} step(s) done"
                             + ("; local AI not available" if summary.get("llm_unavailable") else ""))
+    summary["planners_added"] = upgrade_finished(conn, cfg, stop)
     rebuild_site(conn, cfg)
     return summary
 
@@ -313,21 +419,22 @@ def mark_published(conn: sqlite3.Connection, cfg: Config, pid: str, url: str) ->
         raise KeyError(f"no product {pid!r}")
     if row["stage"] not in ("awaiting_publish", "published"):
         raise ValueError(f"{pid} is at stage {row['stage']!r}, not ready to publish")
+    from .publishing import marketplaces
+
+    if other := marketplaces.taken_by(conn, "payhip", pid, key=key, url=url.strip()):
+        raise ValueError(f"That Payhip link already belongs to '{other}'. Each product needs its own listing.")
     _advance(conn, pid, "published", payhip_url=url.strip(), payhip_key=key)
-    with conn:  # the owner put it on sale himself, which settles the approval
-        conn.execute(
-            "UPDATE listings SET state = 'published', url = ?, external_key = ?, published_at = ?, updated_at = ?,"
-            " attempts = 0, last_error = NULL WHERE product_id = ? AND marketplace = 'payhip'",
-            (url.strip(), key, now(), now(), pid))
     with conn:  # the owner uploaded it himself: that is his approval for Payhip
         n = conn.execute(
             "UPDATE listings SET state = 'published', url = ?, external_key = ?, published_at = ?, last_error = NULL,"
             " approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)'),"
-            " updated_at = ? WHERE product_id = ? AND marketplace = 'payhip' AND state != 'verified'",
+            " attempts = 0, needs = NULL, updated_at = ? WHERE product_id = ? AND marketplace = 'payhip' AND state != 'verified'",
             (url.strip(), key, now(), now(), now(), pid),
         ).rowcount
         if n:
             log_event(conn, pid, "listing:payhip:published", f"{url.strip()} (recorded by owner)")
+            catalogue.record(conn, pid, "payhip", "published", url.strip(), "owner")
+    marketplaces.confirm_shown(conn, cfg, pid, "payhip")
     rebuild_site(conn, cfg)
     return key
 
@@ -351,5 +458,9 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
         payments = {"client_id": pp[f"{cfg.paypal_env}_client_id"], "env": cfg.paypal_env}
     from .marketing import pins
 
+    # Approved for Gumroad: its cover has to be on the web, because Gumroad only takes covers from an address.
+    covers = [(f"{r['product_id']}.png", product_files(cfg, r["product_id"])["cover"]) for r in conn.execute(
+        "SELECT product_id FROM listings WHERE marketplace = 'gumroad' AND approved_at IS NOT NULL AND state NOT IN ('rejected', 'pending_approval')"
+        " ORDER BY product_id")]
     return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments, cfg.store_url,
-                            pins=pins.site_images(conn, cfg))
+                            pins=pins.site_images(conn, cfg), covers=[c for c in covers if c[1].is_file()])

@@ -32,6 +32,7 @@ from pathlib import Path
 
 from . import sell, store
 from .config import Config
+from .publishing import distribution
 
 JOB_TEXT = {
     "research": "Checking market demand",
@@ -65,16 +66,6 @@ NEXT_STEP = [
 ]
 STAGE_STEP = {"new": 0, "generated": 1, "rendered": 2, "qa_passed": 3, "awaiting_publish": 4, "published": 6,
               "qa_failed": 2, "failed": 0}
-LISTING_TEXT = {
-    "pending_approval": "waiting for your approval",
-    "approved": "approved, uploads next run",
-    "published": "uploaded, being checked",
-    "verified": "live (checked)",
-    "waiting_owner": "needs you",
-    "rejected": "rejected by you",
-    "failed": "upload failed",
-}
-MARKETS = {"payhip": "Payhip", "store": "Own store", "gumroad": "Gumroad", "kofi": "Ko-fi"}
 OPP_TEXT = {"queued": "in production", "qualified": "worth making", "evaluated": "not strong enough yet",
             "rejected": "rejected", "new": "waiting to be checked", "error": "could not be checked"}
 ERROR_KINDS = {"error", "job_error", "research_error", "store_sync_failed", "deploy_failed", "marketing_failed",
@@ -153,6 +144,15 @@ def _titles(conn: sqlite3.Connection) -> dict[str, str]:
     return titles
 
 
+def _listing_rows(conn: sqlite3.Connection, tail: str = "") -> list[sqlite3.Row]:
+    """Listings, also from a database an older version made (no ``needs`` column yet)."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
+    needs = "needs" if "needs" in have else "NULL AS needs"
+    if "needs" not in have and "needs" in tail:
+        return []
+    return conn.execute(f"SELECT product_id, marketplace, state, url, last_error, approved_at, updated_at, {needs} FROM listings{tail}").fetchall()
+
+
 def describe_event(kind: str, message: str | None, title: str | None) -> tuple[str, str]:
     """Plain-English line and level (info | attention | error) for an event."""
     msg = (message or "").strip()
@@ -169,9 +169,14 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
         return who + stage_text.get(st, st), ("error" if st in ("qa_failed", "failed") else "info")
     if kind.startswith("listing:"):
         _, mp, st = (kind.split(":") + ["", ""])[:3]
-        text = f"{who}{MARKETS.get(mp, mp)} listing {LISTING_TEXT.get(st, st)}"
-        if st == "not_live":
-            text = f"{who}{MARKETS.get(mp, mp)} page not live yet"
+        where = distribution.NAMES.get(mp, mp)
+        text = {
+            "not_live": f"{who}no longer found on {where}",
+            "delayed": f"{who}{where} was busy or offline; trying again later",
+            "updated": f"{who}{where} listing updated ({msg})",
+            "update_failed": f"{who}{where} didn't take an update; trying again later",
+            "no_cover": f"{who}on {where} without a cover picture for now",
+        }.get(st, f"{who}{where} listing {distribution.SHORT.get(st, st)}")
         return text + (f" ({msg})" if msg and level != "info" else ""), level
     if kind == "research_run":
         try:
@@ -190,6 +195,8 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
         "sell_on": "you turned Sell mode on", "sell_off": "you turned Sell mode off",
         "auto_approved": f"approved automatically ({msg})",
         "gumroad_connected": "Gumroad connected",
+        "marketplace_on": f"you switched {msg} on", "marketplace_off": f"you switched {msg} off",
+        "planner_added": "write-in planner and paperback added",
         "started": "you started YieldFlow", "stopped": "you stopped YieldFlow",
         "metricool:exported": "Metricool posting plan written",
         "llm_unavailable": "local AI (Ollama) is not answering; will retry",
@@ -266,15 +273,16 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
             bars.append(d)
 
     # Products and their journey
-    listings: dict[str, dict[str, str]] = {}
-    for r in conn.execute("SELECT product_id, marketplace, state, url FROM listings"):
-        listings.setdefault(r["product_id"], {})[r["marketplace"]] = r["state"]
+    listings: dict[str, list] = {}
+    for r in _listing_rows(conn):
+        listings.setdefault(r["product_id"], []).append(r)
     products = []
     for r in conn.execute("SELECT id, stage, price, last_error, qa_report_json, updated_at FROM products ORDER BY updated_at DESC LIMIT 12"):
         step = STAGE_STEP.get(r["stage"], 0)
-        ls = set(listings.get(r["id"], {}).values())
+        mine = listings.get(r["id"], [])
+        ls = {x["state"] for x in mine}
         if step >= 4:
-            if ls & {"approved", "published", "verified"}:
+            if ls & {"approved", "publishing", "submitted", "waiting_owner", "published", "verified"}:
                 step = max(step, 5)
             if ls & {"published"}:
                 step = max(step, 6)
@@ -285,7 +293,7 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
             problem = "failed the quality check" + (f" ({_qa_reasons(r['qa_report_json'])})" if _qa_reasons(r["qa_report_json"]) else "")
         elif r["stage"] == "failed":
             problem = "stopped after repeated errors" + (f": {r['last_error'][:160]}" if r["last_error"] else "")
-        elif ls & {"failed", "waiting_owner"}:
+        elif any(x["state"] == "failed" or (x["state"] == "waiting_owner" and x["needs"] != "upload") for x in mine):
             problem = "upload needs you"
         command = None
         if problem:
@@ -296,7 +304,7 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
             "id": r["id"], "title": titles.get(r["id"], r["id"]), "stage": r["stage"], "step": step, "steps": len(JOURNEY),
             "now": NEXT_STEP[step] if not problem else "Problem: " + problem, "problem": bool(problem), "command": command,
             "price": f"{r['price']:.2f} {cfg.currency}" if r["price"] else None,
-            "where": {MARKETS.get(mp, mp): LISTING_TEXT.get(s, s) for mp, s in listings.get(r["id"], {}).items()},
+            "where": {distribution.NAMES.get(x["marketplace"], x["marketplace"]): distribution.short(x) for x in mine},
             "updated_at": r["updated_at"],
         })
     stage_counts = {r["stage"]: r["n"] for r in conn.execute("SELECT stage, COUNT(*) n FROM products GROUP BY stage")}
@@ -322,12 +330,11 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
 
     # Uploads
     uploads = []
-    for r in conn.execute("SELECT product_id, marketplace, state, url, last_error, updated_at FROM listings"
-                          " WHERE state != 'pending_approval' ORDER BY updated_at DESC LIMIT 8"):
-        uploads.append({"title": titles.get(r["product_id"], r["product_id"]), "where": MARKETS.get(r["marketplace"], r["marketplace"]),
-                        "status": LISTING_TEXT.get(r["state"], r["state"]),
+    for r in _listing_rows(conn, " WHERE state != 'pending_approval' AND COALESCE(last_error, '') != 'not selected' ORDER BY updated_at DESC LIMIT 8"):
+        uploads.append({"title": titles.get(r["product_id"], r["product_id"]),
+                        "where": distribution.NAMES.get(r["marketplace"], r["marketplace"]), "status": distribution.short(r),
                         "url": r["url"] if r["url"] and r["url"].startswith("https://") else None,
-                        "problem": (r["last_error"] or "")[:200] if r["state"] in ("failed", "waiting_owner") else None,
+                        "problem": (r["last_error"] or "")[:200] if r["state"] in ("failed", "waiting_owner") and r["needs"] != "upload" else None,
                         "at": r["updated_at"]})
 
     # Sales (real money only; test money counted separately)
@@ -358,6 +365,14 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
     for p in products:
         if p["problem"]:
             needs.append({"what": p["title"], "detail": p["now"], "command": p["command"]})
+    by_place: dict[str, list[str]] = {}
+    for r in _listing_rows(conn, " WHERE state = 'waiting_owner' AND needs = 'upload' ORDER BY approved_at, product_id"):
+        if distribution.is_enabled(conn, cfg, r["marketplace"]):
+            by_place.setdefault(r["marketplace"], []).append(titles.get(r["product_id"], r["product_id"]))
+    for mp, names in by_place.items():
+        needs.append({"what": f"{len(names)} product(s) ready for you to upload on {distribution.NAMES[mp]} "
+                              f"({distribution.BY_HAND.get(mp, ('a few minutes',))[0]} each)",
+                      "detail": ", ".join(names[:3]), "command": "yieldflow center (Marketplaces tab)"})
 
     # Activity feed
     activity = []

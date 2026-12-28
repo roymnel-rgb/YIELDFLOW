@@ -112,8 +112,11 @@ def careful_words(content: dict) -> list[str]:
     return sorted({m.group(0).lower() for m in CAREFUL_RE.finditer(text)})
 
 
-def _auto_marketplaces(cfg: Config) -> list[str]:
-    return ["gumroad"] + (["store"] if cfg.paypal_env != "live" else [])
+def _auto_marketplaces(conn: sqlite3.Connection, cfg: Config) -> list[str]:
+    from .publishing import distribution
+
+    names = ["gumroad"] + (["store"] if cfg.paypal_env != "live" else [])
+    return [mp for mp in names if distribution.is_enabled(conn, cfg, mp)]
 
 
 def hold_reason(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
@@ -149,8 +152,8 @@ def auto_approve(conn: sqlite3.Connection, cfg: Config) -> list[str]:
     from .publishing import marketplaces as mk
 
     mk.ensure_listings(conn, cfg)
-    done, markets = [], _auto_marketplaces(cfg)
-    for row in _pending(conn, markets):
+    done, markets = [], _auto_marketplaces(conn, cfg)
+    for row in _pending(conn, markets) if markets else []:
         if hold_reason(conn, row):
             continue
         for mp in markets:

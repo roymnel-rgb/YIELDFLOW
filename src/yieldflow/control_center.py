@@ -59,6 +59,7 @@ from pathlib import Path
 from . import control, monitor, ops, pipeline, sell, store
 from .config import Config
 from .db import connect, log_event, now
+from .plain import hint
 
 PORT = 8770
 SIGNATURE = "yieldflow-control-center"
@@ -82,40 +83,9 @@ LISTING_TEXT = {
     "failed": "Upload failed",
 }
 
-# Known problems -> what to do, in plain English. Matched case-insensitively
-# against an error's text; the first match wins.
-HINTS = [
-    (r"cloudflare|ray id|blocked|security check|captcha",
-     "The website's security check stopped the automated browser. Upload this one by hand with the copy-paste helper "
-     "(Publish tab), then paste the product link back here."),
-    (r"ollama|local ai|llm_unavailable|connection refused.*11434",
-     "The local AI (Ollama) isn't answering. Restarting the laptop usually fixes it; YieldFlow retries by itself."),
-    (r"database is locked",
-     "YieldFlow was busy saving something. Try again in a minute."),
-    (r"not set up|not configured|store setup|admin_token",
-     "Your own store isn't set up yet. Follow SETUP_CHECKLIST.md (free Cloudflare and PayPal test app), then run the store setup once."),
-    (r"sign[ -]?in|log[ -]?in|session expired|2fa|two-factor",
-     "A website needs you to sign in. Sign in yourself in the YieldFlow browser window, then press Retry."),
-    (r"originality|original|shared 5-word",
-     "The product was too similar to another one. Press Retry to have it rewritten, or Reject it."),
-    (r"timed? ?out|temporarily unavailable|urlopen error|name or service not known|network is unreachable",
-     "A website didn't answer. Check the laptop is online; YieldFlow retries by itself."),
-    (r"duplicate|already listed|already recorded",
-     "This looks like it is already listed there. Check the marketplace and delete any extra copy yourself."),
-]
-
 
 class ActionError(RuntimeError):
     """An owner action that could not be done; the message is plain English."""
-
-
-def hint(text: str | None) -> str | None:
-    if not text:
-        return None
-    for pattern, advice in HINTS:
-        if re.search(pattern, text, re.IGNORECASE):
-            return advice
-    return None
 
 
 def explain(exc: BaseException) -> str:
@@ -171,10 +141,12 @@ def _product_files(cfg: Config, pid: str) -> list[dict]:
 
 def _sheets(cfg: Config, pid: str) -> list[dict]:
     """Copy-paste upload sheets (PUBLISH-ON-<NAME>.md) in the product's folder."""
-    folder = cfg.queue_dir / pid
+    from .publishing.books import SHEETS
+
+    folder, books = cfg.queue_dir / pid, {name: mp for mp, name in SHEETS.items()}
     out = []
     for f in sorted(folder.glob("PUBLISH-ON-*.md")) if folder.is_dir() else []:
-        key = f.stem.split("PUBLISH-ON-", 1)[1].lower().replace("-", "")
+        key = books.get(f.name) or f.stem.split("PUBLISH-ON-", 1)[1].lower().replace("-", "")
         out.append({"marketplace": key, "name": MARKET_NAMES.get(key, key.title()), "file": f.name,
                     "text": f.read_text(encoding="utf-8", errors="replace")[:20000]})
     return out
@@ -213,11 +185,11 @@ def review(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
             "SELECT price, source, observed_at FROM competitor_prices WHERE product_id = ? ORDER BY observed_at DESC LIMIT 20", (r["id"],))]
         out.append({
             "id": r["id"], "stage": r["stage"],
-            "title": lj.get("title") or content.get("title") or r["id"],
+            "title": content.get("title") or lj.get("title") or r["id"],
             "price": r["price"], "currency": cfg.currency, "price_source": r["price_source"],
             "net_estimate": lj.get("estimated_payout_per_sale"),
-            "description": lj.get("description") or listing.get("description", ""),
-            "bullets": listing.get("bullet_points", []), "tags": lj.get("tags") or listing.get("tags", []),
+            "description": listing.get("description") or lj.get("description", ""),
+            "bullets": listing.get("bullet_points", []), "tags": listing.get("tags") or lj.get("tags", []),
             "files": _product_files(cfg, r["id"]), "sheets": _sheets(cfg, r["id"]),
             "listings": listings.get(r["id"], []), "qa": qa, "competitor_prices": comps,
             "problem": (r["last_error"] or "")[:400] if r["stage"] in ("failed", "qa_failed") else None,
@@ -310,11 +282,12 @@ def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = N
 
     Approval is still required: only listings in state 'approved' are sent.
     Payhip and Ko-fi are never driven from here (copy-paste helper instead)."""
+    from .publishing import distribution
     from .publishing import marketplaces as mk
 
     mk.ensure_listings(conn, cfg)
     summary, needs = [], []
-    for mp in mk.enabled(cfg):
+    for mp in distribution.enabled(conn, cfg):
         if mp not in API_MARKETS:
             continue
         ids = [r["product_id"] for r in conn.execute(

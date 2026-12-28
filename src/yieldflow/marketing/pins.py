@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..config import Config
+from ..publishing.marketplaces import picture_online
 from ..render import images
 from . import promotions
 from .links import best_link, live_links, utm
@@ -157,11 +158,7 @@ def save_link(cfg: Config, row: sqlite3.Row, fetch) -> str | None:
     if not cfg.store_url:
         return None
     media = f"{cfg.store_url}/pins/{public_name(row)}"
-    try:
-        status, _ = fetch(media)
-    except OSError:
-        return None
-    if status != 200:
+    if not picture_online(media, fetch):
         return None
     return SAVE_URL + "?" + urlencode({"url": row["link"], "media": media, "description": row["text"]})
 

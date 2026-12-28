@@ -1,62 +1,111 @@
-"""Marketplace publishing with owner approval, duplicate guards and verification.
+"""Does the work on each marketplace: approve, publish, update, check.
 
-Every finished (QA-passed) product gets one ``listings`` row per marketplace:
+Every finished (QA-passed) product gets one ``listings`` row per marketplace
+that is switched on (distribution.py):
 
-    pending_approval --approve--> approved --publish--> published --verify--> verified
-            \\--reject--> rejected      \\--> waiting_owner (sign-in, CAPTCHA, duplicate found)
-                                        \\--> failed (after retries; shown on the dashboard)
+    pending_approval --approve--> approved --> publishing --> published --> verified
+            \\--reject--> rejected     |              \\--> failed (after retries)
+                                       \\--> waiting_owner --> submitted (Amazon is checking it)
 
 - Nothing is published before the owner approves it (``[publishing]
-  require_approval = true``, the default). The own store's existing
-  ``auto_publish`` switch counts as approval for the own store only.
-- Duplicates are prevented three ways: one row per product and marketplace
-  (primary key), a published listing is never published again, and the Payhip
-  adapter refuses to add a product whose exact title is already in the
-  owner's Payhip product list.
-- Publication is verified by fetching the public product page and checking
-  that it answers and shows the title. Unverified listings are retried, then
-  flagged.
+  require_approval = true``, the default). He approves once and ticks the
+  marketplaces (``decide``). The own store's existing ``auto_publish`` switch
+  counts as approval for the own store only.
+- Duplicates are prevented by: one row per product and marketplace (primary
+  key); a row is claimed ("publishing") before anything is sent; a live
+  listing is never published again; the Gumroad adapter adopts a draft with
+  the same title instead of making a second one; and the same link or
+  marketplace id can't be recorded for two products.
+- A temporary problem (the site is busy or offline) waits longer each time and
+  gives up after ``MAX_TEMPORARY`` tries. Anything else fails after
+  ``MAX_TRIES``. One marketplace's problem never holds up the others.
+- PAUSE/STOP is the global emergency stop. It is checked before every product
+  and before every write, so a pause takes effect in the middle of a pass.
+- Live listings are looked at again (``verify_published``), so a product that
+  was taken down is noticed. Every step is written to ``listing_log``.
 
-Gumroad is published through its official API (create draft, files,
-cover, publish). Ko-fi forbids robots and has no product API, so it gets a
-step-by-step upload sheet and waits for the owner ("waiting_owner"), who
-then runs ``yieldflow listed``. Neither site is ever opened in a browser
-(see docs/MARKETPLACES.md).
+Gumroad and the own store are published through official APIs. Payhip, Amazon
+KDP, Google Play Books and Ko-fi have no way for software to add products, so
+those listings wait for the owner with everything prepared. None of these
+sites is ever opened in a browser (docs/MARKETPLACES.md).
 
-Adding a marketplace = writing a class with ``name``, ``publish(conn, cfg,
-ids)`` and ``public_url(cfg, row)``, and registering it in ``ADAPTERS``.
-Optional: ``verify_listings(conn, cfg, rows)`` to verify through an API
+Adding a marketplace: a class with ``name``, ``available(cfg)``,
+``publish(conn, cfg, ids)`` and ``public_url(cfg, pid)`` registered in
+``ADAPTERS``, a line in ``distribution.NAMES``, and its rules in
+``capabilities.PLATFORMS``. Optional: ``update(conn, cfg, pid)`` for changing
+a live listing, ``verify_listings(conn, cfg, rows)`` to check through an API
 instead of fetching the public page, ``auto_verify = False`` when even
-fetching the page is not allowed, and ``recheck_waiting_s`` to look again
-at listings waiting for the owner. Use
-an official API if the marketplace has one; browser automation only where the
-API lacks the feature and the terms allow it (see docs/BROWSER_AUTOMATION.md).
+fetching the page isn't allowed, and ``recheck_waiting_s`` to look again at
+listings waiting for the owner. Use an official API if there is one; browser
+automation only where the API lacks the feature and the terms allow it (see
+docs/BROWSER_AUTOMATION.md).
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
+import re
 import sqlite3
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from .. import ops, progress
+from .. import control, ops, progress
 from ..config import Config
 from ..db import log_event, now
+from . import catalogue, distribution
+from .distribution import LIVE, NAMES, NOT_SELECTED
 
+MAX_TRIES = 3                  # problems that look permanent
+MAX_TEMPORARY = 8              # busy or offline: about two days in all
+BACKOFF_S, BACKOFF_MAX_S = 1800, 12 * 3600
 MAX_VERIFY_ATTEMPTS = 6
+LOOK_AGAIN = {"api": timedelta(days=1), "page": timedelta(days=7)}   # how often a live listing is checked
 
 
 @dataclass
 class Outcome:
     product_id: str
-    state: str                # published | waiting_owner | failed
+    state: str                        # published | waiting_owner | failed | unchanged
     url: str | None = None
     detail: str = ""
     external_key: str | None = None   # the marketplace's own product id, when known
+    needs: str | None = None          # waiting_owner: sign_in | upload | decision
+    temporary: bool = False           # failed, but nothing is wrong with the product: try again later
 
+
+class Halted(RuntimeError):
+    """PAUSE or STOP was pressed while work was going on."""
+
+
+def go(conn: sqlite3.Connection) -> None:
+    """The emergency stop, checked before every write to a marketplace."""
+    if control.is_paused(conn):
+        raise Halted("YieldFlow is paused, so nothing more was sent.")
+
+
+def is_temporary(exc: BaseException) -> bool:
+    """Busy or offline, as opposed to something being wrong."""
+    from . import gumroad
+
+    if isinstance(exc, (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)):
+        return False   # a file on this laptop
+    return isinstance(exc, (gumroad.GumroadBusy, OSError)) or re.search(r"HTTP (?:429|5\d\d)\b|unreachable", str(exc)) is not None
+
+
+def taken_by(conn: sqlite3.Connection, mp: str, pid: str, key: str | None = None, url: str | None = None) -> str | None:
+    """The title of another product already recorded with this marketplace id or link."""
+    row = conn.execute(
+        "SELECT l.product_id, json_extract(p.content_json, '$.title') t FROM listings l LEFT JOIN products p ON p.id = l.product_id"
+        " WHERE l.marketplace = ? AND l.product_id != ? AND ((? != '' AND l.external_key = ?) OR (? != '' AND l.url = ?))",
+        (mp, pid, key or "", key, url or "", url)).fetchone()
+    return (row["t"] or row["product_id"]) if row else None
+
+
+# ---------------------------------------------------------------- the adapters
 
 class OwnStoreMarketplace:
     """YieldFlow's own store (Cloudflare + PayPal). Official admin API, no browser."""
@@ -68,7 +117,7 @@ class OwnStoreMarketplace:
     def available(self, cfg: Config) -> bool:
         from .. import store
 
-        return store.ready(cfg)
+        return self.client is not None or store.ready(cfg)
 
     def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
         from .. import store
@@ -77,10 +126,14 @@ class OwnStoreMarketplace:
         out = []
         for pid in ids:
             try:
+                go(conn)
                 store.push_product(conn, cfg, pid, client)
+                confirm_shown(conn, cfg, pid, "store")
                 out.append(Outcome(pid, "published", self.public_url(cfg, pid)))
+            except Halted as exc:
+                out.append(Outcome(pid, "unchanged", detail=str(exc)))
             except Exception as exc:
-                out.append(Outcome(pid, "failed", detail=str(exc)[:500]))
+                out.append(Outcome(pid, "failed", detail=str(exc)[:500], temporary=is_temporary(exc)))
         return out
 
     @staticmethod
@@ -103,7 +156,7 @@ class PayhipMarketplace:
 
         if self.uploader is None:
             # Payhip refuses automated browsers (docs/PAYHIP_HELPER.md), so never open one.
-            return [Outcome(pid, "waiting_owner", detail=pb.manual_steps(pid)) for pid in ids]
+            return [Outcome(pid, "waiting_owner", detail=pb.manual_steps(pid), needs="upload") for pid in ids]
         try:
             results = pb.upload_queue(conn, cfg, ids=ids, mode="auto", uploader=self.uploader, log=log)
         except pb.PayhipOwnerNeeded as exc:
@@ -113,7 +166,7 @@ class PayhipMarketplace:
             if r.status == "uploaded":
                 out.append(Outcome(r.product_id, "published", r.url))
             elif r.status == "duplicate":
-                out.append(Outcome(r.product_id, "waiting_owner", detail=r.detail))
+                out.append(Outcome(r.product_id, "waiting_owner", detail=r.detail, needs="decision"))
             else:
                 out.append(Outcome(r.product_id, "failed", detail=r.detail + (f" (screenshot: {r.screenshot})" if r.screenshot else "")))
         return out
@@ -123,30 +176,63 @@ class PayhipMarketplace:
         return None  # read from the listing row (Payhip assigns the link)
 
 
-def _title(conn, pid: str) -> str:
-    row = conn.execute("SELECT json_extract(content_json, '$.title') AS t FROM products WHERE id = ?", (pid,)).fetchone()
-    return (row["t"] if row else "") or ""
+class BookMarketplace:
+    """A bookshop without an upload route for software (Amazon KDP, Google
+    Play Books). YieldFlow makes and checks the whole book package; the owner
+    uploads it. Neither site is ever opened or fetched."""
+    name = ""
+    auto_verify = False
+
+    def available(self, cfg: Config) -> bool:
+        return True
+
+    def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
+        from . import books
+
+        out = []
+        for pid in ids:
+            try:
+                sheet = books.prepare_package(conn, cfg, pid, self.name)
+            except (books.NotReady, OSError, KeyError, ValueError) as exc:
+                out.append(Outcome(pid, "failed", detail=str(exc.args[0] if exc.args else exc)[:500]))
+                continue
+            out.append(Outcome(pid, "waiting_owner", needs="upload", detail=(
+                f"Upload it on {NAMES[self.name]} yourself, following {sheet}. When it's on sale, run: yieldflow listed {pid} {self.name} <link>")))
+        return out
+
+    @staticmethod
+    def public_url(cfg: Config, pid: str) -> str | None:
+        return None
+
+
+class KdpMarketplace(BookMarketplace):
+    name = "kdp"
+
+
+class GoogleBooksMarketplace(BookMarketplace):
+    name = "google_books"
 
 
 class GumroadMarketplace:
     """Gumroad through its official API (publishing/gumroad.py), after approval:
-    create a draft, upload the files, add the cover, publish, verify, count
-    sales. No browser: Gumroad's terms forbid automated use of its pages.
+    create a draft, upload the files, set category, tags and summary, add the
+    cover, publish, change it later, check it, count sales. No browser:
+    Gumroad's terms forbid automated use of its pages.
 
     Resumable: the steps done so far are kept in the listing row, and an
-    unpublished Gumroad product with exactly this title is adopted rather
-    than created again, so a power cut never makes a second product."""
+    unpublished Gumroad product with this title is adopted rather than
+    created again, so a power cut never makes a second product. An adopted
+    draft keeps the wording it already has."""
     name = "gumroad"
     recheck_waiting_s = 600   # retry things that waited for the owner every 10 minutes
 
     def __init__(self, client=None, fetch=None):
         self.client = client
         self.fetch = fetch
+        self._known: set[str] | None = None
 
     def available(self, cfg: Config) -> bool:
-        from . import gumroad
-
-        return self.client is not None or bool(gumroad.token(cfg))
+        return self.client is not None or distribution.connected(cfg, "gumroad")
 
     def _client(self, cfg):
         from . import gumroad
@@ -154,17 +240,108 @@ class GumroadMarketplace:
         return self.client or gumroad.GumroadClient.from_config(cfg)
 
     def cover_url(self, conn, cfg: Config, pid: str) -> str | None:
-        """Gumroad fetches covers from a public address. The only public copy
-        YieldFlow has is on the owner's own store, once the product is on it."""
-        row = conn.execute("SELECT store_published_at FROM products WHERE id = ?", (pid,)).fetchone()
-        if not (cfg.store_url and row and row["store_published_at"]):
+        """Gumroad fetches covers from a public address, so the picture comes
+        from the owner's own website, which carries the cover of every product
+        approved for Gumroad (pipeline.rebuild_site)."""
+        if not cfg.store_url:
             return None
         url = f"{cfg.store_url}/img/{pid}.png"
+        return url if picture_online(url, self.fetch) else None
+
+    # -- pieces shared by publishing and updating
+    def _category(self, client, path: str | None) -> str | None:
+        """The category if Gumroad still has it, else the nearest one above it.
+        None when Gumroad's list can't be read now (set on a later run)."""
+        from . import gumroad
+
+        if self._known is None:
+            try:
+                self._known = client.categories()
+            except (gumroad.GumroadError, urllib.error.URLError, OSError):
+                return None
+        while path and path not in self._known:
+            path = path.rpartition("/")[0]
+        return path or None
+
+    def _send(self, conn, client, pid: str, gid: str, d: dict, fields: set[str]) -> list[str]:
+        """Change these fields on Gumroad and check that it took them. Returns what was sent."""
+        from . import gumroad
+
+        category = self._category(client, d.get("category")) if "category" in fields else None
+        args = {"name": d["title"] if "title" in fields else None,
+                "price_cents": round(d["price"] * 100) if "price" in fields else None,
+                "description": gumroad.description_html(d["description"]) if "description" in fields else None,
+                "summary": d.get("summary") if "summary" in fields else None,
+                "tags": d["tags"] if "tags" in fields else None, "category": category}
+        args = {k: v for k, v in args.items() if v is not None}
+        if not args:
+            return []
+        go(conn)
+        client.update(gid, **args)
+        wrong = self._differs(client.product(gid), d, fields)
+        if wrong:
+            raise gumroad.GumroadNeedsOwner(f"Gumroad did not take the new {wrong}. Change it in Gumroad yourself to "
+                                            f"{d['title'] if wrong == 'title' else format(d['price'], '.2f')}; YieldFlow then carries on.")
+        sent = [f for f in ("title", "price", "description", "summary", "tags", "category") if f in fields and (f != "category" or category)]
+        with conn:
+            catalogue.mark_pushed(conn, pid, "gumroad", {k: d[k] for k in sent})
+        return sent
+
+    @staticmethod
+    def _differs(product: dict, d: dict, fields=("title", "price")) -> str | None:
+        from . import gumroad
+
+        if "price" in fields and product.get("price") is not None and int(product["price"]) != round(d["price"] * 100):
+            return "price"
+        if "title" in fields and product.get("name") and not gumroad.find_products([product], d["title"]):
+            return "title"
+        return None
+
+    def _send_files(self, conn, client, gid: str, folder: Path, names: list[str], steps: dict, save) -> bool:
+        """Upload new or changed files and attach exactly these. Each upload
+        happens once, even across power cuts."""
+        want = {n: hashlib.sha256((folder / "upload-these-files" / n).read_bytes()).hexdigest() for n in names}
+        if steps.get("attached") == want:
+            return False
+        done = dict(steps.get("files", {}))
+        for name, sha in want.items():
+            if done.get(name, [""])[0] != sha:
+                go(conn)
+                done[name] = [sha, client.upload_file(folder / "upload-these-files" / name)]
+                save(files=done)
+        go(conn)
+        client.set_files(gid, [(done[n][1], n) for n in names])
+        save(attached=want)
+        return True
+
+    def _steps(self, conn, pid: str):
+        """(steps done so far, function that saves more of them)."""
+        row = conn.execute("SELECT steps FROM listings WHERE product_id = ? AND marketplace = 'gumroad'", (pid,)).fetchone()
+        steps = json.loads(row["steps"]) if row and row["steps"] else {}
+
+        def save(**changes):
+            steps.update(changes)
+            with conn:
+                conn.execute("UPDATE listings SET steps = ?, external_key = COALESCE(?, external_key), updated_at = ?"
+                             " WHERE product_id = ? AND marketplace = 'gumroad'", (json.dumps(steps), steps.get("id"), now(), pid))
+        return steps, save
+
+    # -- publishing
+    @staticmethod
+    def _lookup(client, gid: str | None) -> list[dict]:
+        """A product YieldFlow made earlier that the list left out. Asked for
+        by id before a new one is made, so a gap in the list can't cause a twin."""
+        from . import gumroad
+
+        if not gid:
+            return []
         try:
-            status, _ = (self.fetch or fetch_page)(url)
-        except (urllib.error.URLError, OSError):
-            return None
-        return url if status == 200 else None
+            p = client.product(gid)
+        except gumroad.GumroadError as exc:
+            if re.search(r"\b404\b|not found", str(exc)):
+                return []
+            raise
+        return [p] if p else []
 
     def publish(self, conn, cfg: Config, ids: list[str], log=print) -> list[Outcome]:
         from . import gumroad, manual_listing
@@ -179,81 +356,88 @@ class GumroadMarketplace:
         out = []
         for pid in ids:
             try:
+                go(conn)
                 out.append(self._publish_product(conn, cfg, client, products, pid, log))
+            except Halted as exc:
+                out.append(Outcome(pid, "unchanged", detail=str(exc)))
             except gumroad.GumroadNeedsOwner as exc:
-                out.append(Outcome(pid, "waiting_owner", detail=str(exc)))
+                out.append(Outcome(pid, "waiting_owner", detail=str(exc), needs=exc.needs))
             except (gumroad.GumroadError, urllib.error.URLError, OSError, KeyError, ValueError) as exc:
-                hint = ""
-                try:  # the by-hand route always works; YieldFlow then finds the product by its title
-                    hint = f" You can also upload it yourself following {manual_listing.write_sheet(cfg, pid, 'gumroad')}."
-                except (OSError, KeyError, ValueError):
-                    pass
-                out.append(Outcome(pid, "failed", detail=f"Gumroad: {exc}.{hint}"))
+                hint, temporary = "", is_temporary(exc)
+                if not temporary:
+                    try:  # the by-hand route always works; YieldFlow then finds the product by its title
+                        sheet = manual_listing.write_sheet(cfg, pid, "gumroad", catalogue.details(conn, cfg, pid, "gumroad"))
+                        hint = f" You can also upload it yourself following {sheet}."
+                    except (OSError, KeyError, ValueError):
+                        pass
+                out.append(Outcome(pid, "failed", detail=f"Gumroad: {exc}.{hint}", temporary=temporary))
         return out
 
     def _publish_product(self, conn, cfg, client, products, pid, log) -> Outcome:
-        from . import gumroad
+        from . import discovery, gumroad
 
-        row = conn.execute("SELECT steps, external_key FROM listings WHERE product_id = ? AND marketplace = 'gumroad'",
-                           (pid,)).fetchone()
-        steps = json.loads(row["steps"]) if row and row["steps"] else {}
+        steps, save = self._steps(conn, pid)
+        d = catalogue.details(conn, cfg, pid, "gumroad")
+        own_title = catalogue.product(conn, cfg, pid)["title"]
         folder = cfg.queue_dir / pid
-        listing = json.loads((folder / "listing.json").read_text())
-        title = listing["title"]
-        price_cents = int(round(float(listing["price"]) * 100))
+        files = json.loads((folder / "listing.json").read_text())["files"]
 
-        def save(**changes):
-            steps.update(changes)
-            with conn:
-                conn.execute("UPDATE listings SET steps = ?, external_key = COALESCE(?, external_key), updated_at = ?"
-                             " WHERE product_id = ? AND marketplace = 'gumroad'",
-                             (json.dumps(steps), steps.get("id"), now(), pid))
-
-        found = gumroad.find_products(products, title)
-        if steps.get("id"):
-            found = [p for p in products if str(p.get("id")) == steps["id"]] or found
+        found = [p for p in products if steps.get("id") and str(p.get("id")) == steps["id"]] or self._lookup(client, steps.get("id"))
+        found = [p for p in found if not p.get("deleted")]
+        if not found:
+            steps.clear()      # never started, or that product is gone: begin at the beginning
+            # A draft made earlier may carry the product's own title or the one written for Gumroad.
+            by_id = {str(p.get("id")): p for t in (d["title"], own_title) for p in gumroad.find_products(products, t)}
+            found = list(by_id.values())
         if len(found) > 1:
-            return Outcome(pid, "waiting_owner", detail=(
-                f"Gumroad has {len(found)} products called '{title}'. YieldFlow won't guess which is the real one: "
+            return Outcome(pid, "waiting_owner", needs="decision", detail=(
+                f"Gumroad has {len(found)} products called '{found[0].get('name')}'. YieldFlow won't guess which is the real one: "
                 "delete the extra ones on Gumroad and it will carry on with the one that's left."))
-        if found and gumroad.is_live(found[0]):
-            p = found[0]
-            return Outcome(pid, "published", p.get("short_url"), external_key=str(p.get("id")))
-
-        # 1. a draft: adopt the unpublished one with this title, or create it
         if found:
             gid = str(found[0]["id"])
+            if other := taken_by(conn, "gumroad", pid, key=gid):
+                return Outcome(pid, "waiting_owner", needs="decision", detail=(
+                    f"The Gumroad product with this title already belongs to '{other}'. Two products can't share one listing: "
+                    "change this one's title, or reject it for Gumroad."))
             if steps.get("id") != gid:
+                d = catalogue.adopt(conn, cfg, pid, "gumroad", gumroad.listing_fields(found[0]))
                 save(id=gid, adopted=True)
-        else:
-            created = client.create_draft(title, price_cents, gumroad.description_html(listing["description"]),
-                                          listing.get("tags", [])[:5])
+            if gumroad.is_live(found[0]):
+                return Outcome(pid, "published", found[0].get("short_url"), external_key=gid)
+        if bad := discovery.problems(d, "gumroad"):
+            return Outcome(pid, "failed", detail="The listing can't go out: " + "; ".join(bad))
+
+        # 1. a draft, unless there is one already
+        if not found:
+            category = self._category(client, d.get("category"))
+            go(conn)
+            created = client.create_draft(d["title"], round(d["price"] * 100), gumroad.description_html(d["description"]), d["tags"],
+                                          category=category, summary=d.get("summary"))
             if not created.get("id"):
                 raise gumroad.GumroadError("Gumroad created no product id")
             gid = str(created["id"])
             save(id=gid)
-            log(f"Gumroad: created a draft for '{title}'")
-            if created.get("price") is not None and int(created["price"]) != price_cents:
-                return Outcome(pid, "waiting_owner", detail=(
-                    f"Gumroad saved the draft '{title}' at {int(created['price']) / 100:.2f} instead of "
-                    f"{price_cents / 100:.2f}, so YieldFlow did not publish it. Fix the price in Gumroad and publish it "
-                    "yourself; YieldFlow will then record it."))
-        # 2. files (each upload completes once; the list is set in one call)
-        if not steps.get("files_attached"):
-            uploaded = dict(steps.get("files", {}))
-            for name in listing["files"]:
-                if name not in uploaded:
-                    uploaded[name] = client.upload_file(folder / "upload-these-files" / name)
-                    save(files=uploaded)
-            client.set_files(gid, [(uploaded[n], n) for n in listing["files"]])
-            save(files_attached=True)
+            with conn:
+                catalogue.mark_pushed(conn, pid, "gumroad", {k: v for k, v in d.items() if k != "category" or category})
+                catalogue.record(conn, pid, "gumroad", "draft", f"created a draft: {d['title']}")
+            log(f"Gumroad: created a draft for '{d['title']}'")
+        # 2. files, then any wording or price that changed since the draft was made
+        self._send_files(conn, client, gid, folder, files, steps, save)
+        self._send(conn, client, pid, gid, d, {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "gumroad")})
         # 3. cover, when there is a public copy of it
         if not steps.get("cover"):
             url = self.cover_url(conn, cfg, pid)
             if url:
+                go(conn)
                 client.add_cover(gid, url)
                 save(cover=url)
-        # 4. publish (approved by the owner: only approved listings reach here)
+        # 4. never at a price the owner didn't approve
+        if self._differs(shown := client.product(gid), d, ("price",)):
+            return Outcome(pid, "waiting_owner", needs="decision", detail=(
+                f"Gumroad has the draft '{d['title']}' at {int(shown['price']) / 100:.2f} instead of {d['price']:.2f}, so YieldFlow did not "
+                "publish it. Set the price in Gumroad, or change it here in the Prices tab; YieldFlow then carries on by itself."))
+        # 5. publish (approved by the owner: only approved listings reach here)
+        go(conn)
         p = client.enable(gid)
         if not gumroad.is_live(p):
             return Outcome(pid, "failed", detail="Gumroad did not confirm the product as published")
@@ -261,10 +445,28 @@ class GumroadMarketplace:
         if not steps.get("cover"):
             with conn:
                 log_event(conn, pid, "listing:gumroad:no_cover",
-                          "On Gumroad without a cover picture: Gumroad only takes covers from a web address, and this "
-                          "product isn't on your own store yet. YieldFlow adds it once it is, or add "
-                          f"{folder / listing['cover_image']} in Gumroad yourself.")
+                          "On Gumroad without a cover picture for now: Gumroad only takes covers from a web address. YieldFlow adds it as soon "
+                          f"as the picture is on your website, or add {folder / 'images' / 'cover-1600x1200.png'} in Gumroad yourself.")
         return Outcome(pid, "published", p.get("short_url"), external_key=gid)
+
+    # -- after publishing
+    def update(self, conn, cfg: Config, pid: str) -> list[str]:
+        """Bring a live listing in line with the catalogue. Returns what was changed."""
+        steps, save = self._steps(conn, pid)
+        d = catalogue.details(conn, cfg, pid, "gumroad")
+        diff = {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "gumroad")}
+        folder = cfg.queue_dir / pid
+        client, out = None, []
+        if steps.get("attached") and (folder / "listing.json").is_file():   # only files YieldFlow itself put there
+            names = json.loads((folder / "listing.json").read_text())["files"]
+            client = self._client(cfg)
+            if self._send_files(conn, client, steps["id"], folder, names, steps, save):
+                out.append("files")
+        gid = steps.get("id") or conn.execute("SELECT external_key FROM listings WHERE product_id = ? AND marketplace = 'gumroad'",
+                                              (pid,)).fetchone()["external_key"]
+        if diff and gid:
+            out += self._send(conn, client or self._client(cfg), pid, gid, d, diff)
+        return out
 
     def verify_listings(self, conn, cfg: Config, rows) -> dict:
         """Verified = Gumroad's API says the product exists and is published.
@@ -273,24 +475,28 @@ class GumroadMarketplace:
 
         try:
             client = self._client(cfg)
-            live = {str(p.get("id")): p for p in client.products()}
+            products = [p for p in client.products() if not p.get("deleted")]
         except (gumroad.GumroadError, urllib.error.URLError, OSError):
             return {r["product_id"]: None for r in rows}   # can't tell: try next time, no penalty
+        by_id = {str(p.get("id")): p for p in products}
+        by_url = {str(p.get("short_url")).rstrip("/"): p for p in products if p.get("short_url")}
         out = {}
         for r in rows:
-            p = live.get(r["external_key"] or "")
+            pid, p = r["product_id"], by_id.get(r["external_key"] or "") or by_url.get((r["url"] or "").rstrip("/"))
             ok = bool(p and gumroad.is_live(p))
-            out[r["product_id"]] = (True, "") if ok else (False, "Gumroad's API no longer lists this product as published")
-            steps = json.loads(r["steps"]) if r["steps"] else {}
-            if ok and steps.get("published") and not steps.get("cover"):
-                url = self.cover_url(conn, cfg, r["product_id"])
+            out[pid] = (True, "") if ok else (False, "Gumroad's API no longer lists this product as published")
+            if not ok:
+                continue
+            if not r["external_key"]:                      # recorded by hand before Gumroad was connected
+                with conn:
+                    conn.execute("UPDATE listings SET external_key = ? WHERE product_id = ? AND marketplace = 'gumroad'", (str(p["id"]), pid))
+            steps, save = self._steps(conn, pid)
+            if steps.get("published") and not steps.get("cover") and not control.is_paused(conn):
+                url = self.cover_url(conn, cfg, pid)
                 if url:
                     try:
-                        client.add_cover(r["external_key"], url)
-                        steps["cover"] = url
-                        with conn:
-                            conn.execute("UPDATE listings SET steps = ? WHERE product_id = ? AND marketplace = 'gumroad'",
-                                         (json.dumps(steps), r["product_id"]))
+                        client.add_cover(steps["id"], url)
+                        save(cover=url)
                     except (gumroad.GumroadError, urllib.error.URLError, OSError):
                         pass
         return out
@@ -317,11 +523,11 @@ class KofiMarketplace:
         out = []
         for pid in ids:
             try:
-                sheet = manual_listing.write_sheet(cfg, pid, "kofi")
+                sheet = manual_listing.write_sheet(cfg, pid, "kofi", catalogue.details(conn, cfg, pid, "kofi"))
             except FileNotFoundError:
                 out.append(Outcome(pid, "failed", detail="the product's listing-queue folder is missing"))
                 continue
-            out.append(Outcome(pid, "waiting_owner", detail=(
+            out.append(Outcome(pid, "waiting_owner", needs="upload", detail=(
                 f"Upload it on Ko-fi yourself (Ko-fi doesn't allow robots), following {sheet}, "
                 f"then run: yieldflow listed {pid} kofi <link>")))
         return out
@@ -331,20 +537,11 @@ class KofiMarketplace:
         return None
 
 
-ADAPTERS = {"store": OwnStoreMarketplace, "payhip": PayhipMarketplace,
-            "gumroad": GumroadMarketplace, "kofi": KofiMarketplace}
+ADAPTERS = {"kdp": KdpMarketplace, "gumroad": GumroadMarketplace, "payhip": PayhipMarketplace, "google_books": GoogleBooksMarketplace,
+            "store": OwnStoreMarketplace, "kofi": KofiMarketplace}
 
 
-def enabled(cfg: Config) -> list[str]:
-    from . import gumroad
-
-    names = [m for m in cfg.marketplaces if m in ADAPTERS]
-    if "gumroad" not in names and gumroad.token(cfg):
-        names.append("gumroad")  # the owner added a Gumroad token: that is his switch
-    if "store" in names and not cfg.pages_project:
-        names.remove("store")  # no own store configured
-    return names
-
+# --------------------------------------------------------- rows and decisions
 
 def _upsert(conn, pid: str, mp: str, state: str, **fields) -> None:
     cols = "".join(f", {k} = ?" for k in fields)
@@ -358,9 +555,10 @@ def ensure_listings(conn: sqlite3.Connection, cfg: Config) -> int:
     rows = conn.execute(
         "SELECT id, stage, payhip_url, payhip_key, store_published_at FROM products WHERE stage IN ('awaiting_publish', 'published')"
     ).fetchall()
+    markets = distribution.enabled(conn, cfg)
     with conn:
         for r in rows:
-            for mp in enabled(cfg):
+            for mp in markets:
                 if conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ?", (r["id"], mp)).fetchone():
                     continue
                 state, url, key, approved_by = "pending_approval", None, None, None
@@ -378,67 +576,124 @@ def ensure_listings(conn: sqlite3.Connection, cfg: Config) -> int:
                     (r["id"], mp, state, url, key, now() if approved_by else None, approved_by, now()),
                 )
                 log_event(conn, r["id"], f"listing:{mp}:{state}")
+                if approved_by:
+                    catalogue.record(conn, r["id"], mp, state, approved_by)
                 created += 1
     return created
 
 
-def _targets(conn, cfg, pid: str, marketplace: str | None) -> list[str]:
+def _targets(conn, cfg, pid: str, marketplace: str | list[str] | None) -> list[str]:
     if not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
         raise KeyError(f"no product {pid!r}")
     ensure_listings(conn, cfg)
     if marketplace and marketplace != "all":
-        if marketplace not in ADAPTERS:
-            raise ValueError(f"unknown marketplace {marketplace!r} (choose from {', '.join(ADAPTERS)})")
-        return [marketplace]
-    return [r["marketplace"] for r in conn.execute("SELECT marketplace FROM listings WHERE product_id = ?", (pid,))]
+        names = [marketplace] if isinstance(marketplace, str) else list(marketplace)
+        for mp in names:
+            if mp not in ADAPTERS:
+                raise ValueError(f"unknown marketplace {mp!r} (choose from {', '.join(ADAPTERS)})")
+            if not conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone() \
+                    and not distribution.is_enabled(conn, cfg, mp):
+                raise ValueError(f"{NAMES[mp]} is switched off. Switch it on first (Marketplaces tab, or: yieldflow marketplaces on {mp}).")
+        return names
+    on = distribution.enabled(conn, cfg)
+    return [r["marketplace"] for r in conn.execute("SELECT marketplace FROM listings WHERE product_id = ?", (pid,)) if r["marketplace"] in on]
 
 
-def approve(conn, cfg: Config, pid: str, marketplace: str | None = None, by: str = "owner") -> list[str]:
+def approve(conn, cfg: Config, pid: str, marketplace: str | list[str] | None = None, by: str = "owner") -> list[str]:
+    """The owner says yes, for one marketplace, several, or all that are
+    switched on. Also how a failed listing gets a fresh set of tries."""
     done = []
+    targets = _targets(conn, cfg, pid, marketplace)
     with conn:
-        for mp in _targets(conn, cfg, pid, marketplace):
+        for mp in targets:
             n = conn.execute(
-                "UPDATE listings SET state = 'approved', approved_at = ?, approved_by = ?, last_error = NULL, updated_at = ?"
+                "UPDATE listings SET state = 'approved', approved_at = ?, approved_by = ?, last_error = NULL, attempts = 0, waits = 0,"
+                " needs = NULL, next_attempt_at = NULL, updated_at = ?"
                 " WHERE product_id = ? AND marketplace = ? AND state IN ('pending_approval', 'rejected', 'failed', 'waiting_owner')",
                 (now(), by, now(), pid, mp),
             ).rowcount
             if n:
                 log_event(conn, pid, f"listing:{mp}:approved", by)
+                catalogue.record(conn, pid, mp, "approved", by, "yieldflow" if by.startswith("automatic") else "owner")
                 done.append(mp)
     return done
 
 
-def reject(conn, cfg: Config, pid: str, marketplace: str | None = None) -> list[str]:
+def reject(conn, cfg: Config, pid: str, marketplace: str | list[str] | None = None) -> list[str]:
     done = []
+    targets = _targets(conn, cfg, pid, marketplace)
     with conn:
-        for mp in _targets(conn, cfg, pid, marketplace):
+        for mp in targets:
             n = conn.execute(
-                "UPDATE listings SET state = 'rejected', updated_at = ? WHERE product_id = ? AND marketplace = ?"
-                " AND state IN ('pending_approval', 'approved')",
+                "UPDATE listings SET state = 'rejected', last_error = NULL, needs = NULL, updated_at = ? WHERE product_id = ? AND marketplace = ?"
+                " AND state IN ('pending_approval', 'approved', 'waiting_owner', 'failed')",
                 (now(), pid, mp),
             ).rowcount
             if n:
                 log_event(conn, pid, f"listing:{mp}:rejected")
+                catalogue.record(conn, pid, mp, "rejected", "", "owner")
                 done.append(mp)
     return done
 
 
-def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print) -> dict:
-    """Publish every approved listing. Raises ops.OwnerNeeded if a marketplace
-    needs the owner (the job then waits; other marketplaces already ran)."""
+def decide(conn, cfg: Config, pid: str, chosen: list[str], by: str = "owner") -> list[str]:
+    """Approve a product once, for exactly the ticked marketplaces. The others
+    are noted as "not selected", so the owner isn't asked about them again."""
+    if not chosen:
+        raise ValueError("Tick at least one marketplace, or press Reject.")
+    done = approve(conn, cfg, pid, chosen, by)
+    with conn:
+        for r in conn.execute("SELECT marketplace FROM listings WHERE product_id = ? AND state = 'pending_approval'", (pid,)).fetchall():
+            if r["marketplace"] not in chosen and distribution.is_enabled(conn, cfg, r["marketplace"]):
+                _upsert(conn, pid, r["marketplace"], "rejected", last_error=NOT_SELECTED)
+                catalogue.record(conn, pid, r["marketplace"], "not_selected", "", "owner")
+    return done
+
+
+def approve_everywhere_approved(conn, cfg: Config, mp: str, by: str = "owner") -> list[str]:
+    """After switching a marketplace on: also list there every product the
+    owner has already approved for another marketplace."""
+    ensure_listings(conn, cfg)
+    ids = [r["product_id"] for r in conn.execute(
+        "SELECT product_id FROM listings l WHERE marketplace = ? AND state = 'pending_approval' AND EXISTS"
+        " (SELECT 1 FROM listings o WHERE o.product_id = l.product_id AND o.marketplace != l.marketplace AND o.approved_at IS NOT NULL"
+        " AND o.state NOT IN ('rejected', 'pending_approval')) ORDER BY product_id", (mp,))]
+    return [pid for pid in ids if approve(conn, cfg, pid, mp, by)]
+
+
+# -------------------------------------------------------------------- publishing
+
+def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print, only=None) -> dict:
+    """Publish every approved listing. Raises ops.OwnerNeeded at the end if a
+    marketplace needs the owner; the others have already been done by then.
+
+    Run by one process at a time (``pipeline.single_instance``), because a
+    listing found half-way ("publishing") is taken to be a power cut's leftover."""
     ensure_listings(conn, cfg)
     adapters = adapters or {}
+    with conn:
+        conn.execute("UPDATE listings SET state = 'approved' WHERE state = 'publishing'")
     summary: dict = {}
+    if control.is_paused(conn):
+        return summary
     owner_needed = None
     work: dict[str, list[str]] = {}
-    for mp in enabled(cfg):
+    for mp in distribution.enabled(conn, cfg):
+        if only is not None and mp not in only:
+            continue
         recheck = getattr(adapters.get(mp) or ADAPTERS[mp], "recheck_waiting_s", None)
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=recheck)).isoformat(timespec="seconds") if recheck else ""
         ids = [r["product_id"] for r in conn.execute(
             "SELECT l.product_id FROM listings l JOIN products p ON p.id = l.product_id"
             " WHERE l.marketplace = ? AND p.stage IN ('awaiting_publish', 'published')"
-            " AND (l.state = 'approved' OR (? AND l.state = 'waiting_owner' AND l.approved_at IS NOT NULL AND l.updated_at <= ?))"
-            " ORDER BY l.approved_at, l.product_id", (mp, 1 if recheck else 0, cutoff))]
+            " AND ((l.state = 'approved' AND COALESCE(l.next_attempt_at, '') <= ?)"
+            "  OR (? AND l.state = 'waiting_owner' AND l.approved_at IS NOT NULL AND l.updated_at <= ?))"
+            " ORDER BY l.approved_at, l.product_id", (mp, now(), 1 if recheck else 0, cutoff))]
+        if mp in distribution.AUTOMATIC:
+            left = distribution.left_today(conn, cfg, mp, "new_listings_per_day")
+            if len(ids) > left:
+                summary[mp] = f"{len(ids) - left} product(s) wait for tomorrow (daily limit)"
+                ids = ids[:left]
         if ids:
             work[mp] = ids
     if not work:
@@ -448,7 +703,9 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print)
     done = 0
     try:
         for mp, ids in work.items():
-            progress.update(conn, "publish", detail=f"{MARKET_NAMES.get(mp, mp)}: {len(ids)} product(s)")
+            if control.is_paused(conn):
+                break
+            progress.update(conn, "publish", detail=f"{NAMES.get(mp, mp)}: {len(ids)} product(s)")
             owner_needed = _publish_one(conn, cfg, mp, ids, adapters, log, summary) or owner_needed
             done += len(ids)
             progress.update(conn, "publish", done=done)
@@ -459,7 +716,41 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print)
     return summary
 
 
-MARKET_NAMES = {"payhip": "Payhip", "store": "Your own store", "gumroad": "Gumroad", "kofi": "Ko-fi"}
+def _wait_s(waits: int) -> int:
+    return min(BACKOFF_MAX_S, BACKOFF_S * 2 ** max(0, waits - 1))
+
+
+def _later(seconds: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
+def _settle(conn, mp: str, o: Outcome, before: sqlite3.Row) -> None:
+    """Write one product's outcome. Caller holds the transaction."""
+    pid, detail = o.product_id, o.detail[:1000]
+    if o.state == "unchanged" or (o.state == "waiting_owner" and before["state"] == "waiting_owner" and before["last_error"] == detail):
+        # Nothing new (offline, paused, or still waiting for the same thing): note the check, no event spam.
+        _upsert(conn, pid, mp, before["state"])
+        return
+    event = o.state
+    if o.state == "published":
+        key = o.external_key or (o.url.rstrip("/").rsplit("/", 1)[-1] if o.url and mp == "payhip" else None)
+        _upsert(conn, pid, mp, "published", url=o.url, external_key=key or before["external_key"], published_at=now(), last_error=None,
+                needs=None, attempts=0, waits=0, next_attempt_at=None, checked_at=None)
+        catalogue.record(conn, pid, mp, "published", o.url or "")
+    elif o.state == "waiting_owner":
+        _upsert(conn, pid, mp, "waiting_owner", last_error=detail, needs=o.needs or "decision")
+        catalogue.record(conn, pid, mp, "waiting", detail)
+    elif o.temporary and before["waits"] + 1 < MAX_TEMPORARY:
+        waits = before["waits"] + 1
+        _upsert(conn, pid, mp, "approved", waits=waits, last_error=detail, next_attempt_at=_later(_wait_s(waits)))
+        catalogue.record(conn, pid, mp, "delayed", f"try {waits} of {MAX_TEMPORARY}: {detail}")
+        event = "delayed"
+    else:
+        attempts = before["attempts"] + (0 if o.temporary else 1)
+        gave_up = o.temporary or attempts >= MAX_TRIES
+        _upsert(conn, pid, mp, "failed" if gave_up else "approved", attempts=attempts, last_error=detail, next_attempt_at=None)
+        catalogue.record(conn, pid, mp, "failed" if gave_up else "error", detail)
+    log_event(conn, pid, f"listing:{mp}:{event}", o.url or o.detail[:300])
 
 
 def _publish_one(conn, cfg: Config, mp: str, ids: list[str], adapters: dict, log, summary: dict):
@@ -468,36 +759,83 @@ def _publish_one(conn, cfg: Config, mp: str, ids: list[str], adapters: dict, log
     if not adapter.available(cfg):
         summary[mp] = "skipped: not set up yet"
         return None
+    before: dict[str, sqlite3.Row] = {}
+    with conn:   # claim them: nobody else may start on a row that is already "publishing"
+        for pid in ids:
+            row = conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
+            if conn.execute("UPDATE listings SET state = 'publishing' WHERE product_id = ? AND marketplace = ?"
+                            " AND state IN ('approved', 'waiting_owner')", (pid, mp)).rowcount:
+                before[pid] = row
+    owner_needed = None
     try:
-        outcomes = adapter.publish(conn, cfg, ids, log=log)
+        outcomes = adapter.publish(conn, cfg, list(before), log=log)
     except ops.OwnerNeeded as exc:
-        with conn:
-            for pid in ids:
-                _upsert(conn, pid, mp, "waiting_owner", last_error=str(exc)[:1000])
-        summary[mp] = f"waiting for you: {exc}"
-        return exc
+        owner_needed = exc
+        outcomes = [Outcome(pid, "waiting_owner", detail=str(exc), needs="sign_in") for pid in before]
+    except Exception as exc:   # a fault in one marketplace's code must not stop the others
+        outcomes = [Outcome(pid, "failed", detail=f"{type(exc).__name__}: {exc}", temporary=is_temporary(exc)) for pid in before]
+    seen = {o.product_id for o in outcomes}
+    outcomes += [Outcome(pid, "unchanged", detail="not handled this time") for pid in before if pid not in seen]
     with conn:
         for o in outcomes:
-            prev = conn.execute("SELECT state, last_error FROM listings WHERE product_id = ? AND marketplace = ?",
-                                (o.product_id, mp)).fetchone()
-            if o.state == "unchanged" or (o.state == "waiting_owner" and prev and prev["state"] == "waiting_owner"
-                                          and prev["last_error"] == o.detail[:1000]):
-                # Nothing new (offline, or still waiting for the same thing): note the check, no event spam.
-                conn.execute("UPDATE listings SET updated_at = ? WHERE product_id = ? AND marketplace = ?",
-                             (now(), o.product_id, mp))
+            if o.product_id in before:
+                _settle(conn, mp, o, before[o.product_id])
+    summary[mp] = f"waiting for you: {owner_needed}" if owner_needed else [o.__dict__ for o in outcomes]
+    return owner_needed
+
+
+# ------------------------------------------------------------ live listings
+
+def push_updates(conn, cfg: Config, adapters: dict | None = None, log=print) -> dict:
+    """Send changed prices, texts and files to live listings through official
+    APIs. (The own store is kept in step by store.sync_products.)"""
+    adapters, out = adapters or {}, {"updated": {}, "problems": {}}
+    for mp in distribution.enabled(conn, cfg):
+        adapter = adapters.get(mp) or ADAPTERS[mp]()
+        if not hasattr(adapter, "update") or not adapter.available(cfg):
+            continue
+        left = distribution.left_today(conn, cfg, mp, "listing_updates_per_day")
+        for r in conn.execute("SELECT * FROM listings WHERE marketplace = ? AND state IN ('published', 'verified')"
+                              " AND COALESCE(next_attempt_at, '') <= ? ORDER BY updated_at, product_id", (mp, now())).fetchall():
+            if left <= 0 or control.is_paused(conn):
+                break
+            pid = r["product_id"]
+            try:
+                changed = adapter.update(conn, cfg, pid)
+            except Halted:
+                return out
+            except Exception as exc:
+                waits = r["waits"] + 1
+                with conn:
+                    conn.execute("UPDATE listings SET waits = ?, last_error = ?, next_attempt_at = ? WHERE product_id = ? AND marketplace = ?",
+                                 (waits, f"The last update didn't go through: {exc}"[:1000], _later(_wait_s(waits)), pid, mp))
+                    catalogue.record(conn, pid, mp, "update_failed", str(exc))
+                    if waits == 1:
+                        log_event(conn, pid, f"listing:{mp}:update_failed", str(exc)[:300])
+                out["problems"][f"{mp}:{pid}"] = str(exc)[:300]
                 continue
-            if o.state == "published":
-                key = o.external_key or (o.url.rstrip("/").rsplit("/", 1)[-1] if o.url and mp == "payhip" else None)
-                _upsert(conn, o.product_id, mp, "published", url=o.url, external_key=key, published_at=now(), last_error=None)
-            elif o.state == "waiting_owner":
-                _upsert(conn, o.product_id, mp, "waiting_owner", last_error=o.detail[:1000])
-            else:
-                row = conn.execute("SELECT attempts FROM listings WHERE product_id = ? AND marketplace = ?", (o.product_id, mp)).fetchone()
-                attempts = row["attempts"] + 1
-                _upsert(conn, o.product_id, mp, "failed" if attempts >= 3 else "approved", attempts=attempts, last_error=o.detail[:1000])
-            log_event(conn, o.product_id, f"listing:{mp}:{o.state}", o.url or o.detail[:300])
-    summary[mp] = [o.__dict__ for o in outcomes]
-    return None
+            if changed or r["waits"]:
+                with conn:
+                    conn.execute("UPDATE listings SET waits = 0, last_error = NULL, next_attempt_at = NULL WHERE product_id = ? AND marketplace = ?",
+                                 (pid, mp))
+                    if changed:
+                        catalogue.record(conn, pid, mp, "updated", ", ".join(changed))
+                        log_event(conn, pid, f"listing:{mp}:updated", ", ".join(changed))
+            if changed:
+                out["updated"][f"{mp}:{pid}"] = changed
+                left -= 1
+    return out
+
+
+def picture_online(url: str, fetch=None) -> bool:
+    """Whether a PNG picture really is at this address. The owner's website
+    answers "200" with its home page for anything that doesn't exist, so the
+    status alone proves nothing."""
+    try:
+        status, body = (fetch or fetch_page)(url)
+    except (urllib.error.URLError, OSError):
+        return False
+    return status == 200 and "PNG" in body[:8]
 
 
 def fetch_page(url: str, timeout: float = 30) -> tuple[int, str]:
@@ -509,14 +847,32 @@ def fetch_page(url: str, timeout: float = 30) -> tuple[int, str]:
         return exc.code, ""
 
 
+def _due_for_check(conn, cfg: Config, adapters: dict) -> list[sqlite3.Row]:
+    """Listings to look at now: new ones every time, checked ones now and then."""
+    on, t = distribution.enabled(conn, cfg), datetime.now(timezone.utc)
+    out = []
+    for r in conn.execute(
+            "SELECT l.*, json_extract(p.content_json, '$.title') AS title FROM listings l JOIN products p ON p.id = l.product_id"
+            " WHERE l.state IN ('published', 'verified') AND l.url IS NOT NULL"):
+        if r["marketplace"] not in on:
+            continue
+        if r["state"] == "verified":
+            adapter = adapters.get(r["marketplace"]) or ADAPTERS.get(r["marketplace"])
+            wait = LOOK_AGAIN["api" if hasattr(adapter, "verify_listings") else "page"]
+            last = r["checked_at"] or r["verified_at"]
+            if last and t - datetime.fromisoformat(last) < wait:
+                continue
+        out.append(r)
+    return out
+
+
 def verify_published(conn, cfg: Config, adapters=None, fetch=fetch_page) -> dict:
-    """Check each published listing's public page shows its title."""
+    """Check that each live listing is really there: through the marketplace's
+    API, or by looking for the title on its public page. A checked listing is
+    looked at again later, so one that was taken down doesn't go unnoticed."""
     out = {"verified": [], "unverified": [], "unreachable": []}
     adapters = adapters or {}
-    rows = conn.execute(
-        "SELECT l.*, json_extract(p.content_json, '$.title') AS title FROM listings l JOIN products p ON p.id = l.product_id"
-        " WHERE l.state = 'published' AND l.url IS NOT NULL"
-    ).fetchall()
+    rows = _due_for_check(conn, cfg, adapters)
     api_results: dict = {}
     for mp in {r["marketplace"] for r in rows}:
         adapter = adapters.get(mp) or (ADAPTERS[mp]() if mp in ADAPTERS else None)
@@ -525,40 +881,42 @@ def verify_published(conn, cfg: Config, adapters=None, fetch=fetch_page) -> dict
         elif adapter is not None and getattr(adapter, "auto_verify", True) is False:
             api_results[mp] = "skip"
     for r in rows:
-        mp = r["marketplace"]
+        pid, mp = r["product_id"], r["marketplace"]
         if api_results.get(mp) == "skip":
             continue  # this marketplace forbids robots, so not even its public page is fetched
         if mp in api_results:
-            res = api_results[mp].get(r["product_id"])
+            res = api_results[mp].get(pid)
             if res is None:
-                out["unreachable"].append(r["product_id"])
+                out["unreachable"].append(pid)
                 continue
             ok, why = res
-            status = 200
         else:
             try:
                 status, body = fetch(r["url"])
-            except (urllib.error.URLError, OSError) as exc:  # offline: try next time, no penalty
-                out["unreachable"].append(r["product_id"])
+            except (urllib.error.URLError, OSError):  # offline: try next time, no penalty
+                out["unreachable"].append(pid)
                 continue
             if status in (403, 429, 503):  # the site refuses automated checks (Payhip does): says nothing about the listing
-                out["unreachable"].append(r["product_id"])
+                out["unreachable"].append(pid)
                 continue
             ok = status == 200 and bool(r["title"]) and (r["title"] in body or html.escape(r["title"]) in body)
             why = f"public page answered {status}" + ("" if status != 200 else " but did not show the title")
         with conn:
             if ok:
-                _upsert(conn, r["product_id"], r["marketplace"], "verified", verified_at=now(), last_error=None)
-                log_event(conn, r["product_id"], f"listing:{r['marketplace']}:verified", r["url"])
-                out["verified"].append(f"{r['marketplace']}:{r['product_id']}")
+                _upsert(conn, pid, mp, "verified", verified_at=r["verified_at"] or now(), checked_at=now(), last_error=None, attempts=0)
+                if r["state"] == "published":
+                    log_event(conn, pid, f"listing:{mp}:verified", r["url"])
+                    catalogue.record(conn, pid, mp, "verified", r["url"])
+                out["verified"].append(f"{mp}:{pid}")
             else:
-                attempts = r["attempts"] + 1
-                detail = why
-                state = "failed" if attempts >= MAX_VERIFY_ATTEMPTS else "published"
-                _upsert(conn, r["product_id"], r["marketplace"], state, attempts=attempts, last_error=detail)
-                if state == "failed":
-                    log_event(conn, r["product_id"], f"listing:{r['marketplace']}:not_live", detail)
-                out["unverified"].append(f"{r['marketplace']}:{r['product_id']}")
+                attempts = (0 if r["state"] == "verified" else r["attempts"]) + 1
+                gone = attempts >= MAX_VERIFY_ATTEMPTS
+                _upsert(conn, pid, mp, "failed" if gone else "published", attempts=attempts, last_error=why, checked_at=now())
+                if gone:
+                    was_live = r["verified_at"] is not None
+                    log_event(conn, pid, f"listing:{mp}:not_live", why)
+                    catalogue.record(conn, pid, mp, "taken_down" if was_live else "failed", why)
+                out["unverified"].append(f"{mp}:{pid}")
     return out
 
 
@@ -569,28 +927,99 @@ def summary(conn) -> list[dict]:
         " FROM listings l JOIN products p ON p.id = l.product_id ORDER BY l.updated_at DESC")]
 
 
-def record_manual(conn, cfg: Config, pid: str, mp: str, url: str) -> str:
-    """The owner uploaded a product by hand (Ko-fi, or Gumroad without a token)
-    and gives its link. Doing the upload himself is his approval."""
-    from . import manual_listing
+# -------------------------------------------------- what the owner did himself
 
-    if mp not in manual_listing.VENUES:
-        raise ValueError(f"`listed` is for marketplaces you upload to by hand: {', '.join(manual_listing.VENUES)}")
-    url = manual_listing.check_link(mp, url)
+def _owner_row(conn, pid: str, mp: str) -> sqlite3.Row:
+    """The listing row for something the owner did by hand, which is also his approval."""
     if not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
         raise KeyError(f"no product {pid!r}")
-    row = conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
-    if row and row["state"] in ("published", "verified") and row["url"] and row["url"] != url:
-        raise ValueError(f"{pid} is already recorded on {MARKET_NAMES[mp]} at {row['url']}. "
-                         "If you listed it twice, delete the extra one on the site.")
+    conn.execute("INSERT OR IGNORE INTO listings (product_id, marketplace, state, updated_at) VALUES (?, ?, 'pending_approval', ?)", (pid, mp, now()))
+    conn.execute("UPDATE listings SET approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)')"
+                 " WHERE product_id = ? AND marketplace = ?", (now(), pid, mp))
+    return conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
+
+
+def record_manual(conn, cfg: Config, pid: str, mp: str, url: str) -> str:
+    """The owner uploaded a product by hand (Amazon, Google Play, Ko-fi, or
+    Gumroad without a token) and gives its link. Doing the upload himself is
+    his approval."""
+    from . import books, manual_listing
+
+    key = None
+    if mp in catalogue.BOOKS:
+        url, key = books.clean_link(mp, url)
+    elif mp in manual_listing.VENUES:
+        url = manual_listing.check_link(mp, url)
+    else:
+        raise ValueError(f"`listed` is for marketplaces you upload to by hand: {', '.join([*catalogue.BOOKS, *manual_listing.VENUES])}")
+    if other := taken_by(conn, mp, pid, key=key, url=url):
+        raise ValueError(f"That link already belongs to '{other}'. Each product needs its own listing.")
     with conn:
-        if row is None:
-            conn.execute(
-                "INSERT INTO listings (product_id, marketplace, state, updated_at) VALUES (?, ?, 'pending_approval', ?)",
-                (pid, mp, now()))
-        conn.execute(
-            "UPDATE listings SET approved_at = COALESCE(approved_at, ?), approved_by = COALESCE(approved_by, 'owner (uploaded it himself)')"
-            " WHERE product_id = ? AND marketplace = ?", (now(), pid, mp))
-        _upsert(conn, pid, mp, "published", url=url, published_at=now(), last_error=None)
+        row = _owner_row(conn, pid, mp)
+        if row["state"] in LIVE and row["url"] and row["url"] != url:
+            raise ValueError(f"{pid} is already recorded on {NAMES[mp]} at {row['url']}. "
+                             "If you listed it twice, delete the extra one on the site.")
+        _upsert(conn, pid, mp, "published", url=url, external_key=key or row["external_key"], published_at=row["published_at"] or now(),
+                last_error=None, needs=None, attempts=0, waits=0, next_attempt_at=None)
         log_event(conn, pid, f"listing:{mp}:published", f"{url} (recorded by owner)")
+        catalogue.record(conn, pid, mp, "published", url, "owner")
+    confirm_shown(conn, cfg, pid, mp)
     return url
+
+
+def mark_submitted(conn, cfg: Config, pid: str, mp: str) -> str:
+    """The owner uploaded a book and the bookshop is checking it."""
+    from . import books
+
+    if mp not in catalogue.BOOKS:
+        raise ValueError("Only Amazon and Google check a book before it goes on sale. For the others, paste the link once it's live.")
+    with conn:
+        row = _owner_row(conn, pid, mp)
+        if row["state"] in LIVE:
+            raise ValueError(f"It's already on sale on {NAMES[mp]}.")
+        again = row["state"] == "submitted"
+        if not again:
+            _upsert(conn, pid, mp, "submitted", last_error=None, needs=None, attempts=0, waits=0, next_attempt_at=None)
+            log_event(conn, pid, f"listing:{mp}:submitted", "")
+            catalogue.record(conn, pid, mp, "submitted", "", "owner")
+    confirm_shown(conn, cfg, pid, mp)
+    text = "Already noted." if again else f"Noted. {NAMES[mp]} checks it now; when its email says the book is live, paste the link here."
+    if mp == "kdp":
+        slots = books.kdp_slots(conn)
+        text += f" Amazon takes {slots['left']} more new paperback(s) from you this week." if slots["left"] else " That's Amazon's weekly limit used up."
+    return text
+
+
+def confirm_shown(conn, cfg: Config, pid: str, mp: str) -> None:
+    """The owner copied the listing across, so the marketplace now shows what the catalogue says."""
+    if not (cfg.queue_dir / pid).is_dir():
+        return
+    try:
+        d = catalogue.details(conn, cfg, pid, mp)
+    except (KeyError, ValueError):
+        return
+    with conn:
+        catalogue.mark_pushed(conn, pid, mp, d)
+
+
+def confirm_change(conn, cfg: Config, pid: str, mp: str) -> list[str]:
+    """The owner changed a live listing himself to match."""
+    diff = catalogue.pending_changes(conn, cfg, pid, mp)
+    confirm_shown(conn, cfg, pid, mp)
+    if diff:
+        with conn:
+            catalogue.record(conn, pid, mp, "updated", ", ".join(c[0] for c in diff), "owner")
+    return [c[0] for c in diff]
+
+
+def sold_there(conn, mp: str, pid: str, key: str, title: str = "") -> bool:
+    """A marketplace's own report shows this product selling, so it is live
+    even if the owner never pasted its link. Returns True if that was news."""
+    row = conn.execute("SELECT state, external_key FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
+    if row is None or row["state"] in LIVE or not key or taken_by(conn, mp, pid, key=key):
+        return False
+    url = {"kdp": f"https://www.amazon.com/dp/{key}"}.get(mp)
+    _upsert(conn, pid, mp, "published", url=url, external_key=key, published_at=now(), last_error=None, needs=None)
+    log_event(conn, pid, f"listing:{mp}:published", "found in the imported sales report")
+    catalogue.record(conn, pid, mp, "published", "found in the imported sales report")
+    return True

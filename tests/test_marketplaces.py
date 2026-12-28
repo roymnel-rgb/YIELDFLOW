@@ -53,7 +53,7 @@ def test_nothing_is_published_without_approval(cfg, conn):
 
 def test_approve_publish_verify(cfg, conn):
     pid = _ready(cfg, conn)
-    assert mk.approve(conn, cfg, pid) == ["payhip"]
+    assert sorted(mk.approve(conn, cfg, pid)) == ["kdp", "payhip"]   # every marketplace that is switched on
     fake = FakeMarketplace()
     mk.publish_approved(conn, cfg, {"payhip": fake})
     row = _state(conn, pid)
@@ -94,14 +94,14 @@ def test_offline_verification_costs_nothing(cfg, conn):
 
 def test_reject_and_owner_needed(cfg, conn):
     pid = _ready(cfg, conn)
-    assert mk.reject(conn, cfg, pid) == ["payhip"]
+    assert mk.reject(conn, cfg, pid, "payhip") == ["payhip"]
     assert _state(conn, pid)["state"] == "rejected"
-    mk.approve(conn, cfg, pid)
+    mk.approve(conn, cfg, pid, "payhip")
     with pytest.raises(ops.OwnerNeeded):
         mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace(raise_owner=True)})
     assert _state(conn, pid)["state"] == "waiting_owner"
     # approving again after signing in puts it back in the queue
-    assert mk.approve(conn, cfg, pid) == ["payhip"]
+    assert mk.approve(conn, cfg, pid, "payhip") == ["payhip"]
 
 
 def test_duplicate_found_waits_for_owner(cfg, conn):

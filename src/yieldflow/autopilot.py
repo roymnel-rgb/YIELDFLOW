@@ -63,10 +63,21 @@ def h_produce(conn, ctx: Ctx, payload):
 
 
 def h_publish(conn, ctx: Ctx, payload):
+    """Publish what is approved, then bring live listings up to date.
+
+    A marketplace that needs the owner (a sign-in, say) marks its own listings
+    as waiting for him. It doesn't hold up this job, so the others carry on,
+    and it is tried again by itself once he has dealt with it."""
     from .publishing import marketplaces
 
     sell.auto_approve(conn, ctx.cfg)  # does nothing unless the owner switched it on
-    return marketplaces.publish_approved(conn, ctx.cfg, ctx.extra.get("marketplaces"), log=ctx.log)
+    adapters = ctx.extra.get("marketplaces")
+    try:
+        out = {"published": marketplaces.publish_approved(conn, ctx.cfg, adapters, log=ctx.log)}
+    except ops.OwnerNeeded as exc:
+        out = {"waiting_for_you": str(exc)}
+    out["updates"] = marketplaces.push_updates(conn, ctx.cfg, adapters, log=ctx.log)
+    return out
 
 
 def h_verify(conn, ctx: Ctx, payload):
@@ -78,10 +89,13 @@ def h_verify(conn, ctx: Ctx, payload):
 def h_store_sync(conn, ctx: Ctx, payload):
     if not store.ready(ctx.cfg):
         return "skipped: own store not set up"
+    from .publishing import distribution
+
     client = ctx.extra.get("store_client") or store.StoreClient.from_config(ctx.cfg)
     # Only approved products are published automatically (or all finished
-    # ones if the owner turned on auto_publish).
-    out = store.sync_products(conn, ctx.cfg, client, include_pending=False)
+    # ones if the owner turned on auto_publish). Switched off = left alone,
+    # but its sales are still counted.
+    out = store.sync_products(conn, ctx.cfg, client, include_pending=False) if distribution.is_enabled(conn, ctx.cfg, "store") else {}
     out["sales_synced"] = store.sync_sales(conn, client)
     pipeline.rebuild_site(conn, ctx.cfg)
     return out

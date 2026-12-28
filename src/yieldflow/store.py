@@ -110,6 +110,10 @@ def _product_files(cfg: Config, pid: str) -> list[tuple[str, str, Path]]:
         (f"{pid}-us-letter.pdf", "US Letter PDF", d / f"{pid}-us-letter.pdf"),
         (f"{pid}-a4.pdf", "A4 PDF", d / f"{pid}-a4.pdf"),
     ]
+    planner = d / f"{pid}-planner-us-letter.pdf"
+    if planner.exists():  # products made before planners existed have none
+        files += [(planner.name, "Write-in planner, US Letter PDF", planner),
+                  (f"{pid}-planner-a4.pdf", "Write-in planner, A4 PDF", d / f"{pid}-planner-a4.pdf")]
     bundle = d / f"{pid}-editable-bundle.zip"
     if bundle.exists():  # products made before editable formats existed have none
         files.append((bundle.name, "Editable Word, Excel and CSV (ZIP)", bundle))

@@ -64,8 +64,8 @@ def test_review_shows_what_the_owner_decides_on(cfg, conn):
     assert p["price"] == 4.0 and p["price_source"]
     assert "moving house checklist" in p["description"].lower()
     assert any(f["kind"] == "pdf" for f in p["files"]) and any("cover" in f["name"] for f in p["files"])
-    assert [s["marketplace"] for s in p["sheets"]] == ["payhip"], "the Payhip copy-paste sheet is offered"
-    (lst,) = p["listings"]
+    assert {s["marketplace"] for s in p["sheets"]} == {"kdp", "google_books", "payhip"}, "an upload sheet for each by-hand marketplace"
+    lst = next(x for x in p["listings"] if x["marketplace"] == "payhip")
     assert lst["state"] == "pending_approval" and lst["can_approve"] and lst["can_reject"]
     assert p["qa"] and all(c["ok"] for c in p["qa"])
 

@@ -108,14 +108,31 @@ max_downloads = 10
 
 [publishing]
 # Where finished products are listed. "store" = your own PayPal store (needs
-# [site] pages_project), "payhip" = Payhip via the upload helper.
+# [site] pages_project), "payhip" = Payhip via the copy-paste helper,
+# "kdp" = Amazon paperbacks (YieldFlow makes the book, you upload it).
 # "gumroad" switches itself on when secrets.toml has a [gumroad] access_token.
-# Add "kofi" to also get a Ko-fi upload sheet for each approved product
-# (Ko-fi does not handle sales tax/VAT for you: read docs/MARKETPLACES.md).
-marketplaces = ["payhip", "store"]
+# Also available: "google_books", and "kofi" (Ko-fi does not handle sales
+# tax/VAT for you: read docs/MARKETPLACES.md).
+# The switches on the Control Center's Marketplaces tab win over this list.
+marketplaces = ["payhip", "store", "kdp"]
 # Nothing is published until you approve it: yieldflow approve <product>.
 # (auto_publish above still approves your own store automatically.)
 require_approval = true
+
+[limits]
+# Safety limits on automatic work, so a mistake can never flood a marketplace
+# or get your account flagged. For one marketplace only, add a section such as
+# [limits.gumroad] with the same names.
+new_listings_per_day = 3
+listing_updates_per_day = 20
+seconds_between_requests = 1
+
+[kdp]
+# Amazon paperbacks. The author name is printed on the cover and shown on
+# Amazon (blank = your store name). At 9.99 and above Amazon pays 60% instead
+# of 50% of the list price, before printing costs.
+author = ""
+price = 9.99
 
 [metricool]
 # Metricool's Free plan has no API, and its terms allow integration only
@@ -141,6 +158,11 @@ enabled = false
 posts_per_day = 1
 # Promote each product again at most this often.
 repost_days = 30
+# Posts YieldFlow writes for YOU to put up by hand (Pinterest, Facebook,
+# LinkedIn, Reddit), and the daily Pinterest pin window. Off: the business does
+# not depend on you promoting anything.
+manual_promotions = false
+daily_pin = false
 """
 
 EU_UK = [
@@ -168,8 +190,13 @@ class Config:
     marketing_enabled: bool = False
     marketing_posts_per_day: int = 1
     marketing_repost_days: int = 30
-    marketplaces: list = field(default_factory=lambda: ["payhip", "store"])
+    marketing_manual_promotions: bool = False
+    marketing_daily_pin: bool = False
+    marketplaces: list = field(default_factory=lambda: ["payhip", "store", "kdp"])
     require_approval: bool = True
+    limits: dict = field(default_factory=dict)      # [limits], read through distribution.limit()
+    kdp_author: str = ""
+    kdp_price: float = 9.99
     metricool_enabled: bool = False
     metricool_posts_per_month: int = 12
     metricool_networks: list = field(default_factory=list)
@@ -281,9 +308,14 @@ def load(home: Path | None = None) -> Config:
         marketing_enabled=raw.get("marketing", {}).get("enabled", False) is True,
         marketing_posts_per_day=int(raw.get("marketing", {}).get("posts_per_day", 1)),
         marketing_repost_days=int(raw.get("marketing", {}).get("repost_days", 30)),
-        marketplaces=[str(m) for m in raw.get("publishing", {}).get("marketplaces", ["payhip", "store"])],
+        marketing_manual_promotions=raw.get("marketing", {}).get("manual_promotions", False) is True,
+        marketing_daily_pin=raw.get("marketing", {}).get("daily_pin", False) is True,
+        marketplaces=[str(m) for m in raw.get("publishing", {}).get("marketplaces", ["payhip", "store", "kdp"])],
         # Only an explicit `false` turns approvals off.
         require_approval=raw.get("publishing", {}).get("require_approval", True) is not False,
+        limits=dict(raw.get("limits", {})),
+        kdp_author=str(raw.get("kdp", {}).get("author", "")).strip(),
+        kdp_price=float(raw.get("kdp", {}).get("price", 9.99)),
         metricool_enabled=raw.get("metricool", {}).get("enabled", False) is True,
         metricool_posts_per_month=min(20, int(raw.get("metricool", {}).get("posts_per_month", 12))),
         metricool_networks=[str(n) for n in raw.get("metricool", {}).get("networks", [])],

@@ -103,7 +103,7 @@ def test_journey_follows_approval_upload_and_verification(cfg, conn):
     assert p["step"] == 4 and p["command"] == "yieldflow approve moving-house"
     assert any("waiting for your approval" in n["what"] for n in snap["needs_you"])
 
-    mk.approve(conn, cfg, "moving-house")
+    mk.decide(conn, cfg, "moving-house", ["payhip"])
     assert monitor.snapshot(conn, cfg)["products"][0]["step"] == 5
 
     mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace()})
@@ -124,7 +124,7 @@ def test_upload_needing_owner_is_shown(cfg, conn):
     write_brief(cfg, "moving-house")
     pipeline.run_once(conn, cfg, FakeLLM())
     mk.ensure_listings(conn, cfg)
-    mk.approve(conn, cfg, "moving-house")
+    mk.decide(conn, cfg, "moving-house", ["payhip"])
     try:
         mk.publish_approved(conn, cfg, {"payhip": FakeMarketplace(raise_owner=True)})
     except Exception:
@@ -133,6 +133,19 @@ def test_upload_needing_owner_is_shown(cfg, conn):
     snap = monitor.snapshot(conn, cfg)
     assert snap["products"][0]["problem"]
     assert snap["uploads"][0]["problem"] == "sign in to Payhip"
+
+
+def test_a_book_ready_to_upload_is_a_task_not_a_problem(cfg, conn):
+    write_brief(cfg, "moving-house")
+    pipeline.run_once(conn, cfg, FakeLLM())
+    mk.ensure_listings(conn, cfg)
+    mk.decide(conn, cfg, "moving-house", ["kdp"])
+    mk.publish_approved(conn, cfg)
+    snap = monitor.snapshot(conn, cfg)
+    assert snap["products"][0]["where"] == {"Amazon KDP": "ready for you to upload", "Payhip": "not selected"}
+    assert not snap["products"][0]["problem"] and snap["uploads"][0]["problem"] is None
+    (need,) = snap["needs_you"]
+    assert "ready for you to upload on Amazon KDP (about 10 minutes each)" in need["what"]
 
 
 def test_running_job_and_worker_lock(cfg, conn):

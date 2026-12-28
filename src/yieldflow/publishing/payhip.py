@@ -16,9 +16,10 @@ import shutil
 import urllib.parse
 from pathlib import Path
 
+from .discovery import AI_NOTE
+
 PAYHIP_URL_RE = re.compile(r"^https://payhip\.com/b/([A-Za-z0-9]{3,12})/?$")
 
-AI_NOTE = "Content drafted with the help of a locally run AI model, then checked and formatted by YieldFlow."
 
 
 class PayhipManualPublisher:
@@ -34,7 +35,11 @@ class PayhipManualPublisher:
             raise ValueError("expected a Payhip product link like https://payhip.com/b/AbC1")
         return m.group(1)
 
-    def prepare(self, product: dict, files: dict, out_root: Path) -> Path:
+    def prepare(self, product: dict, files: dict, out_root: Path, listing: dict | None = None, extras=None) -> Path:
+        """Build the product's listing-queue folder, then swap it in whole.
+
+        ``listing`` is what the catalogue says to tell Payhip (title,
+        description, tags); ``extras(folder)`` adds the book packages."""
         content = product["content"]
         pid = product["id"]
         final = out_root / pid
@@ -43,32 +48,29 @@ class PayhipManualPublisher:
             shutil.rmtree(tmp)
         (tmp / "upload-these-files").mkdir(parents=True)
         (tmp / "images").mkdir()
-        for key in ("pdf_letter", "pdf_a4", "zip"):
+        for key in ("pdf_letter", "pdf_a4", "planner_letter", "planner_a4", "zip"):
             if key in files and Path(files[key]).is_file():
                 shutil.copy2(files[key], tmp / "upload-these-files" / Path(files[key]).name)
         shutil.copy2(files["cover"], tmp / "images" / "cover-1600x1200.png")
         shutil.copy2(files["square"], tmp / "images" / "promo-square-1080.png")
         shutil.copy2(files["pin"], tmp / "images" / "promo-pin-1000x1500.png")
 
-        listing = content["listing"]
-        description = listing["description"].strip() + "\n\nWhat's inside:\n" + "\n".join(
-            f"- {b}" for b in listing["bullet_points"]
-        ) + "\n\nFormat: " + (
-            "printable PDF in US Letter and A4 sizes, plus an editable bundle (Word document, Excel progress tracker and CSV list)."
-            if "zip" in files and Path(files["zip"]).is_file()
-            else "printable PDF in US Letter and A4 sizes."
-        ) + " Instant download after purchase.\n\n" + AI_NOTE
+        own = content["listing"]
+        listing = listing or {"title": content["title"], "tags": own["tags"], "category": "", "description": (
+            own["description"].strip() + "\n\nWhat's inside:\n" + "\n".join(f"- {b}" for b in own["bullet_points"])
+            + "\n\nFormat: printable PDF in US Letter and A4 sizes. Instant download after purchase.\n\n" + AI_NOTE)}
         data = {
             "product_id": pid,
             "platform": "payhip",
-            "title": content["title"],
+            "title": listing["title"],
             "price": product["price"],
             "currency": self.currency,
             "price_source": product["price_source"],
             "estimated_payout_per_sale": product.get("net_estimate"),
             "competitor_search": self._search_links(content),
-            "description": description,
+            "description": listing["description"],
             "tags": listing["tags"],
+            "category": listing.get("category", ""),
             "files": sorted(p.name for p in (tmp / "upload-these-files").iterdir()),
             "cover_image": "images/cover-1600x1200.png",
             "promo": content["promo"],
@@ -76,6 +78,8 @@ class PayhipManualPublisher:
         }
         (tmp / "listing.json").write_text(json.dumps(data, indent=2))
         (tmp / "PUBLISH-ON-PAYHIP.md").write_text(self._instructions(data))
+        if extras:
+            extras(tmp)
         if final.exists():
             shutil.rmtree(final)
         tmp.rename(final)
@@ -105,7 +109,8 @@ class PayhipManualPublisher:
 4. **Price:** {d['price']:.2f} {d['currency']}  _(how it was set: {d['price_source']})_{payout}
 5. **Description:** copy from below.
 6. **Product image:** `{d['cover_image']}`
-7. **Tags / search keywords** (if shown): {tags}
+7. **Category & Tags** tab: pick the category closest to "{d['category'] or 'home and lifestyle'}" and add these tags: {tags}.
+   Shoppers in Payhip's marketplace find products this way, and it can't be listed there without them.
 8. Click **Add product**, then copy the product link (looks like `https://payhip.com/b/AbC1`).
 9. Tell YieldFlow it is live:
 

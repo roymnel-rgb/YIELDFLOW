@@ -117,12 +117,14 @@ CREATE TABLE IF NOT EXISTS sales (
     synced_at TEXT NOT NULL
 );
 
--- Sales reported by other marketplaces' official APIs (today: Gumroad's
--- /v2/sales, publishing/gumroad.py). Same money columns as ``sales`` so the
--- reports add them up together. No buyer names or emails are stored.
+-- Sales from other marketplaces: read from an official API (Gumroad's
+-- /v2/sales, publishing/gumroad.py) or from a report the owner downloaded and
+-- imported (sales_import.py). ``source`` says which, so an imported figure is
+-- never shown as live. Same money columns as ``sales`` so the reports add them
+-- up together. No buyer names or emails are stored.
 CREATE TABLE IF NOT EXISTS marketplace_sales (
-    channel TEXT NOT NULL,               -- gumroad
-    external_id TEXT NOT NULL,           -- the marketplace's sale id
+    channel TEXT NOT NULL,               -- gumroad | payhip | kdp | google_books
+    external_id TEXT NOT NULL,           -- the marketplace's sale id, or a stable key made from the report row
     product_id TEXT,                     -- YieldFlow product (via listings.external_key)
     external_product_id TEXT,
     gross_cents INTEGER NOT NULL,
@@ -184,7 +186,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_open_per_key ON jobs(key)
 CREATE TABLE IF NOT EXISTS listings (
     product_id TEXT NOT NULL,
     marketplace TEXT NOT NULL,
-    state TEXT NOT NULL,               -- pending_approval | approved | published | verified | rejected | failed | waiting_owner
+    state TEXT NOT NULL,               -- pending_approval | approved | publishing | submitted | published | verified | rejected | failed | waiting_owner
     url TEXT,
     external_key TEXT,
     approved_at TEXT,
@@ -234,6 +236,113 @@ CREATE TABLE IF NOT EXISTS settings (
     changed_at TEXT NOT NULL
 );
 
+-- The owner's on/off switch for each marketplace (publishing/distribution.py).
+-- No row = the default for that marketplace.
+CREATE TABLE IF NOT EXISTS marketplace_settings (
+    marketplace TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL,
+    changed_at TEXT NOT NULL
+);
+
+-- Central catalogue, one row per product per marketplace: the exact title,
+-- description, keywords, category and price that marketplace gets
+-- (publishing/catalogue.py). ``pushed_json`` is what the marketplace last
+-- confirmed, so a difference means the live listing is out of date.
+CREATE TABLE IF NOT EXISTS listing_details (
+    product_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    overrides_json TEXT NOT NULL DEFAULT '{}',  -- fields fixed by the owner or adopted from the marketplace
+    version INTEGER NOT NULL DEFAULT 1,
+    pushed_json TEXT,
+    pushed_at TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (product_id, marketplace)
+);
+
+-- Append-only log of every publication and every change to a listing.
+CREATE TABLE IF NOT EXISTS listing_log (
+    id INTEGER PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL,
+    action TEXT NOT NULL,              -- approved | published | updated | verified | failed | taken_down ...
+    detail TEXT,
+    actor TEXT NOT NULL,               -- owner | yieldflow
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS listing_log_when ON listing_log (marketplace, action, at);
+
+-- Eligibility facts no API reports, confirmed by the owner (for example
+-- "Payhip has reviewed my store"). '' as product_id means the whole account.
+CREATE TABLE IF NOT EXISTS eligibility_facts (
+    marketplace TEXT NOT NULL,
+    product_id TEXT NOT NULL DEFAULT '',
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source TEXT NOT NULL,              -- owner | gumroad api
+    at TEXT NOT NULL,
+    PRIMARY KEY (marketplace, product_id, key)
+);
+
+-- One row per imported sales report. The hash stops the same file being
+-- counted twice.
+CREATE TABLE IF NOT EXISTS sales_imports (
+    id INTEGER PRIMARY KEY,
+    marketplace TEXT NOT NULL,
+    report TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    sha256 TEXT NOT NULL UNIQUE,
+    rows INTEGER NOT NULL,
+    added INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    skipped INTEGER NOT NULL,
+    period_start TEXT,
+    period_end TEXT,
+    imported_at TEXT NOT NULL
+);
+
+-- Money the owner says he spent (a proof copy, for example). YieldFlow never
+-- spends anything, so nothing else ever writes here.
+CREATE TABLE IF NOT EXISTS costs (
+    id INTEGER PRIMARY KEY,
+    product_id TEXT,
+    amount_cents INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    note TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+
+-- Real, dated listings of competing products somebody saw on a marketplace.
+-- An asking price shows what sellers charge, not that anyone paid it.
+CREATE TABLE IF NOT EXISTS market_observations (
+    id INTEGER PRIMARY KEY,
+    topic TEXT NOT NULL,               -- normalised search phrase
+    marketplace TEXT NOT NULL,
+    title TEXT NOT NULL,
+    price_cents INTEGER,               -- NULL = price not shown
+    currency TEXT NOT NULL,
+    ratings INTEGER,                   -- number of buyer ratings, when shown
+    url TEXT,
+    source TEXT NOT NULL,              -- how it was seen: owner | gumroad connector | google books api
+    observed_at TEXT NOT NULL,
+    UNIQUE (topic, marketplace, title, observed_at)
+);
+
+-- What the improvement loop proposes from real results (improve.py). Nothing
+-- in a suggestion happens until the owner accepts it.
+CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    marketplace TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,                -- refresh_listing | try_price | retire | make_more
+    text TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    state TEXT NOT NULL,               -- open | accepted | dismissed | expired
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     product_id TEXT,
@@ -258,7 +367,22 @@ def connect(path: Path) -> sqlite3.Connection:
     _add_columns(conn, "products", {"store_published_at": "TEXT", "store_files_hash": "TEXT", "store_synced": "TEXT"})
     # Steps already done for a listing built through an API (Gumroad: created, files, cover), so a
     # power cut mid-upload resumes instead of creating a second product.
-    _add_columns(conn, "listings", {"steps": "TEXT"})
+    # next_attempt_at: not before this time (back-off after a temporary problem).
+    # needs: what a listing waiting for the owner needs (sign_in | upload | decision).
+    # checked_at: when a live listing was last looked at, so takedowns are noticed.
+    # waits: temporary problems in a row (busy, offline); attempts counts the other kind.
+    _add_columns(conn, "listings", {"steps": "TEXT", "next_attempt_at": "TEXT", "needs": "TEXT", "checked_at": "TEXT",
+                                    "waits": "INTEGER NOT NULL DEFAULT 0"})
+    _add_columns(conn, "marketplace_sales", {
+        "units": "INTEGER NOT NULL DEFAULT 1",       # copies sold in this row
+        "source": "TEXT NOT NULL DEFAULT 'api'",     # api | import
+        "import_id": "INTEGER",                      # sales_imports.id
+        "royalty_cents": "INTEGER",                  # what the marketplace says it owes the owner (KDP, Google Play)
+        "discover": "INTEGER",                       # 1 = the marketplace's own shoppers found it
+        "title": "TEXT",                             # product name as the marketplace reported it
+        "replaces": "TEXT",                          # "sales:<id>": the same Payhip sale already recorded by webhook
+        "note": "TEXT",                              # what is missing or worked out, in plain English
+    })
     # START/STOP (ops.py): state is running | paused | stopped. "paused" stays
     # the single kill-switch flag every job checks; stop also sets it.
     _add_columns(conn, "control", {"state": "TEXT NOT NULL DEFAULT 'running'"})

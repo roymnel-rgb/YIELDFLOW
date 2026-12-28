@@ -16,9 +16,19 @@ implemented"; that was out of date. The API can:
 - ``POST /v2/products/:id/covers`` with ``url``: a cover image Gumroad
   fetches from a public web address. (Its other option, ``signed_blob_id``,
   needs Gumroad's website upload flow, which YieldFlow doesn't use.)
+- ``PUT /v2/products/:id``: change a product. ``category`` takes a path from
+  ``GET /v2/categories`` (such as ``self-improvement/outdoors``) and decides
+  where Discover shows the product; ``custom_summary`` is the short line on
+  the product page (both checked 2026-12-28).
 - ``PUT /v2/products/:id/enable``: publish. Gumroad refuses this until the
-  account has a payout method, which only the owner can add.
-- ``GET /v2/products`` and ``GET /v2/sales``: list products and sales.
+  account has a payout method, which only the owner can add. A refusal can
+  come back as a success with a ``warning``, so the product is read back.
+- ``GET /v2/products``, ``GET /v2/products/:id`` and ``GET /v2/sales``: read
+  products and sales.
+
+Gumroad answers 429 when asked too fast and 5xx when it has trouble. Both are
+``GumroadBusy``: nothing is wrong with the product, so the work waits and
+is tried again. Requests are spaced by ``[limits] seconds_between_requests``.
 
 This is the documented API, not browser automation: Gumroad's Terms of
 Service (section 14) forbid automated software using its web *pages*, so
@@ -36,6 +46,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,7 +60,9 @@ PART_SIZE = 100 * 1024 * 1024   # Gumroad's presign part size (files_controller.
 _ID = r"[A-Za-z0-9_=+\-]+"
 ALLOWED = [
     ("GET", re.compile(r"/user")),
+    ("GET", re.compile(r"/categories")),
     ("GET", re.compile(r"/products")),
+    ("GET", re.compile(rf"/products/{_ID}")),
     ("GET", re.compile(r"/sales")),
     ("POST", re.compile(r"/products")),
     ("PUT", re.compile(rf"/products/{_ID}")),
@@ -67,7 +80,16 @@ class GumroadError(RuntimeError):
 
 
 class GumroadNeedsOwner(GumroadError):
-    """Something only the owner can fix in Gumroad (token, payout method)."""
+    """Something only the owner can fix in Gumroad. ``needs``: sign_in (the
+    access token) or decision (anything in his Gumroad settings)."""
+
+    def __init__(self, message: str, needs: str = "decision"):
+        super().__init__(message)
+        self.needs = needs
+
+
+class GumroadBusy(GumroadError):
+    """Gumroad is busy or having trouble. Try again later; nothing is wrong."""
 
 
 def token(cfg) -> str:
@@ -78,18 +100,36 @@ def allowed(method: str, path: str) -> bool:
     return any(m == method and rx.fullmatch(path) for m, rx in ALLOWED)
 
 
+def _refusal(msg: str) -> GumroadError:
+    """Gumroad's own words, sorted into "the owner must" and "it went wrong"."""
+    if "payment method" in msg.lower() or "payout" in msg.lower():
+        return GumroadNeedsOwner(
+            "Gumroad won't publish until your account has a payout method. In Gumroad, open Settings -> "
+            f"Payments and add one (YieldFlow never touches payout settings). Gumroad said: {msg}")
+    return GumroadError(f"Gumroad said: {msg}")
+
+
 class GumroadClient:
-    def __init__(self, access_token: str, base: str = API, opener=None, timeout: float = 60):
+    def __init__(self, access_token: str, base: str = API, opener=None, timeout: float = 60, pause_s: float = 0, sleep=time.sleep):
         if not access_token:
             raise GumroadError("no Gumroad access token (secrets.toml [gumroad] access_token)")
         self.access_token = access_token
         self.base = base.rstrip("/")
         self.opener = opener or urllib.request.urlopen
         self.timeout = timeout
+        self.pause_s, self.sleep, self._last = min(60.0, max(0.0, pause_s)), sleep, 0.0
 
     @classmethod
     def from_config(cls, cfg) -> "GumroadClient":
-        return cls(token(cfg))
+        from .distribution import limit
+
+        return cls(token(cfg), pause_s=limit(cfg, "gumroad", "seconds_between_requests"))
+
+    def _wait_turn(self) -> None:
+        due = self._last + self.pause_s - time.monotonic()
+        if self._last and due > 0:
+            self.sleep(due)
+        self._last = time.monotonic()
 
     # -- transport
     def _call(self, method: str, path: str, params=None) -> dict:
@@ -106,6 +146,7 @@ class GumroadClient:
         if data is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        self._wait_turn()
         try:
             with self.opener(req, timeout=self.timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
@@ -113,40 +154,59 @@ class GumroadClient:
             if exc.code in (401, 403):
                 raise GumroadNeedsOwner(
                     "Gumroad refused the access token. Make a new one in Gumroad: Settings -> Advanced -> "
-                    "Applications, and put it in secrets.toml under [gumroad].") from exc
+                    "Applications, and paste it in the Control Center's Marketplaces tab.", needs="sign_in") from exc
+            if exc.code == 429 or exc.code >= 500:
+                raise GumroadBusy(f"Gumroad answered {exc.code} for {method} {path}") from exc
             raise GumroadError(f"Gumroad answered {exc.code} for {method} {path}") from exc
+        except ValueError as exc:                     # an error page instead of data
+            raise GumroadBusy(f"Gumroad's answer to {method} {path} made no sense") from exc
         if not body.get("success", False):
-            msg = str(body.get("message", "request failed"))[:300]
-            if "payment method" in msg.lower() or "payout" in msg.lower():
-                raise GumroadNeedsOwner(
-                    "Gumroad won't publish until your account has a payout method. In Gumroad, open Settings -> "
-                    f"Payments and add one (YieldFlow never touches payout settings). Gumroad said: {msg}")
-            raise GumroadError(f"Gumroad said: {msg}")
+            raise _refusal(str(body.get("message", "request failed"))[:300])
         return body
 
     # -- reading
     def user(self) -> dict:
         return self._call("GET", "/user").get("user", {})
 
-    def products(self) -> list[dict]:
-        return self._call("GET", "/products").get("products", [])
-
-    def sales(self, after: str | None = None):
-        """Yield every sale (Gumroad pages them with page_key)."""
-        params = {"after": after} if after else {}
+    def _pages(self, path: str, field: str, params: dict | None = None):
+        """Every item of a list Gumroad hands out in pages (``next_page_key``)."""
+        extra = {}
         while True:
-            data = self._call("GET", "/sales", params)
-            yield from data.get("sales", [])
+            data = self._call("GET", path, {**(params or {}), **extra})
+            yield from data.get(field, [])
             key = data.get("next_page_key")
             if not key:
                 return
-            params = {**({"after": after} if after else {}), "page_key": key}
+            extra = {"page_key": key}
+
+    def products(self) -> list[dict]:
+        return list(self._pages("/products", "products"))
+
+    def product(self, product_id: str) -> dict:
+        return self._call("GET", f"/products/{product_id}").get("product", {})
+
+    def categories(self) -> set[str]:
+        """Every category path a product may use."""
+        return {str(c.get("path", "")) for c in self._call("GET", "/categories").get("categories", [])} - {""}
+
+    def sales(self, after: str | None = None):
+        """Yield every sale."""
+        yield from self._pages("/sales", "sales", {"after": after} if after else None)
 
     # -- writing (only after the owner approved the product)
-    def create_draft(self, name: str, price_cents: int, description: str, tags: list[str]) -> dict:
-        params = [("name", name), ("price", str(price_cents)), ("description", description), ("draft", "true")]
-        params += [("tags[]", t) for t in tags]
+    @staticmethod
+    def _fields(name=None, price_cents=None, description=None, tags=None, category=None, summary=None) -> list[tuple[str, str]]:
+        """The listing fields that were given, in Gumroad's names."""
+        given = [("name", name), ("price", price_cents), ("description", description), ("custom_summary", summary), ("category", category)]
+        return [(k, str(v)) for k, v in given if v is not None] + [("tags[]", t) for t in tags or []]
+
+    def create_draft(self, name: str, price_cents: int, description: str, tags: list[str], **more) -> dict:
+        params = self._fields(name, price_cents, description, tags, **more) + [("draft", "true")]
         return self._call("POST", "/products", params).get("product", {})
+
+    def update(self, product_id: str, **fields) -> dict:
+        """Change a product's listing: name, price_cents, description, tags, category, summary."""
+        return self._call("PUT", f"/products/{product_id}", self._fields(**fields)).get("product", {})
 
     def upload_file(self, path: Path) -> str:
         """presign -> PUT parts to S3 -> complete. Returns Gumroad's file_url."""
@@ -182,7 +242,11 @@ class GumroadClient:
         return self._call("POST", f"/products/{product_id}/covers", [("url", image_url)])
 
     def enable(self, product_id: str) -> dict:
-        return self._call("PUT", f"/products/{product_id}/enable").get("product", {})
+        body = self._call("PUT", f"/products/{product_id}/enable")
+        p = body.get("product", {})
+        if body.get("warning") and not is_live(p):     # a refusal that calls itself a success
+            raise _refusal(str(body["warning"])[:300])
+        return p
 
 
 def description_html(text: str) -> str:
@@ -203,6 +267,28 @@ def description_html(text: str) -> str:
     return "".join(out)
 
 
+def plain_text(markup: str) -> str:
+    """The reverse of ``description_html``, for a description written on Gumroad."""
+    text = re.sub(r"\s+", " ", markup or "")
+    text = re.sub(r"<li[^>]*>\s*", "\n- ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</(?:p|h[1-6]|ul|ol|div)>", "\n\n", text, flags=re.IGNORECASE)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    lines = [line.strip() for line in text.split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def listing_fields(product: dict) -> dict:
+    """What a product says on Gumroad now, in the catalogue's terms. Only what Gumroad sent."""
+    out = {"title": product.get("name"), "description": plain_text(product.get("description") or ""), "summary": product.get("custom_summary"),
+           "tags": product.get("tags"), "category": product.get("category")}
+    if isinstance(out["category"], dict):
+        out["category"] = out["category"].get("path")
+    if product.get("price") is not None:
+        out["price"] = int(product["price"]) / 100
+    return {k: v for k, v in out.items() if v not in (None, "", [])}
+
+
 def _norm(name: str) -> str:
     return " ".join(str(name).split()).casefold()
 
@@ -217,18 +303,34 @@ def is_live(product: dict) -> bool:
     return bool(product.get("published")) and not product.get("deleted")
 
 
+def _count(value) -> int:
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return 1
+
+
 def sale_row(s: dict, product_map: dict[str, str]) -> dict:
-    """Map one Gumroad sale to a marketplace_sales row. Drops buyer details."""
-    gross = int(s.get("price") or 0)
-    if s.get("chargedback"):
+    """Map one Gumroad sale to a marketplace_sales row. Drops buyer details.
+
+    ``quantity``, ``discover_fee_charged`` and ``amount_refundable_in_currency``
+    aren't in any documentation we could read, so they are used only when
+    Gumroad sends them, and the row says so when something is missing."""
+    gross, note, refunded = int(s.get("price") or 0), None, 0
+    if (s.get("chargedback") or s.get("disputed")) and not s.get("dispute_won"):
         status = "disputed"
     elif s.get("refunded"):
-        status = "refunded"
+        status, refunded = "refunded", gross
     elif s.get("partially_refunded"):
-        status = "partially_refunded"  # Gumroad's sale object has no refunded amount
+        status = "partially_refunded"
+        try:
+            refunded = min(gross, max(0, gross - round(float(s["amount_refundable_in_currency"]) * 100)))
+        except (KeyError, TypeError, ValueError):
+            note = "Gumroad says part of this was refunded but not how much, so the net amount is too high."
     else:
         status = "completed"
     symbol = s.get("currency_symbol") or "$"
+    discover = s.get("discover_fee_charged")
     return {
         "channel": "gumroad",
         "external_id": str(s["id"]),
@@ -237,9 +339,12 @@ def sale_row(s: dict, product_map: dict[str, str]) -> dict:
         "gross_cents": gross,
         "currency": "USD" if symbol in ("$", "US$") else f"({symbol})",
         "fee_cents": int(s["gumroad_fee"]) if s.get("gumroad_fee") is not None else None,
-        "refunded_cents": gross if status == "refunded" else 0,
+        "refunded_cents": refunded,
         "status": status,
         "created_at": s.get("created_at") or now(),
+        "units": _count(s.get("quantity")),
+        "discover": None if discover is None else int(bool(discover)),
+        "note": note,
     }
 
 
@@ -257,12 +362,14 @@ def sync_sales(conn, client: GumroadClient) -> int:
             r = sale_row(s, product_map)
             conn.execute(
                 """INSERT INTO marketplace_sales (channel, external_id, product_id, external_product_id, gross_cents, currency,
-                   fee_cents, refunded_cents, status, env, created_at, synced_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?)
+                   fee_cents, refunded_cents, status, env, created_at, synced_at, units, source, discover, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?, ?, ?, 'api', ?, ?)
                    ON CONFLICT (channel, external_id) DO UPDATE SET status = excluded.status,
-                   refunded_cents = excluded.refunded_cents, fee_cents = excluded.fee_cents, synced_at = excluded.synced_at""",
+                   refunded_cents = MAX(excluded.refunded_cents, CASE WHEN excluded.note IS NULL THEN 0 ELSE refunded_cents END),
+                   fee_cents = COALESCE(excluded.fee_cents, fee_cents), units = excluded.units, source = 'api',
+                   discover = COALESCE(excluded.discover, discover), note = excluded.note, synced_at = excluded.synced_at""",
                 (r["channel"], r["external_id"], r["product_id"], r["external_product_id"], r["gross_cents"], r["currency"],
-                 r["fee_cents"], r["refunded_cents"], r["status"], r["created_at"], t),
+                 r["fee_cents"], r["refunded_cents"], r["status"], r["created_at"], t, r["units"], r["discover"], r["note"]),
             )
             n += 1
     return n
