@@ -125,12 +125,12 @@ a{color:var(--brand)}.cards{display:flex;flex-wrap:wrap;gap:10px}.card{flex:1;mi
     <section class="wide"><h2>By marketplace</h2><div id="s-markets" class="scroll"></div></section>
     <section class="wide"><h2>Copies sold per month</h2><div id="s-months"></div></section>
     <section><h2>Best sellers</h2><div id="s-best"></div></section>
-    <section><h2>On sale, nothing sold yet</h2><div id="s-quiet"></div></section>
+    <section><h2>On sale, no sale recorded</h2><div id="s-quiet"></div></section>
     <section><h2>Import a sales report</h2>
       <p class="muted small">For marketplaces that don't let software read sales. YieldFlow recognises the report by itself. Imported figures are always marked as imported, never as live, and the same sale is never counted twice.</p>
       <form id="import-form"><div class="row"><input type="file" id="import-file" accept=".csv,.xlsx,.txt,.tsv" aria-label="Sales report"><button class="b primary" type="submit">Import</button></div>
-        <p class="small"><label>Month, only if YieldFlow asks for it (Amazon): <input type="month" id="import-month" class="short"></label></p></form>
-      <div id="s-help" class="small"></div><div id="s-imports" class="small"></div></section>
+        <p class="small"><label>Month, only if YieldFlow asks for it (Amazon): <input type="month" id="import-month" class="short" placeholder="2026-12"></label></p></form>
+      <div id="s-missing"></div><div id="s-help" class="small"></div><div id="s-imports" class="small"></div></section>
     <section><h2>Costs you paid yourself</h2><p class="muted small">YieldFlow never spends anything. If you did (a proof copy, for example), add it so the profit is right.</p>
       <form id="cost-form"><div class="row"><input type="text" id="cost-amount" class="short" inputmode="decimal" placeholder="Amount" aria-label="Amount"><input type="text" id="cost-note" placeholder="What it was for" aria-label="What it was for"><button class="b" type="submit">Add cost</button></div></form>
       <div id="s-costs" class="small"></div></section>
@@ -211,7 +211,7 @@ const PILL={waiting:"attn",approved:"",publishing:"",published:"good",sold:"good
 function pill(s){return el("span","pill "+(PILL[s.key]||""),s.label);}
 
 // ---------------------------------------------------------------- overview
-const GOTO=[["yieldflow center","markets"],["yieldflow listings","review"],["yieldflow show","problems"],["yieldflow jobs","problems"]];
+const GOTO=[["yieldflow center (Sales","sales"],["yieldflow center","markets"],["yieldflow listings","review"],["yieldflow show","problems"],["yieldflow jobs","problems"]];
 function renderOverview(o){
   const s=o.monitor;
   const st=$("state");st.textContent=s.state_text;
@@ -472,9 +472,13 @@ function renderSales(s){
   put("s-markets",rows.length?[table(["Marketplace",{num:"Sold"},{num:"Gross"},{num:"Refunds"},{num:"Fees"},{num:"Net"},{num:"Of which royalties"},"","Where the figures come from"],rows)]:empty("No marketplace has sales figures yet."));
   put("s-months",monthChart(s.months));
   put("s-best",s.best.length?[table(["Product",{num:"Sold"},{num:"Net"}],s.best.map(p=>({cells:[p.title+(p.refunds?" ("+p.refunds+" refunded)":""),p.units,p.net]})))]:empty("No sales yet."));
-  put("s-quiet",s.no_sales.length?[table(["Product",{num:"Days on sale"},"Where"],s.no_sales.map(p=>({cells:[p.title,p.days,p.where.join(", ")]})))]:empty(s.count?"Everything on sale has sold at least once.":"Nothing is on sale yet."));
+  put("s-quiet",s.no_sales.length?[table(["Product",{num:"Days on sale"},"Nothing sold on","Not known yet"],s.no_sales.map(p=>({cells:[p.title,p.days,p.none_on.join(", "),p.not_known.join(", ")]}))),
+    ...(s.no_sales.some(p=>p.not_known.length)?[el("p","muted small","\"Not known yet\" means YieldFlow has no figures from there, so the product may well be selling. For Amazon and Google, import their report below.")]:[])]
+    :empty(s.count?"Everything on sale has sold at least once.":"Nothing is on sale yet."));
+  put("s-missing",s.missing.length?[el("h4",null,"Still missing"),...s.missing.map(x=>add(el("div","row"),el("span",null,"Amazon, "+x.text),
+    btn("Nothing sold that month","tiny",e=>act({action:"nothing_sold",month:x.month},e.target))))]:[]);
   put("s-help",[el("h4",null,"Where to get the report"),...s.reports.map(r=>{const p=el("p");p.append(el("b",null,r.name+": "),document.createTextNode(r.text+" "),link(r.url,"How"));return p;})]);
-  put("s-imports",s.imports.length?[el("h4",null,"Imported so far"),...s.imports.map(i=>el("div",null,when(i.at)+": "+i.file+" ("+i.name+"), "+i.added+" new, "+i.updated+" updated"+(i.skipped?", "+i.skipped+" skipped":"")))]:[]);
+  put("s-imports",s.imports.length?[el("h4",null,"Imported so far"),...s.imports.map(i=>el("div",null,when(i.at)+": "+i.text))]:[]);
   put("s-costs",s.costs.length?s.costs.map(c=>el("div",null,when(c.at)+": "+c.amount+", "+c.note)):empty("None."));
   put("s-recent",s.recent.length?s.recent.map(r=>{const d=el("div");d.append(el("time",null,when(r.at)),document.createTextNode(r.units+" × "+r.title+" on "+r.name+", net "+r.net+(r.status!=="completed"?" ("+r.status.replace("_"," ")+")":"")+(r.source==="imported"?" · imported":"")));return d;}):empty("None yet."));
   put("s-test",s.test.length?s.test.map(t=>el("div",null,t)):empty("None."));

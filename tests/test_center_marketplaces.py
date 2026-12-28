@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import threading
 import urllib.parse
+from pathlib import Path
 
 import pytest
 from conftest import finished, on_sale, sold
@@ -15,7 +17,7 @@ from test_control_center import _req
 from test_finance import kdp, kdp_row, payhip
 from test_more_marketplaces import FakeGumroad, G
 
-from yieldflow import config, control, improve, pipeline, sales_import
+from yieldflow import config, control, improve, monitor, pipeline, sales_import
 from yieldflow import control_center as cc
 from yieldflow.publishing import distribution
 from yieldflow.publishing import marketplaces as mk
@@ -146,6 +148,7 @@ def test_confirming_a_marketplace_rule(ready):
 def test_costs_suggestions_and_fetching(conn, cfg):
     pid = finished(conn, price=5.0)
     on_sale(conn, pid, "payhip", days=70)
+    sales_import.import_report(conn, cfg, "customers.csv", payhip())              # no sale in it
     improve.run(conn, cfg)
     ids = {s["kind"]: s["id"] for s in improve.open_suggestions(conn)}
     assert "try_price" in ids
@@ -170,6 +173,26 @@ def test_costs_suggestions_and_fetching(conn, cfg):
         cc.act(conn, cfg, {"action": "sync_sales"}, {"gumroad_client": lambda t: Down()})
     fake = FakeGumroad(sales=[{"id": "s1", "product_id": "g1", "price": 399, "gumroad_fee": 90, "created_at": "2026-12-20T10:00:00Z"}])
     assert "Gumroad: 1 transaction(s) read" in cc.act(conn, cfg, {"action": "sync_sales"}, {"gumroad_client": lambda t: fake})
+
+
+def test_amazons_monthly_report_is_asked_for_and_one_press_settles_it(conn, cfg):
+    on_sale(conn, finished(conn, title="Moving House Planner"), "kdp", days=80)
+    (need,) = [n for n in monitor.snapshot(conn, cfg)["needs_you"] if "sales report" in n["what"]]
+    page = (Path(cc.__file__).parent / "control_center_page.html").read_text()
+    goto = re.findall(r'\["([^"]+)","(\w+)"\]', page.split("const GOTO=")[1].split("\n")[0])
+    assert next(tab for start, tab in goto if need["command"].startswith(start)) == "sales", "its button opens the Sales tab"
+    s = cc.sales(conn, cfg)
+    assert [(m["name"], m["rows"], m["source"]) for m in s["marketplaces"]] == [("Amazon KDP", [], "not known: no report imported yet")]
+    assert s["no_sales"][0]["not_known"] == ["Amazon KDP"] and s["no_sales"][0]["none_on"] == []
+    with pytest.raises(ValueError, match="Choose the month"):
+        cc.act(conn, cfg, {"action": "nothing_sold", "month": ""})
+    assert s["missing"] and all(m["text"] in need["what"] for m in (s["missing"][0], s["missing"][-1]))
+    for m in s["missing"]:
+        assert f"nothing sold on Amazon in {m['text']}" in cc.act(conn, cfg, {"action": "nothing_sold", "month": m["month"]})
+    assert not [n for n in monitor.snapshot(conn, cfg)["needs_you"] if "sales report" in n["what"]]
+    s = cc.sales(conn, cfg)
+    assert s["missing"] == [] and "month by month" in s["marketplaces"][0]["source"]
+    assert s["no_sales"][0]["not_known"] == [] and "you said nothing sold on Amazon KDP in" in s["imports"][0]["text"]
 
 
 def test_the_sales_page_says_what_is_live_and_what_is_imported(conn, cfg):

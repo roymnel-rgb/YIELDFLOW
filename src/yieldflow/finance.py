@@ -23,6 +23,11 @@ is the net revenue, and the difference from what buyers paid is shown as the
 marketplace's share. Sandbox (test money) sales never appear here. Amounts in
 different currencies are never added together: YieldFlow has no exchange rate
 it could honestly use.
+
+No recorded sale is not the same as no sale. Amazon and Google don't let
+software read sales, so between reports YieldFlow doesn't know whether a book
+sells. ``Known`` keeps track of that, and nothing may conclude "it doesn't
+sell" for a time it has no figures for.
 """
 from __future__ import annotations
 
@@ -37,10 +42,12 @@ from .publishing import fees
 
 # Where each marketplace's figures come from.
 AUTOMATIC, IMPORTED = "automatic", "imported"
+NOTHING_SOLD = "nothing_sold"                      # sales_imports.report: the owner said so, there was no file
 LOST = ("refunded", "reversed", "denied")          # nothing was earned
 ATTENTION = ("disputed", "mismatch", "pending")
 NOT_COUNTED = ("pending", "denied", "mismatch")    # no money has really arrived
-SLOW_AFTER_DAYS = 30                               # live this long without a sale = "no sales yet"
+KDP_REPORT_DAY = 17        # Amazon makes last month's report "near the 15th of each month" (KDP help G200641190)
+ASK_AGAIN_DAYS = 31        # how often the other reports are asked for
 
 
 def _lost(r: dict) -> bool:
@@ -187,16 +194,121 @@ def freshness(conn: sqlite3.Connection, cfg: Config) -> dict[str, dict]:
     last = {"store": max(done.get("store_sync") or "", sell.get(conn, "fetched:store") or "") or None,
             "gumroad": max(done.get("gumroad_sales") or "", sell.get(conn, "fetched:gumroad") or "") or None}
     store_ready = store.ready(cfg)
+    # Payhip's webhooks arrive at the own store. Only a sale that came in shows that the owner pointed them there.
+    webhook = store_ready and bool(cfg.secrets.get("payhip", {}).get("api_key"))
+    proven = conn.execute("SELECT 1 FROM sales WHERE channel = 'payhip'").fetchone() is not None
+    live = {r["marketplace"]: r["n"] for r in conn.execute(
+        "SELECT marketplace, COUNT(*) n FROM listings WHERE state IN ('published', 'verified') GROUP BY marketplace")}
     for mp in distribution.NAMES:
         how, at = None, None
         if mp == "gumroad" and gumroad.token(cfg):
-            how, at = "automatic", last["gumroad"]
+            how, at = AUTOMATIC, last["gumroad"]
         elif mp == "store" and store_ready:
-            how, at = "automatic", last["store"]
-        elif mp == "payhip" and store_ready and cfg.secrets.get("payhip", {}).get("api_key"):
-            how, at = "automatic", last["store"]     # its webhooks arrive at the own store
+            how, at = AUTOMATIC, last["store"]
+        elif mp == "payhip" and webhook and proven:
+            how, at = AUTOMATIC, last["store"]
         imp = imports.get(mp)
-        out[mp] = {"how": how, "at": at, "import": dict(imp) if imp else None}
+        out[mp] = {"how": how, "at": at, "import": dict(imp) if imp else None, "live": live.get(mp, 0),
+                   "unproven": mp == "payhip" and webhook and not proven, "months": _amazon_months(conn) if mp == "kdp" else []}
+    return out
+
+
+def _amazon_months(conn: sqlite3.Connection) -> list[str]:
+    """The months Amazon's figures were imported for, in full."""
+    out = set()
+    for r in conn.execute("SELECT period_start, period_end, imported_at FROM sales_imports WHERE marketplace = 'kdp' AND period_end IS NOT NULL"):
+        month = r["period_start"][:7]
+        while month <= r["period_end"][:7]:
+            if month < r["imported_at"][:7]:             # read before the month was over = not all of it
+                out.add(month)
+            month = _month_after(month)
+    return sorted(out)
+
+
+def _month_after(month: str) -> str:
+    y, m = map(int, month.split("-"))
+    return f"{y + m // 12:04d}-{m % 12 + 1:02d}"
+
+
+def _first_day(month: str) -> datetime:
+    return datetime(int(month[:4]), int(month[5:7]), 1, tzinfo=timezone.utc)
+
+
+def month_text(month: str) -> str:
+    return _first_day(month).strftime("%B %Y")
+
+
+def _months_text(months: list[str]) -> str:
+    """Sorted months as runs: "August 2026 to October 2026, December 2026"."""
+    runs: list[list[str]] = []
+    for m in months:
+        if runs and _month_after(runs[-1][-1]) == m:
+            runs[-1].append(m)
+        else:
+            runs.append([m])
+    return ", ".join(month_text(r[0]) + (f" to {month_text(r[-1])}" if len(r) > 1 else "") for r in runs)
+
+
+class Known:
+    """Up to when YieldFlow knows what was sold on each marketplace."""
+
+    def __init__(self, conn: sqlite3.Connection, cfg: Config):
+        self.fresh = freshness(conn, cfg)
+
+    def automatic(self, mp: str) -> bool:
+        return self.fresh[mp]["how"] == AUTOMATIC
+
+    def until(self, mp: str, since: str) -> datetime | None:
+        """For something on sale there since ``since``. None: not known at all."""
+        if mp == "kdp":                          # month by month: a report nobody imported leaves a gap
+            month, end = since[:7], None
+            while month in self.fresh["kdp"]["months"]:
+                month = _month_after(month)
+                end = _first_day(month)
+            return end
+        f = self.fresh[mp]
+        # The owner downloads an export and imports it right away, so it is taken to run up to that day.
+        times = [t for t in (f["at"], f["import"]["imported_at"] if f["import"] else None) if t]
+        return datetime.fromisoformat(max(times)) if times else None
+
+
+def _on_sale_since(conn: sqlite3.Connection, cfg: Config) -> dict[str, str]:
+    """When the first product went on sale at each marketplace that is switched on."""
+    from .publishing import distribution
+
+    return {r["marketplace"]: r["t"] for r in conn.execute(
+        "SELECT marketplace, MIN(published_at) t FROM listings WHERE state IN ('published', 'verified') AND published_at IS NOT NULL GROUP BY marketplace")
+        if distribution.is_enabled(conn, cfg, r["marketplace"])}
+
+
+def amazon_months_missing(conn: sqlite3.Connection, cfg: Config, today: datetime | None = None) -> list[str]:
+    """Months whose Amazon report is ready by now and hasn't been imported."""
+    since, have, out = _on_sale_since(conn, cfg).get("kdp"), _amazon_months(conn), []
+    if since:
+        month = since[:7]
+        while _first_day(_month_after(month)) + timedelta(days=KDP_REPORT_DAY - 1) <= (today or datetime.now(timezone.utc)):
+            if month not in have:
+                out.append(month)
+            month = _month_after(month)
+    return out
+
+
+def reports_due(conn: sqlite3.Connection, cfg: Config, today: datetime | None = None) -> list[dict]:
+    """Sales reports that only the owner can download and that are ready by now."""
+    from .publishing import distribution
+
+    today, known, since, out = today or datetime.now(timezone.utc), Known(conn, cfg), _on_sale_since(conn, cfg), []
+    if missing := amazon_months_missing(conn, cfg, today):
+        out.append({"what": f"Amazon's sales report for {_months_text(missing)} can be imported",
+                    "detail": "Amazon doesn't let software read sales, so YieldFlow can't see what sold there until you do this (Sales tab, "
+                              "about 2 minutes). If nothing sold, one press says so."})
+    for mp, why in (("google_books", "Google doesn't let software read sales, so YieldFlow can't see what sold there until you do this (Sales tab)."),
+                    ("payhip", "YieldFlow can't see what sold there until you do this (Sales tab). With your own store set up, Payhip can report sales by itself.")):
+        if mp not in since or known.automatic(mp):
+            continue
+        last = known.until(mp, since[mp]) or datetime.fromisoformat(since[mp])
+        if today - last >= timedelta(days=ASK_AGAIN_DAYS):
+            out.append({"what": f"{distribution.NAMES[mp]}'{'' if mp == 'google_books' else 's'} sales report can be imported", "detail": why})
     return out
 
 
@@ -232,21 +344,25 @@ def report(conn: sqlite3.Connection, cfg: Config, today: datetime | None = None)
         p["profit"] = {c: m["net"] - m["estimated_fees"] for c, m in p["money"].items()}
     best = sorted((p for p in products.values() if p["units"]), key=lambda p: (-p["units"], p["title"]))
 
-    now = today or datetime.now(timezone.utc)
-    quiet = []
-    for r in conn.execute("SELECT product_id, MIN(published_at) t, GROUP_CONCAT(marketplace) m FROM listings"
-                          " WHERE state IN ('published', 'verified') AND published_at IS NOT NULL GROUP BY product_id"):
-        if products.get(r["product_id"], {}).get("units"):
-            continue
-        days = (now - datetime.fromisoformat(r["t"])).days
-        quiet.append({"id": r["product_id"], "title": titles.get(r["product_id"], r["product_id"]), "days": days,
-                      "where": [distribution.NAMES.get(m, m) for m in sorted(r["m"].split(","))], "slow": days >= SLOW_AFTER_DAYS})
-    quiet.sort(key=lambda q: -q["days"])
+    now, known = today or datetime.now(timezone.utc), Known(conn, cfg)
+    quiet: dict[str, dict] = {}
+    for r in conn.execute("SELECT product_id, marketplace, published_at FROM listings WHERE state IN ('published', 'verified')"
+                          " AND published_at IS NOT NULL ORDER BY published_at, marketplace"):
+        if products.get(r["product_id"], {}).get("units") or (r["marketplace"] == "store" and cfg.paypal_env != "live"):
+            continue                              # sold somewhere, or only in the test store, where nobody can buy
+        q = quiet.setdefault(r["product_id"], {"id": r["product_id"], "title": titles.get(r["product_id"], r["product_id"]),
+                                               "days": (now - datetime.fromisoformat(r["published_at"])).days, "none_on": [], "not_known": []})
+        name, until = distribution.NAMES.get(r["marketplace"], r["marketplace"]), known.until(r["marketplace"], r["published_at"])
+        if until is None:
+            q["not_known"].append(name)
+        else:                                     # older figures say up to when they go
+            q["none_on"].append(name + (f" (up to {until - timedelta(seconds=1):%Y-%m-%d})" if now - until > timedelta(days=2) else ""))
     return {
-        "currencies": total, "marketplaces": markets, "products": best, "no_sales": quiet, "months": _months(rows, today=now),
+        "currencies": total, "marketplaces": markets, "products": best, "months": _months(rows, today=now),
+        "no_sales": sorted(quiet.values(), key=lambda q: -q["days"]),
         "attention": [{"marketplace": r["marketplace"], "id": r["external_id"], "status": r["status"], "ref": r["ref"]}
                       for r in rows if r["status"] in ATTENTION],
-        "count": sum(1 for r in rows if r["status"] not in NOT_COUNTED), "freshness": freshness(conn, cfg),
+        "count": sum(1 for r in rows if r["status"] not in NOT_COUNTED), "freshness": known.fresh,
         "discover_units": sum(r["units"] for r in rows if r["discover"]),
         "recent": [{**{k: r[k] for k in ("marketplace", "units", "gross", "net", "currency", "status", "at", "source")},
                     "title": titles.get(r["product_id"]) or r["title"] or "Unknown product"} for r in rows[:20]],
@@ -285,10 +401,20 @@ def source_text(f: dict) -> str:
     parts = []
     if f["how"] == "automatic":
         parts.append(f"fetched automatically, last at {f['at'][:16].replace('T', ' ')} UTC" if f["at"] else "fetched automatically (not run yet)")
-    if imp:
-        span = f", covers {imp['period_start'][:10]} to {imp['period_end'][:10]}" if imp["period_start"] and imp["period_end"] else ""
+    if imp and f["months"]:
+        parts.append(f"imported by you month by month: {_months_text(f['months'])}; last on {imp['imported_at'][:10]}; not live")
+    elif imp:
+        until = min(imp["period_end"] or "", imp["imported_at"])[:10]
+        span = f", covers {imp['period_start'][:10]} to {until}" if imp["period_start"] and until else ""
         parts.append(f"imported by you on {imp['imported_at'][:10]} from {imp['file_name']}{span}; not live")
-    return "; ".join(parts) or "no sales data yet"
+    elif f["unproven"]:
+        parts.append("arrives by itself once Payhip's webhook points to your own store; nothing has arrived yet")
+    return "; ".join(parts) or ("not known: no report imported yet" if f["live"] else "no sales data yet")
+
+
+def _none_or_unknown(q: dict) -> str:
+    said = (("nothing sold on ", q["none_on"]), ("not known for ", q["not_known"]))
+    return "; ".join(words + ", ".join(names) for words, names in said if names)
 
 
 def format_text(rep: dict) -> str:
@@ -315,14 +441,14 @@ def format_text(rep: dict) -> str:
         f = rep["freshness"][mp]
         per = rep["marketplaces"].get(mp, {})
         text = "; ".join(f"{t['units']} sold, net {money(t['net'])} {c}" for c, t in per.items())
-        if text or f["how"] or f["import"]:
-            lines.append(f"  {name:<18} {text or 'no sales'}  [{source_text(f)}]")
+        if text or f["how"] or f["import"] or f["live"]:
+            lines.append(f"  {name:<18} {text or ('no sales' if f['how'] or f['import'] else 'not known')}  [{source_text(f)}]")
     if rep["products"]:
         lines.append("\nBEST SELLERS")
         lines += [f"  {p['units']:>4}  {p['title']}" for p in rep["products"][:10]]
     if rep["no_sales"]:
-        lines.append("\nON SALE, NOTHING SOLD YET")
-        lines += [f"  {q['days']:>4} days  {q['title']} ({', '.join(q['where'])})" for q in rep["no_sales"][:10]]
+        lines.append("\nON SALE, NO SALE RECORDED")
+        lines += [f"  {q['days']:>4} days  {q['title']} ({_none_or_unknown(q)})" for q in rep["no_sales"][:10]]
     if rep["attention"]:
         lines.append("\nNEEDS YOUR ATTENTION")
         lines += [f"  {distribution.NAMES.get(a['marketplace'], a['marketplace'])} {a['id']}: {a['status']}" for a in rep["attention"]]

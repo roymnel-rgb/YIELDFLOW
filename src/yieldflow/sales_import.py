@@ -28,11 +28,13 @@ from calendar import month_name, monthrange
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+from . import finance
 from .config import Config
 from .db import log_event, now
 
 MAX_BYTES = 10 * 1024 * 1024
 SAME_SALE_WINDOW = timedelta(hours=36)       # webhook and export may use different time zones
+WHICH_MONTH = "Which month is this KDP report for? The file doesn't say. Choose the month and import it again."
 
 
 class ImportProblem(ValueError):
@@ -298,21 +300,25 @@ def _google(recs, match, ctx) -> tuple[list[dict], Counter]:
 
 
 def _kdp(recs, match, ctx) -> tuple[list[dict], Counter]:
-    """One row per book, shop, royalty type and month: KDP reports totals, not single sales."""
+    """One row per book, shop, royalty type and month: KDP reports totals, not single sales.
+
+    ``ctx["months"]`` gets every month the report covers, also when none of the
+    owner's YieldFlow books is in it: that is how YieldFlow learns that nothing sold."""
     out, other, groups = [], Counter(), {}
     for r in recs:
         asin, title = str(r.get("asin") or "").strip(), str(r.get("title") or "").strip()
         if not asin or not title or title.lower() == "total":
             continue
+        raw = r.get("royalty date") or r.get("date")
+        month = when(raw, "Royalty Date").strftime("%Y-%m") if raw not in (None, "") else ctx["month"]
+        if not month:
+            raise ImportProblem(WHICH_MONTH)
+        ctx["months"].add(month)
         sold, back = _int(r["units sold"]), abs(_int(r.get("units refunded")))
         pid = match.find(asin, title)
         if pid is None:
             other[title] += 1
             continue
-        raw = r.get("royalty date") or r.get("date")
-        month = when(raw, "Royalty Date").strftime("%Y-%m") if raw not in (None, "") else ctx["month"]
-        if not month:
-            raise ImportProblem("Which month is this KDP report for? The file doesn't say. Choose the month and import it again.")
         earned = next((cents(r[k], k) for k in ("total earnings", "royalty", "earnings") if r.get(k) not in (None, "")), None)
         if earned is None:
             raise ImportProblem("This KDP report has no \"Total Earnings\" or \"Royalty\" column. Download \"Prior Months' Royalties\" instead.")
@@ -330,15 +336,17 @@ def _kdp(recs, match, ctx) -> tuple[list[dict], Counter]:
             g["gross"] += price * sold
             g["refunded"] += price * back
     for (month, asin, shop, cur, *_rest), g in groups.items():
-        y, m = map(int, month.split("-"))
         note = "Amazon reports monthly totals. What buyers paid is worked out from Amazon's average price." if g["priced"] else \
             "Amazon reports monthly totals and gave no price, so what buyers paid is unknown; only your royalty is counted."
         gross = g["gross"] if g["priced"] else max(0, g["earned"])
         out.append({"external_id": ":".join([month, asin, shop, cur, *_rest]), "product_id": g["pid"], "title": None,
                     "units": max(0, g["sold"] - g["back"]), "gross": gross, "currency": cur, "fee": None, "refunded": g["refunded"],
                     "status": "partially_refunded" if g["back"] and g["sold"] > g["back"] else "refunded" if g["back"] and g["back"] >= g["sold"] else "completed",
-                    "at": datetime(y, m, monthrange(y, m)[1], tzinfo=timezone.utc), "from": datetime(y, m, 1, tzinfo=timezone.utc),
-                    "royalty": g["earned"], "note": note, "key": asin})
+                    "at": _month_span(month)[1], "royalty": g["earned"], "note": note, "key": asin})
+    if not ctx["months"]:
+        if not ctx["month"]:
+            raise ImportProblem(WHICH_MONTH)
+        ctx["months"].add(ctx["month"])
     return out, other
 
 
@@ -346,6 +354,43 @@ READERS = {"payhip_customers": _payhip, "gumroad_sales": _gumroad, "google_books
 
 
 # ------------------------------------------------------------------- import
+
+def _month_span(month: str) -> tuple[datetime, datetime]:
+    """The first and the last day of a month."""
+    y, m = map(int, month.split("-"))
+    return datetime(y, m, 1, tzinfo=timezone.utc), datetime(y, m, monthrange(y, m)[1], tzinfo=timezone.utc)
+
+
+def _months_text(months: set[str]) -> str:
+    first, last = min(months), max(months)       # a report covers everything from its first to its last month
+    return finance.month_text(first) + ("" if first == last else f" to {finance.month_text(last)}")
+
+
+def _note_import(conn, mp: str, report: str, name: str, digest: str, rows: int, skipped: int, span: tuple, at: str) -> int:
+    """Remember what was read and which days it covers. Caller holds the transaction."""
+    start, end = (d.isoformat() if d else None for d in span)
+    return conn.execute(
+        "INSERT INTO sales_imports (marketplace, report, file_name, sha256, rows, added, updated, skipped, period_start, period_end, imported_at)"
+        " VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)", (mp, report, name, digest, rows, skipped, start, end, at)).lastrowid
+
+
+def nothing_sold(conn: sqlite3.Connection, month: str) -> str:
+    """The owner says no book sold on Amazon in this month, so there is no report to import."""
+    month = report_month(month) or month
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month or ""):
+        raise ImportProblem("Choose the month first." if not month else "Write the month as 2026-12.")
+    if _month_span(month)[1] + timedelta(days=1) > datetime.now(timezone.utc):
+        raise ImportProblem("That month isn't over yet.")
+    if conn.execute("SELECT 1 FROM marketplace_sales WHERE channel = 'kdp' AND env = 'live' AND units > 0 AND substr(created_at, 1, 7) = ?",
+                    (month,)).fetchone():
+        raise ImportProblem(f"An earlier report shows sales on Amazon in {_months_text({month})}, so nothing was changed.")
+    digest = hashlib.sha256(f"{finance.NOTHING_SOLD}:{month}".encode()).hexdigest()
+    if not conn.execute("SELECT 1 FROM sales_imports WHERE sha256 = ?", (digest,)).fetchone():
+        with conn:
+            _note_import(conn, "kdp", finance.NOTHING_SOLD, "no file", digest, 0, 0, _month_span(month), now())
+            log_event(conn, None, "sales_imported", f"Amazon, {_months_text({month})}: you said nothing sold")
+    return f"Noted: nothing sold on Amazon in {_months_text({month})}."
+
 
 def _webhook_twin(conn, row: dict, used: set[str]) -> str | None:
     """The same Payhip sale, already recorded by webhook."""
@@ -368,16 +413,23 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
         raise ImportProblem("The file is empty.")
     if len(data) > MAX_BYTES:
         raise ImportProblem("The file is over 10 MB, which is far bigger than any sales report. Is it the right one?")
+    month = month and (report_month(month) or month)
     if month and not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", month):
         raise ImportProblem("Write the month as 2026-12.")
-    digest = hashlib.sha256(data + (month or "").encode()).hexdigest()
+    # Two months in which nothing sold can be the same file, so the month counts too.
+    digest = hashlib.sha256(data + (month or report_month(name) or "").encode()).hexdigest()
     before = conn.execute("SELECT * FROM sales_imports WHERE sha256 = ?", (digest,)).fetchone()
     if before:
+        latest = conn.execute("SELECT MAX(id) FROM sales_imports WHERE marketplace = ?", (before["marketplace"],)).fetchone()[0]
+        if before["id"] == latest:               # the same export again means nothing sold since; an older one says nothing
+            with conn:
+                conn.execute("UPDATE sales_imports SET imported_at = ? WHERE id = ?", (now(), latest))
         return {"already": True, "marketplace": before["marketplace"], "added": 0, "updated": 0, "skipped": 0, "other": [],
-                "message": f"You already imported this file on {before['imported_at'][:10]}, so nothing was counted again."}
+                "message": f"You already imported this file on {before['imported_at'][:10]}, so nothing was counted again."
+                           + (" YieldFlow takes it that nothing else was sold there since." if before["id"] == latest else "")}
     report, recs, preamble = _records(name, data)
     mp, label = REPORTS[report][:2]
-    ctx = {"month": month or report_month(preamble) or report_month(name)}
+    ctx = {"month": month or report_month(preamble) or report_month(name), "months": set()}
     rows, other = READERS[report](recs, _Matcher(conn, mp), ctx)
 
     from .publishing import marketplaces
@@ -385,14 +437,10 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
     t = now()
     added, updated, found = 0, 0, []           # found: products this report shows are on sale there
     used = {r["replaces"] for r in conn.execute("SELECT replaces FROM marketplace_sales WHERE replaces IS NOT NULL")}
-    starts = [r.get("from", r["at"]) for r in rows]
+    span = (_month_span(min(ctx["months"]))[0], _month_span(max(ctx["months"]))[1]) if ctx["months"] else (
+        min((r["at"] for r in rows), default=None), max((r["at"] for r in rows), default=None))
     with conn:
-        cur = conn.execute(
-            "INSERT INTO sales_imports (marketplace, report, file_name, sha256, rows, added, updated, skipped, period_start, period_end, imported_at)"
-            " VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)",
-            (mp, report, name, digest, len(rows), sum(other.values()), min(starts).isoformat() if rows else None,
-             max(r["at"] for r in rows).isoformat() if rows else None, t))
-        import_id = cur.lastrowid
+        import_id = _note_import(conn, mp, report, name, digest, len(rows), sum(other.values()), span, t)
         for r in rows:
             old = conn.execute("SELECT source, replaces FROM marketplace_sales WHERE channel = ? AND external_id = ?", (mp, r["external_id"])).fetchone()
             replaces = old["replaces"] if old else (_webhook_twin(conn, r, used) if mp == "payhip" else None)
@@ -419,7 +467,8 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
                 found.append(r["product_id"])
         conn.execute("UPDATE sales_imports SET added = ?, updated = ? WHERE id = ?", (added, updated, import_id))
         log_event(conn, None, "sales_imported", f"{label}: {added} new, {updated} updated")
-    parts = [f"{label}: {added} new row(s)" + (f", {updated} updated" if updated else "")]
+    covers = f" for {_months_text(ctx['months'])}" if ctx["months"] else ""
+    parts = [f"{label}{covers}: {added} new row(s)" + (f", {updated} updated" if updated else "")]
     if other:
         names = ", ".join(f"\"{n[:60]}\"" for n in list(other)[:3])
         parts.append(f"{sum(other.values())} row(s) skipped because they aren't YieldFlow products ({names}{', ...' if len(other) > 3 else ''})")

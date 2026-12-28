@@ -13,6 +13,10 @@ which numbers it comes from. Nothing changes until the owner accepts it.
     3 or more sold on one shelf                   make another one like it
     120 days on sale, nothing sold anywhere       make something different instead
 
+Only days with known sales figures count as days without a sale
+(``finance.Known``). Amazon and Google don't let software read sales, so a
+book may be selling there unseen until the owner imports a report.
+
 The same results feed product research (``family_results``): a shelf that
 sells scores higher there, a shelf that doesn't sell scores lower.
 """
@@ -20,6 +24,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from . import finance, pricing
@@ -42,20 +47,48 @@ KINDS = {
 }
 
 
-def _days(since: str, today: datetime) -> int:
-    return max(0, (today - datetime.fromisoformat(since)).days)
+@dataclass
+class Place:
+    """One marketplace a product is on sale at, and up to when its sales there are known."""
+    since: datetime
+    until: datetime | None
+
+    @property
+    def days(self) -> int:
+        return max(0, (self.until - self.since).days) if self.until else 0
 
 
-def _on_sale(conn: sqlite3.Connection, cfg: Config, today: datetime) -> dict[str, dict]:
-    """Each product people can really buy: {marketplace: days on sale there}.
-    A store in test mode doesn't count, because nobody can pay there."""
-    out: dict[str, dict] = {}
+def _on_sale(conn: sqlite3.Connection, cfg: Config, today: datetime) -> dict[str, dict[str, Place]]:
+    """Each product people can really buy, and where. A store in test mode
+    doesn't count, because nobody can pay there."""
+    out: dict[str, dict[str, Place]] = {}
+    known = finance.Known(conn, cfg)
     for r in conn.execute("SELECT product_id, marketplace, published_at FROM listings"
                           " WHERE state IN ('published', 'verified') AND published_at IS NOT NULL"):
         if r["marketplace"] == "store" and cfg.paypal_env != "live":
             continue
-        out.setdefault(r["product_id"], {})[r["marketplace"]] = _days(r["published_at"], today)
+        until = known.until(r["marketplace"], r["published_at"])
+        out.setdefault(r["product_id"], {})[r["marketplace"]] = Place(datetime.fromisoformat(r["published_at"]), min(until, today) if until else None)
     return out
+
+
+def _unsold_days(places: dict[str, Place]) -> int:
+    """For a product without a sale: how many days on sale that is really
+    known for, everywhere. 0 while a bookshop's figures are missing: shoppers
+    find books there, so it may well be selling."""
+    books = [p for mp, p in places.items() if mp in catalogue.BOOKS]
+    others = [p for mp, p in places.items() if mp not in catalogue.BOOKS and p.until]
+    if any(p.until is None for p in books) or not (books or others):
+        return 0
+    # The books are only known up to the last report; of the others one with fresh figures is enough,
+    # because the rest have no shoppers of their own.
+    end = min([p.until for p in books] + ([max(p.until for p in others)] if others else []))
+    return max(0, (end - min(p.since for p in books + others)).days)
+
+
+def _unseen(places: dict[str, Place]) -> str:
+    names = [distribution.NAMES[mp] for mp, p in places.items() if p.until is None]
+    return f" (YieldFlow can't see your sales on {' and '.join(names)})" if names else ""
 
 
 def _products(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -65,7 +98,7 @@ def _products(conn: sqlite3.Connection) -> dict[str, dict]:
 
 def family_results(conn: sqlite3.Connection, cfg: Config, today: datetime | None = None) -> dict[str, dict]:
     """What each shelf (discovery.FAMILIES) has really done: products on sale,
-    days on sale added together, copies sold and net revenue in cents."""
+    copies sold, and for the products without a sale the days that is known for."""
     today = today or datetime.now(timezone.utc)
     products, live = _products(conn), _on_sale(conn, cfg, today)
     sold: dict[str, int] = {}
@@ -76,7 +109,7 @@ def family_results(conn: sqlite3.Connection, cfg: Config, today: datetime | None
         key = discovery.family_for(products.get(pid, {"topic": "", "title": ""})).key
         f = out.setdefault(key, {"products": 0, "days": 0, "units": 0})
         f["products"] += 1
-        f["days"] += max(live.get(pid, {}).values(), default=0)
+        f["days"] += 0 if sold.get(pid) else _unsold_days(live.get(pid, {}))
         f["units"] += sold.get(pid, 0)
     return out
 
@@ -141,9 +174,9 @@ def _candidates(conn: sqlite3.Connection, cfg: Config, today: datetime) -> list[
                 price=better.price)
 
     for pid, where in live.items():
-        p, n, longest = products[pid], total.get(pid, 0), max(where.values())
-        for mp, days in where.items():
-            if mp == "store" or units.get((pid, mp), 0) or days < REFRESH_AFTER * (2 if mp in catalogue.BOOKS else 1):
+        p, unsold = products[pid], 0 if total.get(pid) else _unsold_days(where)
+        for mp, place in where.items():
+            if mp == "store" or units.get((pid, mp), 0) or place.days < REFRESH_AFTER * (2 if mp in catalogue.BOOKS else 1):
                 continue
             try:
                 now_ = catalogue.details(conn, cfg, pid, mp)
@@ -155,24 +188,25 @@ def _candidates(conn: sqlite3.Connection, cfg: Config, today: datetime) -> list[
                 parts += ["keywords " + ", ".join(new["tags"])] if "tags" in new else []
                 by_hand = "" if mp in distribution.AUTOMATIC else " You copy the new wording across yourself."
                 add("refresh_listing", pid, f"Try new search words for \"{p['title']}\" on {distribution.NAMES[mp]}.",
-                    f"{days} days on sale there without a sale. New: {'; '.join(parts)}.{by_hand}", mp, fields=new)
-        if n == 0 and longest >= PRICE_AFTER and p["price"]:
+                    f"{place.days} days on sale there without a sale. New: {'; '.join(parts)}.{by_hand}", mp, fields=new)
+        if unsold >= PRICE_AFTER and p["price"]:
             rivals = market.rival_prices(conn, cfg, p["topic"] or p["title"])
             lower = max(cfg.min_price, pricing.price_point(p["price"] * 0.8))
             if lower < p["price"] and (not rivals or p["price"] > min(rivals)):
                 add("try_price", pid, f"Lower \"{p['title']}\" from {p['price']:.2f} to {lower:.2f} {cfg.currency}.",
-                    f"{longest} days on sale without a sale. A sale on Gumroad would then leave about {makes(lower):.2f} after fees.",
+                    f"{unsold} days on sale without a sale{_unseen(where)}. A sale on Gumroad would then leave about {makes(lower):.2f} after fees.",
                     price=lower)
         if recent.get(pid, 0) >= WINNER_UNITS and p["price"] and p["price"] < cfg.max_price:
             higher = min(cfg.max_price, round(pricing.price_point(p["price"] * 1.25), 2))
             if higher > p["price"]:
                 add("try_price", pid, f"Raise \"{p['title']}\" from {p['price']:.2f} to {higher:.2f} {cfg.currency}.",
                     f"It sells: {recent[pid]} in the last {WINNER_DAYS} days. You can put the price back at any time.", price=higher)
-        if n == 0 and longest >= REPLACE_AFTER:
+        if unsold >= REPLACE_AFTER:
             idea = _idea(conn, discovery.family_for(p).key, same=False)
             if idea:
                 add("replace", pid, f"Make something different next: \"{idea['title']}\".",
-                    f"\"{p['title']}\" has been on sale for {longest} days without a sale. It can stay on sale, because that costs nothing.", idea=idea["id"])
+                    f"\"{p['title']}\" has been on sale for {unsold} days without a sale{_unseen(where)}. It can stay on sale, because that costs nothing.",
+                    idea=idea["id"])
     order = list(KINDS)
     return sorted(out.values(), key=lambda c: order.index(c["kind"]))
 

@@ -185,3 +185,12 @@ def sold(conn, pid, mp="gumroad", cents=399, fee=132, units=1, days=0, status="c
         conn.execute("INSERT INTO marketplace_sales (channel, external_id, product_id, gross_cents, currency, fee_cents, refunded_cents, status, env,"
                      " created_at, synced_at, units, source, royalty_cents, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (mp, ext or f"sale{n}", pid, cents, currency, fee, refunded, status, env, _ago(days), _ago(0), units, source, royalty, title))
+
+
+def gumroad_known(conn, cfg, days=0):
+    """Gumroad is connected, and its sales were last read this many days ago."""
+    from yieldflow import sell
+
+    cfg.secrets["gumroad"] = {"access_token": "TEST-TOKEN-0123456789"}
+    with conn:
+        sell.put(conn, "fetched:gumroad", _ago(days))

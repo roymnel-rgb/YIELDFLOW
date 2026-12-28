@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import store
+from . import finance, store
 from .config import Config
 from .publishing import distribution, eligibility
 
@@ -73,6 +73,7 @@ ERROR_KINDS = {"error", "job_error", "research_error", "store_sync_failed", "dep
 ATTENTION_KINDS = {"owner_needed"}
 RECENT_FINISHED = timedelta(hours=2)
 CENTER = "yieldflow center (Marketplaces tab)"
+SALES = "yieldflow center (Sales tab)"
 
 
 # --------------------------------------------------------------------- data
@@ -378,6 +379,7 @@ def snapshot(conn: sqlite3.Connection, cfg: Config, timer: bool = False, lock_pr
                                   f"({distribution.BY_HAND.get(mp, ('a few minutes',))[0]} each)",
                           "detail": ", ".join(titles.get(r["product_id"], r["product_id"]) for r in rows[:3]), "command": CENTER})
     needs += [{**step, "command": CENTER} for step in eligibility.next_steps(conn, cfg)]
+    needs += [{**report, "command": SALES} for report in finance.reports_due(conn, cfg, now)]
 
     # Activity feed
     activity = []

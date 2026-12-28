@@ -7,6 +7,7 @@ from test_finance import payhip
 
 from yieldflow import cli, config, control, pipeline
 from yieldflow.publishing import distribution
+from yieldflow.sales_import import import_report
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +83,8 @@ def test_sales_from_a_report_to_profit(ready, run, tmp_path):
     assert "Gross revenue" in out and "3.16" in out and "Estimated profit before tax" in out and "2.16" in out and "not live" in out
     (tmp_path / "bad.csv").write_text("Day,Weather\n1,Rain\n")
     assert "Not imported" in run("import-sales", tmp_path / "bad.csv") and "no file" in run("import-sales", tmp_path / "nothing.csv")
+    assert "nothing sold on Amazon in November 2026" in run("import-sales", "--nothing", "2026-11")
+    assert "ERROR" in run("import-sales", "--nothing", "November") and "Which file?" in run("import-sales")
     assert "Nothing to fetch" in run("sales", "--sync")
 
 
@@ -89,6 +92,7 @@ def test_suggestions_and_observations(conn, cfg, run):
     pid = finished(conn, price=5.0)
     assert "Nothing to suggest yet" in run("improve")
     on_sale(conn, pid, "payhip", days=70)
+    import_report(conn, cfg, "customers.csv", payhip())                          # no sale in it
     out = run("improve")
     assert "#1" in out and "Why:" in out and "days on sale" in out
     assert "Dismissed" in run("improve", "dismiss", 1) and "no longer open" in run("improve", "accept", 1)

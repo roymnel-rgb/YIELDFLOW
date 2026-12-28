@@ -438,6 +438,8 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
             raise ActionError("The currency is a three-letter code, like USD.")
         finance.add_cost(conn, amount, currency, str(body.get("note", "")))
         return f"Saved: {amount:.2f} {currency}. It comes off your estimated profit."
+    if a == "nothing_sold":
+        return sales_import.nothing_sold(conn, str(body.get("month") or ""))
     if a == "sync_sales":
         came, wrong = finance.fetch(conn, cfg, (adapters or {}).get("gumroad_client"))
         if not came and not wrong:

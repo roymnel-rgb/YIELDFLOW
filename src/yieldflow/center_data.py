@@ -45,9 +45,11 @@ FIELD_LABELS = {"title": "Title", "subtitle": "Subtitle", "description": "Descri
                 "price": "Price"}
 # The reports the owner can download where software isn't allowed to read sales.
 REPORT_HELP = [
-    {"name": "Amazon KDP", "text": "On KDP, open Reports, then Prior Months' Royalties, choose the month and download it.",
+    {"name": "Amazon KDP", "text": "On KDP, open Reports, then Prior Months' Royalties, choose the month and download it. Amazon has it ready around the "
+                                   "15th of the next month.",
      "url": "https://kdp.amazon.com/en_US/help/topic/G200641190"},
-    {"name": "Google Play Books", "text": "In the Partner Center, download the sales report for the dates you want.",
+    {"name": "Google Play Books", "text": "In the Partner Center, download the sales report with all dates up to today. Sales you imported before "
+                                          "aren't counted twice.",
      "url": "https://support.google.com/books/partner/answer/3323314?hl=en"},
     {"name": "Payhip", "text": "On Payhip, open Customers and export them. Names and email addresses are dropped, never saved.",
      "url": "https://help.payhip.com/article/83-export-customers"},
@@ -299,13 +301,20 @@ def _amounts(money: dict) -> str:
     return ", ".join(f"{finance.money(v)} {c}" for c, v in sorted(money.items())) or "0.00"
 
 
+def _import_text(i: sqlite3.Row) -> str:
+    name = distribution.NAMES.get(i["marketplace"], i["marketplace"])
+    if i["report"] == finance.NOTHING_SOLD:
+        return f"you said nothing sold on {name} in {finance.month_text(i['period_start'][:7])}"
+    return f"{i['file_name']} ({name}), {i['added']} new, {i['updated']} updated" + (f", {i['skipped']} skipped" if i["skipped"] else "")
+
+
 def sales(conn: sqlite3.Connection, cfg: Config) -> dict:
     """The Sales tab. Real money only, except ``test``, which is labelled."""
     rep, m = finance.report(conn, cfg), finance.money
     markets = []
     for mp, name in distribution.NAMES.items():
         f, per = rep["freshness"][mp], rep["marketplaces"].get(mp, {})
-        if per or f["how"] or f["import"]:
+        if per or f["how"] or f["import"] or f["live"]:
             markets.append({"name": name, "source": finance.source_text(f), "how": "imported" if f["import"] and not f["how"] else f["how"],
                             "rows": [{"currency": c, "units": t["units"], "gross": m(t["gross"]), "refunded": m(t["refunded"]), "fees": m(t["fees"]),
                                       "net": m(t["net"]), "royalties": m(t["royalties"]) if t["royalties"] else ""} for c, t in sorted(per.items())]})
@@ -322,9 +331,8 @@ def sales(conn: sqlite3.Connection, cfg: Config) -> dict:
                     "net": f"{m(r['net'])} {r['currency']}", "status": r["status"], "source": r["source"]} for r in rep["recent"][:10]],
         "costs": [{"at": c["at"], "note": c["note"], "amount": f"{m(c['amount_cents'])} {c['currency']}"}
                   for c in conn.execute("SELECT * FROM costs ORDER BY id DESC LIMIT 10")],
-        "imports": [{"name": distribution.NAMES.get(i["marketplace"], i["marketplace"]), "file": i["file_name"], "at": i["imported_at"], "added": i["added"],
-                     "updated": i["updated"], "skipped": i["skipped"]} for i in conn.execute("SELECT * FROM sales_imports ORDER BY id DESC LIMIT 5")],
-        "reports": REPORT_HELP,
+        "imports": [{"at": i["imported_at"], "text": _import_text(i)} for i in conn.execute("SELECT * FROM sales_imports ORDER BY id DESC LIMIT 5")],
+        "reports": REPORT_HELP, "missing": [{"month": x, "text": finance.month_text(x)} for x in finance.amazon_months_missing(conn, cfg)],
         "suggestions": improve.open_suggestions(conn),
         "test": [store.test_sale_text(t) for t in store.test_sales(conn)],
     }

@@ -273,6 +273,11 @@ def cmd_import_sales(args):
 
     from . import sales_import
 
+    if args.nothing:
+        _do("nothing_sold", month=args.nothing)
+        return
+    if not args.file:
+        sys.exit("Which file? yieldflow import-sales <file>, or if nothing sold on Amazon: yieldflow import-sales --nothing 2026-12")
     cfg, conn = _ctx()
     path = Path(args.file).expanduser()
     if not path.is_file():
@@ -691,8 +696,9 @@ def main(argv=None):
     s.add_argument("--undo", action="store_true", help="with --confirm: take it back")
     s.set_defaults(func=cmd_eligibility)
     s = sub.add_parser("import-sales", help="read a sales report you downloaded from Amazon KDP, Google Play Books, Payhip or Gumroad")
-    s.add_argument("file")
+    s.add_argument("file", nargs="?")
     s.add_argument("--month", help="the month it covers, like 2026-12, if YieldFlow asks for it")
+    s.add_argument("--nothing", metavar="MONTH", help="no file: say that nothing sold on Amazon in this month, like 2026-12")
     s.set_defaults(func=cmd_import_sales)
     s = sub.add_parser("improve", help="what your real sales suggest: list | accept # | dismiss #")
     s.add_argument("action", nargs="?", choices=["accept", "dismiss"])

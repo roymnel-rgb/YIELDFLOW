@@ -6,9 +6,10 @@ import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
-from conftest import finished, on_sale, sold, write_brief
+from conftest import finished, gumroad_known, on_sale, sold, write_brief
+from test_finance import load, payhip
 
-from yieldflow import autopilot, improve, pipeline
+from yieldflow import autopilot, improve, pipeline, sales_import
 from yieldflow.publishing import catalogue, distribution
 from yieldflow.research import engine, market
 from yieldflow.research.evaluate import LEVELS, RANK, evaluate
@@ -162,8 +163,9 @@ def test_family_results_use_real_sales_only(cfg, conn):
     sold(conn, "camp", units=2)
     sold(conn, "camp", env="sandbox", units=50)                    # test money
     sold(conn, "hike", status="refunded", refunded=399)
-    res = improve.family_results(conn, cfg)
-    assert res == {"outdoors": {"products": 2, "days": 100, "units": 2}}
+    assert improve.family_results(conn, cfg) == {"outdoors": {"products": 2, "days": 0, "units": 2}}    # Gumroad's sales aren't known yet
+    gumroad_known(conn, cfg)
+    assert improve.family_results(conn, cfg) == {"outdoors": {"products": 2, "days": 20, "units": 2}}   # only days without a sale
 
 
 def idea(conn, oid, title, score, level="asking", status="qualified"):
@@ -219,10 +221,20 @@ def kinds(conn):
 
 
 @pytest.fixture
-def quiet(conn):
-    """One product with its planner, so only the sales rules speak."""
-    pid = finished(conn, "camp", "Camping trip checklist", price=3.99, source="override: test")
-    return pid
+def quiet(conn, cfg):
+    """One product with its planner, so only the sales rules speak. Gumroad's sales are known."""
+    gumroad_known(conn, cfg)
+    return finished(conn, "camp", "Camping trip checklist", price=3.99, source="override: test")
+
+
+def book_on_sale(conn, pid, known):
+    """A paperback on Amazon with every report imported: its sales are known for this many days, up to the end of last month."""
+    today = datetime.now(timezone.utc)
+    on_sale(conn, pid, "kdp", days=today.day + known)
+    month = (today - timedelta(days=today.day + known)).replace(day=1)
+    while month.strftime("%Y-%m") < today.strftime("%Y-%m"):
+        sales_import.nothing_sold(conn, month.strftime("%Y-%m"))
+        month = (month + timedelta(days=32)).replace(day=1)
 
 
 @pytest.fixture(autouse=True)
@@ -282,6 +294,8 @@ def test_new_wording_for_a_by_hand_marketplace_asks_the_owner_to_copy_it(cfg, co
     on_sale(conn, quiet, "payhip", days=40)
     with conn:
         catalogue.mark_pushed(conn, quiet, "payhip", catalogue.details(conn, cfg, quiet, "payhip"))
+    assert improve.run(conn, cfg)["new"] == 0                       # nobody told YieldFlow about sales on Payhip
+    load(conn, cfg, payhip())                                       # an export without a sale
     improve.run(conn, cfg)
     s = improve.open_suggestions(conn)[0]
     assert "yourself" in s["reason"] and "copy to Payhip" in improve.accept(conn, cfg, s["id"])
@@ -295,14 +309,35 @@ def test_books_get_new_keywords_but_never_a_new_title(cfg, conn, quiet, monkeypa
 
     d = {"title": "Camping Trip Checklist and Planner", "subtitle": "x", "tags": ["gift for campers and hikers"], "description": "d", "price": 9.99}
     monkeypatch.setattr(books, "build_details", lambda cfg, p, mp: dict(d))
-    on_sale(conn, quiet, "kdp", days=35)
+    book_on_sale(conn, quiet, known=35)
     improve.run(conn, cfg)
     assert kinds(conn) == []                                        # books get twice as long
-    on_sale(conn, quiet, "kdp", days=61)
+    book_on_sale(conn, quiet, known=61)
     improve.run(conn, cfg)
     row = conn.execute("SELECT payload_json FROM suggestions WHERE kind = 'refresh_listing'").fetchone()
     fields = json.loads(row[0])["fields"]
     assert set(fields) == {"tags"} and len(fields["tags"]) <= discovery.LIMITS["kdp"]["tags"]
+
+
+def test_a_book_nobody_reported_on_is_never_called_unsold(cfg, conn, quiet):
+    idea(conn, "garden", "Garden checklist", 80)
+    on_sale(conn, quiet, "kdp", days=400)
+    assert improve.run(conn, cfg)["new"] == 0
+    on_sale(conn, quiet, "gumroad", days=130)                       # a price or a replacement would judge the book as well
+    improve.run(conn, cfg)
+    assert kinds(conn) == [("refresh_listing", quiet)]
+    assert improve.family_results(conn, cfg)["outdoors"]["days"] == 0
+    book_on_sale(conn, quiet, known=125)
+    improve.run(conn, cfg)
+    assert {k for k, _ in kinds(conn)} == {"refresh_listing", "try_price", "replace"}
+
+
+def test_a_suggestion_says_which_sales_it_cannot_see(cfg, conn, quiet):
+    on_sale(conn, quiet, "gumroad", days=65)
+    on_sale(conn, quiet, "kofi", days=65)                           # Ko-fi has no sales report YieldFlow can read
+    improve.run(conn, cfg)
+    price = next(s for s in improve.open_suggestions(conn) if s["kind"] == "try_price")
+    assert "65 days on sale without a sale (YieldFlow can't see your sales on Ko-fi)" in price["reason"]
 
 
 def test_a_cheap_product_is_not_made_cheaper(cfg, conn, quiet):
@@ -348,6 +383,7 @@ def test_old_sales_do_not_raise_the_price(cfg, conn, quiet):
 
 
 def test_never_more_than_a_handful_at_a_time(cfg, conn):
+    gumroad_known(conn, cfg)
     for i in range(9):
         on_sale(conn, finished(conn, f"p{i}", f"Topic {i} checklist", source="override: test"), days=35)
     improve.run(conn, cfg)

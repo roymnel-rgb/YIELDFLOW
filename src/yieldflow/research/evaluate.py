@@ -127,7 +127,8 @@ def _own_factor(own: dict | None, shelf: str) -> Factor:
     if days >= QUIET_DAYS:
         return Factor(name, round(-_clamp(3 * days / QUIET_DAYS, 3, 10), 1), 10, "observed",
                       f"{n} product(s) on this shelf ({shelf}) have been on sale for {days} days in all without a sale.")
-    return Factor(name, 0, 10, "no data", f"{n} product(s) on this shelf ({shelf}), on sale for {days} days in all. Too early to tell.")
+    return Factor(name, 0, 10, "no data", f"{n} product(s) on this shelf ({shelf}) and no sale recorded, but sales figures cover only {days} days so "
+                  "far. Too early to tell.")
 
 
 def _room_factor(m: market_mod.Market, books: Evidence | None) -> Factor:

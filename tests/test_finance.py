@@ -8,12 +8,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import datetime, timezone
 
 import pytest
-from conftest import _ago, finished, on_sale, sold
+from conftest import _ago, finished, gumroad_known, on_sale, sold
 from test_more_marketplaces import FakeGumroad
 
-from yieldflow import finance, sales_import
+from yieldflow import finance, sales_import, store
 from yieldflow.publishing import distribution
 
 ASIN = "B0TESTBOOK"
@@ -101,10 +102,12 @@ def test_best_sellers_and_products_that_sell_nothing(conn, cfg):
     c = finished(conn, "c", title="C")
     for pid, days in ((a, 60), (b, 60), (c, 5)):
         on_sale(conn, pid, days=days)
+    on_sale(conn, finished(conn, "d", title="D"), "store", days=90)            # the test store: nobody can buy there
+    gumroad_known(conn, cfg)
     sold(conn, a, units=3)
     rep = finance.report(conn, cfg)
     assert [p["title"] for p in rep["products"]] == ["A"]
-    assert [(q["title"], q["slow"]) for q in rep["no_sales"]] == [("B", True), ("C", False)], "5 days is too early to call it slow"
+    assert [(q["title"], q["days"], q["none_on"], q["not_known"]) for q in rep["no_sales"]] == [("B", 60, ["Gumroad"], []), ("C", 5, ["Gumroad"], [])]
 
 
 def test_months_include_the_empty_ones(conn, cfg):
@@ -156,6 +159,134 @@ def test_a_marketplace_that_does_not_answer_is_explained_and_nothing_is_lost(con
     came, wrong = finance.fetch(conn, cfg, gumroad_client=lambda token: Down())
     assert came == [] and wrong and wrong[0].startswith("Gumroad: ") and "TEST-TOKEN" not in wrong[0]
     assert finance.report(conn, cfg)["count"] == 1
+
+
+# -------------------------------------------- "not known" isn't "not sold"
+
+def live_since(conn, pid, mp, day):
+    on_sale(conn, pid, mp)
+    with conn:
+        conn.execute("UPDATE listings SET published_at = ? WHERE product_id = ? AND marketplace = ?", (f"{day}T12:00:00+00:00", pid, mp))
+
+
+def due(conn, cfg, day):
+    return [r["what"] for r in finance.reports_due(conn, cfg, datetime.fromisoformat(f"{day}T12:00:00+00:00"))]
+
+
+def test_a_marketplace_without_figures_is_not_known_rather_than_unsold(conn, cfg):
+    pid = finished(conn, title="Moving House Planner")
+    for mp in ("gumroad", "kdp", "payhip"):
+        on_sale(conn, pid, mp, days=200)
+    gumroad_known(conn, cfg)
+    rep = finance.report(conn, cfg)
+    assert rep["no_sales"][0]["none_on"] == ["Gumroad"] and rep["no_sales"][0]["not_known"] == ["Amazon KDP", "Payhip"]
+    text = finance.format_text(rep)
+    assert "nothing sold on Gumroad; not known for Amazon KDP, Payhip" in text
+    assert "not known: no report imported yet" in text and "Amazon KDP         not known" in text
+
+
+def test_older_figures_say_how_far_they_go(conn, cfg):
+    pid = finished(conn, title="Moving House Planner")
+    live_since(conn, pid, "gumroad", "2026-10-01")
+    live_since(conn, pid, "kdp", "2026-10-20")
+    gumroad_known(conn, cfg, days=9)
+    sales_import.nothing_sold(conn, "2026-10")
+    until = _ago(9)[:10]
+    assert finance.report(conn, cfg)["no_sales"][0]["none_on"] == [f"Gumroad (up to {until})", "Amazon KDP (up to 2026-10-31)"]
+
+
+def test_a_missing_amazon_month_ends_what_is_known(conn, cfg):
+    pid = finished(conn, title="Moving House Planner")
+    live_since(conn, pid, "kdp", "2026-08-20")
+    for month in ("2026-08", "2026-09", "2026-11"):                              # October is missing
+        sales_import.nothing_sold(conn, month)
+    assert finance.Known(conn, cfg).until("kdp", "2026-08-20T12:00:00+00:00") == datetime(2026, 10, 1, tzinfo=timezone.utc)
+    sales_import.nothing_sold(conn, "2026-10")
+    assert finance.Known(conn, cfg).until("kdp", "2026-08-20T12:00:00+00:00") == datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def test_amazons_report_is_asked_for_once_it_is_ready_and_only_while_it_is_missing(conn, cfg):
+    pid = finished(conn, title="Moving House Planner")
+    assert due(conn, cfg, "2026-12-20") == [], "nothing is on sale there"
+    live_since(conn, pid, "kdp", "2026-10-20")
+    assert due(conn, cfg, "2026-11-16") == [], "Amazon makes it near the 15th"
+    assert due(conn, cfg, "2026-11-17") == ["Amazon's sales report for October 2026 can be imported"]
+    assert due(conn, cfg, "2026-12-17") == ["Amazon's sales report for October 2026 to November 2026 can be imported"]
+    load(conn, cfg, kdp([kdp_row("Somebody else's book")], title="October 2026"), "october.xlsx")
+    assert due(conn, cfg, "2026-12-17") == ["Amazon's sales report for November 2026 can be imported"]
+    assert sales_import.nothing_sold(conn, "2026-11") == sales_import.nothing_sold(conn, "2026-11") == "Noted: nothing sold on Amazon in November 2026."
+    assert due(conn, cfg, "2026-12-17") == []
+    assert conn.execute("SELECT COUNT(*) FROM sales_imports").fetchone()[0] == 2, "said twice, noted once"
+    distribution.set_enabled(conn, cfg, "kdp", False)
+    assert due(conn, cfg, "2027-03-20") == []
+
+
+def test_an_amazon_report_read_before_the_month_is_over_does_not_settle_it(conn, cfg):
+    finished(conn, title="Moving House Planner")
+    now = datetime.now(timezone.utc)
+    load(conn, cfg, kdp([kdp_row("Moving House Planner")], title=f"{now:%B %Y}"))
+    f = finance.freshness(conn, cfg)["kdp"]
+    assert f["months"] == [] and finance.source_text(f).endswith(f"covers {now:%Y-%m}-01 to {now:%Y-%m-%d}; not live")
+
+
+def test_an_empty_amazon_report_means_nothing_sold_that_month(conn, cfg):
+    live_since(conn, finished(conn, title="Moving House Planner"), "kdp", "2026-10-20")
+    empty = kdp([], title="Royalty report")
+    with pytest.raises(sales_import.ImportProblem, match="Which month"):
+        load(conn, cfg, empty, "report.xlsx")
+    said = load(conn, cfg, empty, "KDP_2026-10.xlsx")["message"]
+    assert "for October 2026: 0 new row(s)" in said and "no sales in it" in said
+    assert not load(conn, cfg, empty, "KDP_2026-11.xlsx")["already"], "the same empty file, but another month"
+    assert due(conn, cfg, "2026-12-20") == []
+
+
+def test_saying_that_nothing_sold_is_checked(conn, cfg):
+    finished(conn, title="Moving House Planner")
+    for month, says in (("", "Choose the month"), ("December", "2026-12"), (f"{datetime.now(timezone.utc):%Y-%m}", "isn't over yet"), ("2099-01", "isn't over yet")):
+        with pytest.raises(sales_import.ImportProblem, match=says):
+            sales_import.nothing_sold(conn, month)
+    load(conn, cfg, kdp([kdp_row("Moving House Planner")], title="November 2026"))
+    with pytest.raises(sales_import.ImportProblem, match="shows sales on Amazon in November 2026"):
+        sales_import.nothing_sold(conn, "2026-11")
+    sales_import.nothing_sold(conn, "August 2026")
+    assert "month by month: August 2026, November 2026; last on" in finance.source_text(finance.freshness(conn, cfg)["kdp"])
+
+
+@pytest.mark.parametrize("mp,says", [("google_books", "Google Play Books' sales report can be imported"), ("payhip", "Payhip's sales report can be imported")])
+def test_the_other_reports_are_asked_for_once_a_month(conn, cfg, mp, says):
+    distribution.set_enabled(conn, cfg, mp, True)
+    live_since(conn, finished(conn, title="Moving House Planner"), mp, "2026-10-01")
+    assert due(conn, cfg, "2026-10-31") == [] and due(conn, cfg, "2026-11-02") == [says]
+    load(conn, cfg, google() if mp == "google_books" else payhip())                          # no sales in it
+    assert due(conn, cfg, _ago(0)[:10]) == [] and due(conn, cfg, _ago(-33)[:10]) == [says]
+
+
+def test_the_same_export_again_means_nothing_sold_since(conn, cfg):
+    live_since(conn, finished(conn, title="Moving House Checklist"), "payhip", "2026-10-01")
+    old, new = payhip({"Items in Cart": "Moving House Checklist"}), payhip({"Items in Cart": "Moving House Checklist"}, {"Items in Cart": "Moving House Checklist"})
+    load(conn, cfg, old)
+    with conn:
+        conn.execute("UPDATE sales_imports SET imported_at = ?", (_ago(40),))
+    assert "nothing else was sold" in load(conn, cfg, old)["message"]
+    assert finance.freshness(conn, cfg)["payhip"]["import"]["imported_at"][:10] == _ago(0)[:10]
+    load(conn, cfg, new)
+    with conn:
+        conn.execute("UPDATE sales_imports SET imported_at = ?", (_ago(40),))
+    assert "nothing else was sold" not in load(conn, cfg, old)["message"], "an older file says nothing about today"
+    assert finance.freshness(conn, cfg)["payhip"]["import"]["imported_at"][:10] == _ago(40)[:10]
+
+
+def test_payhip_counts_as_automatic_only_once_a_sale_has_arrived(conn, cfg):
+    cfg.pages_project, cfg.secrets["payhip"], cfg.secrets["store"] = "test-store", {"api_key": "TEST-KEY"}, {"admin_token": "TEST"}
+    store.save_state(cfg, {"deployed": True})
+    pid = finished(conn, title="Moving House Checklist")
+    live_since(conn, pid, "payhip", "2026-10-01")
+    f = finance.freshness(conn, cfg)["payhip"]
+    assert f["how"] is None and f["unproven"] and "nothing has arrived yet" in finance.source_text(f)
+    assert finance.report(conn, cfg)["no_sales"][0]["not_known"] == ["Payhip"]
+    webhook_sale(conn, pid)
+    f = finance.freshness(conn, cfg)["payhip"]
+    assert f["how"] == "automatic" and not f["unproven"]
 
 
 # ---------------------------------------------------------- report builders
