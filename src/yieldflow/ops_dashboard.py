@@ -3,9 +3,10 @@
 Shows what YieldFlow is doing and has done: control state, job queue,
 products, listings and approvals, marketing, sales and errors. Every number
 is read from the database at build time. Where there is nothing, it says
-"no data"; there are no sample figures. Sales come only from the synced
-store ledger (real PayPal/Payhip transactions); test-money sales are shown
-separately and never added to earnings.
+"no data"; there are no sample figures. Sales come from the one ledger of all
+marketplaces (finance.py), which says what was fetched automatically and what
+was imported from a report; test-money sales are shown separately and never
+added to earnings.
 """
 from __future__ import annotations
 

@@ -843,10 +843,20 @@ def picture_online(url: str, fetch=None) -> bool:
     return status == 200 and "PNG" in body[:8]
 
 
+class _Follow308(urllib.request.HTTPRedirectHandler):
+    """Cloudflare Pages answers 308 for every .html address, and Python 3.10
+    (Ubuntu 22.04, Zorin OS 17) doesn't follow that by itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, 307 if code == 308 else code, msg, headers, newurl)
+
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
+
 def fetch_page(url: str, timeout: float = 30) -> tuple[int, str]:
     req = urllib.request.Request(url, headers={"User-Agent": "YieldFlow listing check"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_Follow308).open(req, timeout=timeout) as resp:
             return resp.status, resp.read(2_000_000).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, ""

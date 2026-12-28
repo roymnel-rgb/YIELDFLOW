@@ -186,7 +186,7 @@ def book_keywords(product: dict, title: str, subtitle: str) -> list[str]:
     return _book_phrases(product, title, subtitle)[: LIMITS["kdp"]["tags"]]
 
 
-def _formats(product: dict) -> str:
+def formats(product: dict) -> str:
     """What the buyer really gets, from the files that exist."""
     return ("a printable checklist PDF" + (" and a full write-in planner PDF" if product.get("has_planner") else "")
             + ", in US Letter and A4 sizes"
@@ -211,7 +211,7 @@ def digital_description(product: dict) -> str:
     first = f"A printable {core} checklist" + (f" for {aud}" if aud else "") + f": {n} tasks in {k} lists you can tick off."
     parts = [first, product["description"].strip(), "What's inside:\n" + "\n".join(f"- {b}" for b in product["bullets"]),
              "The lists:\n" + "\n".join(f"- {s['heading']} ({len(s['items'])} tasks)" for s in product["sections"]),
-             f"Format: {_formats(product)}. Instant download after purchase; nothing is posted.", AI_NOTE]
+             f"Format: {formats(product)}. Instant download after purchase; nothing is posted.", AI_NOTE]
     return "\n\n".join(parts)
 
 

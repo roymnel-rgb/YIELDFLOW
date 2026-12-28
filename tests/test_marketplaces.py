@@ -200,3 +200,33 @@ def test_manual_payhip_publish_settles_listing_and_refused_check_is_no_failure(c
         m.verify_published(conn, cfg, fetch=lambda url: (403, ""))
     row = conn.execute("SELECT * FROM listings WHERE marketplace = 'payhip'").fetchone()
     assert row["state"] == "published" and row["url"] == "https://payhip.com/b/AbC1"
+
+
+def test_pages_that_moved_for_good_are_followed_on_every_python(cfg):
+    """Cloudflare Pages answers 308 for /p/x.html. Python 3.10 doesn't follow that, so live pages looked missing."""
+    import http.server
+    import threading
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.endswith(".html"):
+                self.send_response(308)
+                self.send_header("Location", self.path.removesuffix(".html"))
+                self.end_headers()
+                return
+            self.send_response(200 if self.path == "/p/x" else 404)
+            self.end_headers()
+            self.wfile.write(b"<h1>Moving House Checklist</h1>")
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        assert mk.fetch_page(f"{base}/p/x.html") == (200, "<h1>Moving House Checklist</h1>")
+        assert mk.fetch_page(f"{base}/gone.html")[0] == 404
+    finally:
+        srv.shutdown()
+        srv.server_close()

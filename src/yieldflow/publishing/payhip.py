@@ -1,12 +1,11 @@
 """Payhip publishing via a manual listing-preparation queue.
 
-Payhip's public API (checked 2026-12-16) only covers coupons and licence keys,
-so products cannot be created programmatically. Instead, every QA-passed
-product gets a self-contained folder with the files, images and copy-paste
-text needed for a ~2 minute manual publish. Since 2026-12-17 the owner's
-upload helper (payhip_browser.py) can fill Payhip's form from this folder in
-a visible browser he signed into himself; never headless in production and
-never with copied session cookies.
+Payhip's public API (checked 2026-12-28) only covers coupons and licence keys,
+so products cannot be created by software. Instead, every QA-passed product
+gets a self-contained folder with the files, images and copy-paste text for a
+manual upload of about 2 minutes, helped by the Control Center's copy buttons
+or ``yieldflow paste``. The browser helper (payhip_browser.py) is switched off,
+because Payhip's security check blocks it and YieldFlow doesn't disguise itself.
 """
 from __future__ import annotations
 
@@ -63,6 +62,7 @@ class PayhipManualPublisher:
             "product_id": pid,
             "platform": "payhip",
             "title": listing["title"],
+            "product_title": content["title"],
             "price": product["price"],
             "currency": self.currency,
             "price_source": product["price_source"],

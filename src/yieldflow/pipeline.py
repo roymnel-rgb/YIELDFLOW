@@ -448,6 +448,7 @@ def mark_published(conn: sqlite3.Connection, cfg: Config, pid: str, url: str) ->
 def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
     products = []
     for r in conn.execute("SELECT * FROM products WHERE stage = 'published' ORDER BY updated_at DESC"):
+        files = _files(cfg, r["id"])
         products.append(
             {
                 "id": r["id"],
@@ -455,7 +456,8 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
                 "price": r["price"],
                 "payhip_key": r["payhip_key"],
                 "store": r["store_published_at"] is not None,
-                "cover_path": _files(cfg, r["id"])["cover"],
+                "cover_path": files["cover"],
+                "formats": discovery.formats({"has_planner": files["planner_letter"].is_file(), "has_bundle": files["zip"].is_file()}),
             }
         )
     payments = None
