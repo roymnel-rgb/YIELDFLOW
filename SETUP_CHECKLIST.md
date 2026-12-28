@@ -89,7 +89,7 @@ YieldFlow researches, creates, checks and prices at most 3 products a week, and 
 4. Press Publish on Amazon, then **I've submitted it** in the Control Center.
 5. Amazon checks the book. That usually takes up to 72 hours, longer for a first book, and [low-content books can take 3 to 4 weeks](https://kdp.amazon.com/en_US/help/topic/G202173620). When its email says the book is live, paste the book's Amazon link and press **Save link**.
 
-If Amazon refuses a book, press **It was refused**. Its email says why. Don't send the same book again unchanged; tell me and we'll look at the reason first. Your other marketplaces carry on.
+If Amazon refuses a book, press **It was refused**. Its email says why. Don't send the same book again unchanged; ask Claude to look at the reason first. Your other marketplaces carry on.
 
 Amazon allows [2 new paperbacks a week](https://kdp.amazon.com/en_US/help/topic/G202172740). YieldFlow counts them for you and says when the next one can go in.
 
@@ -193,7 +193,7 @@ Ko-fi pays straight into PayPal and takes 5%, but doesn't collect sales tax or V
 
 ### Google Trends access
 
-Google's official Trends connection is invitation-only and free. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends and tell me if you're accepted.
+Google's official Trends connection is invitation-only and free. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends and tell Claude if you're accepted.
 
 ### Not possible
 
