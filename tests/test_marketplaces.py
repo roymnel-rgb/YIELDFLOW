@@ -179,9 +179,12 @@ def test_cli_approve_and_listings(cfg, conn, capsys):
 
     _ready(cfg, conn)
     cli.main(["listings"])
-    assert "pending_approval" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Moving House Checklist  (moving-house)" in out and "Waiting for approval" in out and "Amazon KDP" in out
     cli.main(["approve", "moving-house", "--marketplace", "payhip"])
-    assert "Approved for payhip" in capsys.readouterr().out
+    assert "Approved for Payhip. Your turn for Payhip" in capsys.readouterr().out
+    cli.main(["listings"])
+    assert "Action required" in capsys.readouterr().out
 
 
 def test_manual_payhip_publish_settles_listing_and_refused_check_is_no_failure(cfg, conn):

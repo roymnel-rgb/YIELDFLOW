@@ -17,11 +17,27 @@ def _ctx():
     return cfg, connect(cfg.db_path)
 
 
+def _do(action: str, **body) -> None:
+    """One of the owner's actions, done and answered exactly as in the Control Center."""
+    from . import control_center
+
+    cfg, conn = _ctx()
+    try:
+        print(control_center.act(conn, cfg, {"action": action, **body}))
+    except (control_center.ActionError, KeyError, ValueError, OSError, ops.OwnerNeeded, store.StoreError, control.ControlError) as exc:
+        sys.exit(control_center.explain(exc))
+
+
+def _markets(text: str | None) -> list[str] | None:
+    """"kdp,gumroad" as a list; None for all that are switched on."""
+    return [m.strip() for m in text.split(",") if m.strip()] if text and text != "all" else None
+
+
 def cmd_init(args):
     home = config.init_home()
     print(f"Data folder ready: {home}")
     print(f"  briefs:        {home / 'briefs'}   (drop product briefs here)")
-    print(f"  listing queue: {home / 'listing-queue'}   (products ready to publish on Payhip)")
+    print(f"  listing queue: {home / 'listing-queue'}   (finished products, with everything each marketplace needs)")
     print(f"  storefront:    {home / 'site'}")
 
 
@@ -32,9 +48,12 @@ def cmd_status(args):
     jc = ops.counts(conn)
     if jc.get("waiting_owner") or jc.get("failed"):
         print(f"Jobs needing you: {jc.get('waiting_owner', 0)} waiting, {jc.get('failed', 0)} failed (yieldflow jobs)")
-    pending = conn.execute("SELECT COUNT(*) n FROM listings WHERE state = 'pending_approval'").fetchone()["n"]
-    if pending:
-        print(f"Listings waiting for your approval: {pending} (yieldflow listings)")
+    from . import monitor
+
+    if needs := monitor.snapshot(conn, cfg, lock_probe=False)["needs_you"]:
+        print("Needs you:")
+        for n in needs:
+            print(f"  - {n['what']}" + (f": {n['detail']}" if n["detail"] else "") + f"\n      {n['command']}")
     rows = conn.execute("SELECT stage, COUNT(*) n FROM products GROUP BY stage ORDER BY stage").fetchall()
     for r in rows:
         print(f"  {r['stage']:<17} {r['n']}")
@@ -54,9 +73,9 @@ def cmd_status(args):
         + (f"your default {cfg.default_price:.2f}" if cfg.default_price > 0 else f"fallback {cfg.fallback_price:.2f}")
         + f"; range {cfg.min_price:.2f}-{cfg.max_price:.2f} {cfg.currency})"
     )
-    ready = conn.execute("SELECT id FROM products WHERE stage = 'awaiting_publish'").fetchall()
-    if ready:
-        print(f"Ready to publish on Payhip ({len(ready)}): see {cfg.queue_dir}")
+    from .publishing import distribution
+
+    print(f"Marketplaces switched on: {', '.join(distribution.NAMES[m] for m in distribution.enabled(conn, cfg)) or 'none'} (yieldflow marketplaces)")
     if store.ready(cfg):
         print(f"Own store: {cfg.store_url} ({'LIVE payments' if cfg.paypal_env == 'live' else 'PayPal sandbox, test money only'}); details: yieldflow store status")
     else:
@@ -153,55 +172,139 @@ def cmd_jobs(args):
 
 
 def cmd_listings(args):
-    from .publishing import marketplaces
+    from .publishing import distribution, marketplaces
 
     cfg, conn = _ctx()
     marketplaces.ensure_listings(conn, cfg)
-    rows = marketplaces.summary(conn)
-    if not rows:
+    now_, waiting, products = distribution.situation(conn, cfg), False, {}
+    for r in conn.execute("SELECT l.*, json_extract(p.content_json, '$.title') AS title FROM listings l JOIN products p ON p.id = l.product_id"
+                          " ORDER BY p.created_at DESC, p.id"):
+        products.setdefault(r["product_id"], {})[r["marketplace"]] = r
+    if not products:
         print("No finished products yet.")
-    for r in rows:
-        line = f"{r['product_id']:<36} {r['marketplace']:<7} {r['state']:<17} {r['url'] or ''}"
-        if r["last_error"] and r["state"] not in ("verified",):
-            line += f"\n{'':45}{r['last_error'][:150]}"
-        print(line)
-    if any(r["state"] == "pending_approval" for r in rows):
-        print("\nCheck each product's folder in listing-queue/, then: yieldflow approve <product> [--marketplace payhip|store]")
+    for pid, rows in products.items():
+        print(f"\n{next(iter(rows.values()))['title'] or pid}  ({pid})")
+        for mp in [m for m in distribution.NAMES if m in rows]:
+            st = distribution.status(conn, cfg, rows[mp], now_)
+            if st["key"] == "off":
+                continue
+            waiting |= st["key"] == "waiting"
+            also = f" {st['also']['label']}: {st['also']['text']}" if st["also"] else ""
+            print(f"  {distribution.NAMES[mp]:<18} {st['label']:<34} {rows[mp]['url'] or ''}".rstrip() + f"\n{'':21}{st['text']}{also}")
+    if waiting:
+        print("\nRead a product's files in listing-queue/ first, then: yieldflow approve <product> [--marketplace kdp,gumroad]"
+              "\nor use the Control Center: yieldflow center")
 
 
 def cmd_approve(args):
-    from .publishing import marketplaces
-
-    cfg, conn = _ctx()
-    try:
-        fn = marketplaces.approve if args.cmd == "approve" else marketplaces.reject
-        done = fn(conn, cfg, args.id, args.marketplace)
-    except (KeyError, ValueError) as exc:
-        sys.exit(str(exc))
-    if not done:
-        print("Nothing changed (already published, or not waiting for a decision).")
-    elif args.cmd == "approve":
-        auto = [m for m in done if m != "payhip"]
-        if auto:
-            print(f"Approved for {', '.join(auto)}. It is published on the next run; run `yieldflow publish` to do it now.")
-        if "payhip" in done:
-            print(f"Approved for payhip. You add it there yourself, in your normal browser: yieldflow paste {args.id}")
+    chosen = _markets(args.marketplace)
+    if args.cmd == "approve" and chosen and len(chosen) > 1:
+        _do("decide", id=args.id, marketplaces=chosen)
+    elif chosen:
+        for mp in chosen:
+            _do(args.cmd, id=args.id, marketplace=mp)
     else:
-        print(f"Rejected for {', '.join(done)}.")
+        _do(args.cmd, id=args.id)
 
 
 def cmd_publish(args):
     """Publish approved listings now."""
-    from .publishing import marketplaces
+    _do("publish_now")
+
+
+def cmd_marketplaces(args):
+    """Each marketplace: on or off, who does the upload, and whether shoppers there can find you."""
+    from .publishing import capabilities, distribution, eligibility
+
+    if args.matrix:
+        print(capabilities.matrix_markdown())
+        return
+    if args.action:
+        if not args.name:
+            sys.exit(f"Which one? yieldflow marketplaces {args.action} {'|'.join(distribution.NAMES)}")
+        _do("add_there" if args.action == "add" else "switch", marketplace=args.name, on=args.action == "on")
+        return
+    cfg, conn = _ctx()
+    on, found = distribution.enabled(conn, cfg), eligibility.report(conn, cfg)
+    for mp, name in distribution.NAMES.items():
+        by_hand = distribution.BY_HAND.get(mp)
+        print(f"{name:<18} {'ON ' if mp in on else 'off'}  {mp:<13} " + (f"you upload, {by_hand[0]} each" if by_hand else "YieldFlow publishes by itself"))
+        if mp in on and not distribution.connected(cfg, mp):
+            print(f"{'':19}{distribution.CONNECT[mp]}")
+        print(f"{'':19}{found[mp]['headline']}")
+    print("\nSwitch one: yieldflow marketplaces on|off <name>. What each one allows: yieldflow marketplaces --matrix"
+          "\nWhat is still missing to be shown to shoppers there: yieldflow eligibility")
+
+
+def cmd_eligibility(args):
+    """How close each marketplace is to showing the products to its own shoppers."""
+    from .publishing import distribution, eligibility
+
+    if args.confirm:
+        mp, key = args.confirm
+        _do("confirm_rule", marketplace=mp, key=key, id=args.product, yes=not args.undo)
+        return
+    cfg, conn = _ctx()
+    mark = {"done": "✓", "open": "○", "unknown": "?"}
+    for mp, r in eligibility.report(conn, cfg).items():
+        if not r["rules"]:
+            continue
+        print(f"\n{distribution.NAMES[mp]}: {r['headline']}")
+        for rule in r["rules"]:
+            print(f"  {mark[rule['state']]} {rule['text']}" + (f"  {rule['progress']}" if rule["progress"] else "")
+                  + (f"  [confirm: --confirm {mp} {rule['key']}]" if rule["confirm"] and rule["state"] != "done" else ""))
+        for p in r["products"]:
+            if p["rules"]:
+                print(f"    {p['title']} ({p['id']}): " + ", ".join(f"{mark[x['state']]} {x['text']}" for x in p["rules"]))
+
+
+def cmd_import_sales(args):
+    """Read a sales report the owner downloaded from a marketplace."""
+    from pathlib import Path
+
+    from . import sales_import
 
     cfg, conn = _ctx()
-    if control.is_paused(conn):
-        sys.exit("YieldFlow is paused or stopped. Resume or start it first.")
+    path = Path(args.file).expanduser()
+    if not path.is_file():
+        sys.exit(f"There is no file at {path}")
     try:
-        out = marketplaces.publish_approved(conn, cfg)
-    except ops.OwnerNeeded as exc:
-        sys.exit(f"Waiting for you: {exc}")
-    print(json.dumps(out, indent=2, default=str))
+        print(sales_import.import_report(conn, cfg, path.name, path.read_bytes(), args.month)["message"])
+    except sales_import.ImportProblem as exc:
+        sys.exit(f"Not imported. {exc}")
+
+
+def cmd_improve(args):
+    """What the real sales figures suggest. Nothing changes until the owner accepts it."""
+    from . import improve
+
+    if args.action:
+        if args.id is None:
+            sys.exit(f"Which suggestion? yieldflow improve {args.action} <number>")
+        _do("suggestion", suggestion_id=args.id, accept=args.action == "accept")
+        return
+    cfg, conn = _ctx()
+    improve.run(conn, cfg)
+    rows = improve.open_suggestions(conn)
+    if not rows:
+        print("Nothing to suggest yet. Suggestions come from real sales and from how long products have been on sale.")
+    for r in rows:
+        print(f"#{r['id']}  {r['text']}\n     Why: {r['reason']}")
+    if rows:
+        print("\nyieldflow improve accept <number>, or: yieldflow improve dismiss <number>")
+
+
+def cmd_observe(args):
+    """A similar product the owner saw for sale: real evidence for research and prices."""
+    from .research import market
+
+    cfg, conn = _ctx()
+    try:
+        market.observe(conn, cfg, args.topic, args.marketplace, args.title, args.price, args.ratings, args.url)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    seen = market.look(conn, cfg, {"title": args.topic})
+    print(f"Saved. {market.describe(seen, cfg.currency)}")
 
 
 def cmd_ops(args):
@@ -416,21 +519,14 @@ def cmd_store(args):
 
 
 def cmd_sales(args):
+    from . import finance
+
     cfg, conn = _ctx()
     if args.sync:
-        try:
-            n = store.sync_sales(conn, store.StoreClient.from_config(cfg))
-            print(f"Synced {n} transactions from your store.")
-        except store.StoreError as exc:
-            print(f"Could not sync: {exc}")
-        from .publishing import gumroad
-
-        if gumroad.token(cfg):
-            try:
-                print(f"Synced {gumroad.sync_sales(conn, gumroad.GumroadClient.from_config(cfg))} Gumroad sales.")
-            except (gumroad.GumroadError, OSError) as exc:
-                print(f"Could not fetch Gumroad sales: {exc}")
-    print(store.format_report(store.report(conn, "live")))
+        came, wrong = finance.fetch(conn, cfg)
+        for line in came + [f"Couldn't fetch {w}" for w in wrong] or ["Nothing to fetch: neither Gumroad nor your own store is connected yet."]:
+            print(line)
+    print(finance.format_text(finance.report(conn, cfg)))
     if args.test:
         print(store.format_report(store.report(conn, "sandbox")))
     recent = store.test_sales(conn)
@@ -446,15 +542,22 @@ def cmd_payhip(args):
 
 
 def cmd_listed(args):
-    """The owner uploaded a product by hand (Ko-fi) and records its link."""
-    from .publishing import marketplaces
+    """The owner uploaded a product by hand and records its link."""
+    _do("record_link", id=args.id, marketplace=args.marketplace, url=args.url)
 
-    cfg, conn = _ctx()
-    try:
-        url = marketplaces.record_manual(conn, cfg, args.id, args.marketplace, args.url)
-    except (KeyError, ValueError) as exc:
-        sys.exit(str(exc))
-    print(f"Recorded: {args.id} is on {marketplaces.NAMES[args.marketplace]} at {url}.")
+
+def cmd_submitted(args):
+    """The owner uploaded a book; the bookshop checks it before it goes on sale."""
+    _do("submitted", id=args.id, marketplace=args.marketplace)
+
+
+def cmd_changed(args):
+    """The owner copied a changed price or text to a live listing himself."""
+    _do("changed", id=args.id, marketplace=args.marketplace)
+
+
+def cmd_cost(args):
+    _do("add_cost", amount=args.amount, note=args.note, currency=args.currency)
 
 
 def cmd_gumroad(args):
@@ -561,13 +664,44 @@ def main(argv=None):
     s.add_argument("action", nargs="?", default="list", choices=["list", "retry", "cancel"])
     s.add_argument("id", nargs="?", type=int)
     s.set_defaults(func=cmd_jobs)
-    sub.add_parser("listings", help="where each product is listed and what waits for approval").set_defaults(func=cmd_listings)
-    for name, text in (("approve", "approve a product for publishing"), ("reject", "don't publish a product")):
+    sub.add_parser("listings", help="where each product stands on each marketplace, and what waits for you").set_defaults(func=cmd_listings)
+    for name, text in (("approve", "approve a product once, for the marketplaces you choose"), ("reject", "don't publish a product")):
         s = sub.add_parser(name, help=text)
         s.add_argument("id")
-        s.add_argument("--marketplace", default="all", help="payhip, store, gumroad, kofi or all (default)")
+        s.add_argument("--marketplace", default="all", help="one or more of kdp,gumroad,payhip,google_books,store,kofi (default: all that are on)")
         s.set_defaults(func=cmd_approve)
-    sub.add_parser("publish", help="publish approved listings now").set_defaults(func=cmd_publish)
+    sub.add_parser("publish", help="publish approved listings now, where a marketplace lets software do it").set_defaults(func=cmd_publish)
+    s = sub.add_parser("marketplaces", help="switch marketplaces on or off, and see what each one allows")
+    s.add_argument("action", nargs="?", choices=["on", "off", "add"], help="add: also list there everything you approved elsewhere")
+    s.add_argument("name", nargs="?", metavar="marketplace")
+    s.add_argument("--matrix", action="store_true", help="print the capability matrix, with a source for every rule")
+    s.set_defaults(func=cmd_marketplaces)
+    s = sub.add_parser("eligibility", help="how close Payhip, Gumroad and the bookshops are to showing your products to their shoppers")
+    s.add_argument("--confirm", nargs=2, metavar=("MARKETPLACE", "RULE"), help="say that a step only you can see is done")
+    s.add_argument("--product", default="", help="with --confirm: the product, for a step that is per product")
+    s.add_argument("--undo", action="store_true", help="with --confirm: take it back")
+    s.set_defaults(func=cmd_eligibility)
+    s = sub.add_parser("import-sales", help="read a sales report you downloaded from Amazon KDP, Google Play Books, Payhip or Gumroad")
+    s.add_argument("file")
+    s.add_argument("--month", help="the month it covers, like 2026-12, if YieldFlow asks for it")
+    s.set_defaults(func=cmd_import_sales)
+    s = sub.add_parser("improve", help="what your real sales suggest: list | accept # | dismiss #")
+    s.add_argument("action", nargs="?", choices=["accept", "dismiss"])
+    s.add_argument("id", nargs="?", type=int)
+    s.set_defaults(func=cmd_improve)
+    s = sub.add_parser("observe", help="note a similar product you saw for sale: observe TOPIC MARKETPLACE TITLE PRICE")
+    s.add_argument("topic")
+    s.add_argument("marketplace")
+    s.add_argument("title")
+    s.add_argument("price", type=float)
+    s.add_argument("--ratings", type=int, help="how many buyers rated it (proof that people pay)")
+    s.add_argument("--url", default="")
+    s.set_defaults(func=cmd_observe)
+    s = sub.add_parser("cost", help="note something you paid for yourself, so the estimated profit is right: cost AMOUNT NOTE")
+    s.add_argument("amount", type=float)
+    s.add_argument("note")
+    s.add_argument("--currency", default="")
+    s.set_defaults(func=cmd_cost)
     s = sub.add_parser("ops", help="write the operations dashboard (products, listings, marketing, sales, errors)")
     s.add_argument("--open", action="store_true")
     s.set_defaults(func=cmd_ops)
@@ -590,11 +724,19 @@ def main(argv=None):
     s.add_argument("id")
     s.add_argument("--regenerate", action="store_true", help="regenerate content instead of re-running QA")
     s.set_defaults(func=cmd_retry)
-    s = sub.add_parser("listed", help="record a product you uploaded by hand: listed ID kofi|gumroad LINK")
+    s = sub.add_parser("listed", help="record a product you uploaded by hand once it's on sale: listed ID MARKETPLACE LINK")
     s.add_argument("id")
-    s.add_argument("marketplace", choices=["kofi", "gumroad"])
+    s.add_argument("marketplace", choices=["kdp", "google_books", "payhip", "kofi", "gumroad"])
     s.add_argument("url")
     s.set_defaults(func=cmd_listed)
+    s = sub.add_parser("submitted", help="you sent a book to Amazon or Google and it is being checked: submitted ID kdp|google_books")
+    s.add_argument("id")
+    s.add_argument("marketplace", choices=["kdp", "google_books"])
+    s.set_defaults(func=cmd_submitted)
+    s = sub.add_parser("changed", help="you copied a new price or text to a listing yourself: changed ID MARKETPLACE")
+    s.add_argument("id")
+    s.add_argument("marketplace")
+    s.set_defaults(func=cmd_changed)
     sub.add_parser("gumroad", help="check the Gumroad connection and fetch Gumroad sales").set_defaults(func=cmd_gumroad)
     s = sub.add_parser("mark-published", help="record the Payhip link after publishing")
     s.add_argument("id")
@@ -632,8 +774,8 @@ def main(argv=None):
     s.add_argument("action", choices=["status", "setup", "deploy", "publish", "sync"])
     s.add_argument("ids", nargs="*")
     s.set_defaults(func=cmd_store)
-    s = sub.add_parser("sales", help="sales, fees, refunds and disputes from real transactions")
-    s.add_argument("--sync", action="store_true", help="fetch the latest transactions from your store first")
+    s = sub.add_parser("sales", help="every marketplace's sales, fees, refunds, net revenue and estimated profit")
+    s.add_argument("--sync", action="store_true", help="fetch the latest sales from Gumroad and your own store first")
     s.add_argument("--test", action="store_true", help="also show PayPal sandbox (test money) transactions")
     s.set_defaults(func=cmd_sales)
     s = sub.add_parser("payhip", help="switched off: Payhip blocks automated browsers (use `paste`)")

@@ -395,7 +395,7 @@ def test_cli_listed_and_gumroad_without_token(cfg, conn, capsys):
 
     pid = _ready(cfg, conn)
     cli.main(["listed", pid, "kofi", "https://ko-fi.com/s/1a2b3c4d5e"])
-    assert "is on Ko-fi" in capsys.readouterr().out
+    assert "on sale on Ko-fi" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="SETUP_CHECKLIST"):
         cli.main(["gumroad"])
     with pytest.raises(SystemExit):

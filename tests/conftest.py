@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shutil
+import socket
+from collections import namedtuple
 
 import pytest
 
@@ -73,6 +77,21 @@ def no_desktop_notifications(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda cmd, *a, **k: None if cmd == "notify-send" else real(cmd, *a, **k))
 
 
+@pytest.fixture(autouse=True)
+def only_this_computer(monkeypatch):
+    """No test may reach a real marketplace, whatever goes wrong in it. The opt-in live tests only read public pages."""
+    if os.environ.get("YIELDFLOW_LIVE_TESTS") == "1" or os.environ.get("YIELDFLOW_E2E") == "1":
+        return
+    real = socket.socket.connect
+
+    def connect_local(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and address[0] not in ("127.0.0.1", "::1", "localhost"):
+            raise OSError(f"tests may not connect to {address[0]}")
+        return real(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect_local)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("YIELDFLOW_HOME", str(tmp_path / "data"))
@@ -94,6 +113,39 @@ def conn(cfg):
 
 def write_brief(cfg, bid="moving-house"):
     (cfg.briefs_dir / f"{bid}.toml").write_text(BRIEF.format(id=bid))
+
+
+Ready = namedtuple("Ready", "cfg conn pid")
+
+
+@pytest.fixture(scope="session")
+def _made_once(tmp_path_factory):
+    """One product made by the real pipeline, with every file. Each test gets its own copy."""
+    from yieldflow import pipeline
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("YIELDFLOW_HOME", str(tmp_path_factory.mktemp("made") / "data"))
+        cfg = config.load(config.init_home())
+        c = connect(cfg.db_path)
+        write_brief(cfg)
+        pipeline.run_once(c, cfg, FakeLLM())
+        c.close()
+        return cfg.home
+
+
+@pytest.fixture
+def ready(_made_once, tmp_path, monkeypatch):
+    """(cfg, conn, product id): a finished product with all its files, waiting for the owner's decision."""
+    from yieldflow.publishing import marketplaces
+
+    home = tmp_path / "ready"
+    shutil.copytree(_made_once, home)
+    monkeypatch.setenv("YIELDFLOW_HOME", str(home))
+    cfg = config.load(home)
+    c = connect(cfg.db_path)
+    marketplaces.ensure_listings(c, cfg)
+    yield Ready(cfg, c, "moving-house")
+    c.close()
 
 
 # ---- finished products, listings and sales written straight into the database: TEST DATA, quick to make

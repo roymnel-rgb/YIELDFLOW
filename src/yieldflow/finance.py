@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import sell
 from .config import Config
+from .plain import hint
 from .publishing import fees
 
 # Where each marketplace's figures come from.
@@ -159,7 +160,7 @@ def fetch(conn: sqlite3.Connection, cfg: Config, gumroad_client=None) -> tuple[l
         try:
             n = call()
         except (store.StoreError, gumroad.GumroadError, OSError) as exc:
-            wrong.append(f"{name}: {exc}")
+            wrong.append(f"{name}: {(hint(str(exc)) or str(exc)).rstrip('.')}")
             return
         with conn:
             sell.put(conn, f"fetched:{mp}", now())

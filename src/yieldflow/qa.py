@@ -22,7 +22,8 @@ RISKY_CLAIM_RE = re.compile(
     r"\bmake \$|\bearn \$|\d+\s?% (?:of|more|less|increase|off)|\bthousands of (?:happy )?customers\b|"
     r"\bbestseller\b|\baward[- ]winning\b|"
     # The products are sold, so calling them free is false advertising (seen live 2026-12-17).
-    r"\bfree (?:\w+ )?(?:printable|checklist|download|planner|pdf|template)",
+    # "Stress-free" says nothing about the price.
+    r"(?<![-\w])free (?:\w+ )?(?:printable|checklist|download|planner|pdf|template)",
     re.IGNORECASE,
 )
 

@@ -148,7 +148,7 @@ def _yes(value: object) -> bool:
 
 
 DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y %H:%M", "%m/%d/%Y", "%m/%d/%y", "%d %b %Y %H:%M",
-                "%d %b %Y", "%b %d, %Y", "%B %d, %Y", "%d %B %Y")
+                "%d %b %Y", "%b %d, %Y", "%B %d, %Y", "%d %B %Y", "%Y-%m", "%B %Y", "%b %Y")
 
 
 def when(value: object, what: str = "date") -> datetime:
