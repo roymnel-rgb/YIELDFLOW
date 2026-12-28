@@ -8,7 +8,8 @@ claim below links the page it came from and the date it was checked. Where the
 official sources don't give a clear answer, this guide says so instead of
 guessing.
 
-All sources checked on **2026-12-19** unless a row says otherwise.
+All sources checked on **2026-12-19** unless a row says otherwise. Section 2b
+(Amazon, Gumroad and Google) was added on **2026-12-28**.
 
 ---
 
@@ -18,6 +19,7 @@ All sources checked on **2026-12-19** unless a row says otherwise.
 |---|------|--------|------------|
 | 1 | **Georgia sales tax on your products** | Georgia taxes some digital products since 2024. Whether a printable checklist PDF, a Word template or an Excel tracker is taxable is **not settled** by the official text. | Uncertain: ask the accountant or the Department of Revenue |
 | 2 | **Payhip sales** | Since 1 July 2026 Payhip collects and pays US state sales tax for you as a "marketplace facilitator", except in Colorado, Missouri, Mississippi and Wyoming. It also handles EU/UK VAT and Canada. | Clear from Payhip's own pages |
+| 2b | **Amazon KDP and Gumroad sales** | Both are the seller to the customer: they collect and pay the sales tax and VAT themselves. **Google Play Books is not clear**, so ask before using it. | Clear for Amazon and Gumroad from their own pages; not settled for Google |
 | 3 | **Your own store (PayPal checkout)** | **You** are the seller there. PayPal collects no tax. If your products are taxable in Georgia, sales to Georgia buyers need Georgia sales tax. | Clear that it's on you; whether tax is due depends on row 1 |
 | 4 | **Other US states** | Remote sellers usually owe another state's sales tax only above that state's "economic nexus" threshold, commonly about $100,000 a year. Georgia's own threshold is $100,000 or 200 sales. | Clear for Georgia; check each state if own-store sales grow |
 | 5 | **Federal income tax and self-employment tax** | Profit is taxable from the first dollar, whether or not you get a 1099-K. Self-employment tax (15.3%) applies once net profit is $400 or more. | Clear |
@@ -144,6 +146,28 @@ in the four states above). The cost is Payhip's 5% fee on those sales. This is
 a business decision for you and the accountant. YieldFlow does not change it
 for you.
 
+## 2b. Amazon KDP, Gumroad and Google Play Books
+
+Checked 2026-12-28, when YieldFlow moved to selling mainly through marketplaces.
+
+- **Amazon (paperbacks): Amazon handles it.** Its KDP terms, 5.4.9, make Amazon
+  "responsible for collecting and remitting any and all taxes imposed on their
+  respective sales of Books to customers". Amazon also sets the final price and
+  takes the payment; you receive a royalty.
+  [KDP terms and conditions](https://kdp.amazon.com/terms-and-conditions)
+- **Gumroad: Gumroad handles it**, as the merchant of record: "we automatically
+  handle all sales tax collection and remittance worldwide."
+  [Gumroad: Sales tax](https://gumroad.com/help/article/121-sales-tax-on-gumroad)
+- **Google Play Books: not clear.** Google's page on purchase tax says that for
+  books it may not be the seller of record, and that "individual sellers are
+  responsible for determining applicable sales and use taxes".
+  [Google Play: Tax information for purchases](https://support.google.com/googleplay/answer/2850368).
+  We found nothing in Google's help for publishers that settles it for the US.
+  This is one reason Google Play Books is switched off by default.
+- **Income tax is still yours everywhere.** Amazon sends US publishers a Form
+  1099-MISC by 31 January once royalties pass **$10** across all Amazon
+  businesses. [KDP: Year end tax forms](https://kdp.amazon.com/en_US/help/topic/G201990460)
+
 ## 3. Sales tax in other US states (economic nexus)
 
 When you sell through your own store, you are the seller. A state can require
@@ -268,6 +292,9 @@ Your Schedule C profit flows into your Georgia return (Form 500).
 8. Do I need a trade name filing for the store's name?
 9. Australia and other non-US, non-EU/UK, non-Canada buyers: do I owe anything
    there at small volumes?
+10. Do Amazon's book royalties go on Schedule C with the other sales, and do they
+    count for self-employment tax?
+11. If I sell e-books on Google Play, who has to collect US sales tax on them?
 
 ## Limits of this research
 

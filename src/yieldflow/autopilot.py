@@ -13,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 
-from . import control, deploy, ops, pipeline, progress, store
+from . import control, deploy, ops, pipeline, progress, sell, store
 from .config import Config
 from .db import log_event
 
@@ -40,8 +40,24 @@ PERIODIC = [
     ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
     # After deploy_site: a new product's page only exists once the store is deployed.
     ops.Periodic("verify_listings", every_s=3600, priority=70),
+    ops.Periodic("improve", every_s=24 * 3600, priority=80),        # after the day's sales are in
     ops.Periodic("dashboards", every_s=60, priority=90),
 ]
+
+
+def wanted(cfg: Config) -> list[ops.Periodic]:
+    """The jobs these settings have work for. Social media is optional and
+    off by default, so its jobs aren't even queued then."""
+    off = set()
+    if not cfg.research_enabled:
+        off.add("research")
+    if not cfg.marketing_enabled:
+        off.add("marketing")
+    if not cfg.metricool_enabled:
+        off.add("metricool_export")
+    if not (cfg.marketing_manual_promotions or cfg.marketing_daily_pin):
+        off.add("promotions")
+    return [p for p in PERIODIC if p.kind not in off]
 
 
 def h_research(conn, ctx: Ctx, payload):
@@ -62,9 +78,21 @@ def h_produce(conn, ctx: Ctx, payload):
 
 
 def h_publish(conn, ctx: Ctx, payload):
+    """Publish what is approved, then bring live listings up to date.
+
+    A marketplace that needs the owner (a sign-in, say) marks its own listings
+    as waiting for the owner. It doesn't hold up this job, so the others carry
+    on, and it is tried again by itself once that is dealt with."""
     from .publishing import marketplaces
 
-    return marketplaces.publish_approved(conn, ctx.cfg, ctx.extra.get("marketplaces"), log=ctx.log)
+    sell.auto_approve(conn, ctx.cfg)  # does nothing unless the owner switched it on
+    adapters = ctx.extra.get("marketplaces")
+    try:
+        out = {"published": marketplaces.publish_approved(conn, ctx.cfg, adapters, log=ctx.log)}
+    except ops.OwnerNeeded as exc:
+        out = {"waiting_for_you": str(exc)}
+    out["updates"] = marketplaces.push_updates(conn, ctx.cfg, adapters, log=ctx.log)
+    return out
 
 
 def h_verify(conn, ctx: Ctx, payload):
@@ -76,10 +104,13 @@ def h_verify(conn, ctx: Ctx, payload):
 def h_store_sync(conn, ctx: Ctx, payload):
     if not store.ready(ctx.cfg):
         return "skipped: own store not set up"
+    from .publishing import distribution
+
     client = ctx.extra.get("store_client") or store.StoreClient.from_config(ctx.cfg)
     # Only approved products are published automatically (or all finished
-    # ones if the owner turned on auto_publish).
-    out = store.sync_products(conn, ctx.cfg, client, include_pending=False)
+    # ones if the owner turned on auto_publish). Switched off = left alone,
+    # but its sales are still counted.
+    out = store.sync_products(conn, ctx.cfg, client, include_pending=False) if distribution.is_enabled(conn, ctx.cfg, "store") else {}
     out["sales_synced"] = store.sync_sales(conn, client)
     pipeline.rebuild_site(conn, ctx.cfg)
     return out
@@ -103,8 +134,10 @@ def h_gumroad_sales(conn, ctx: Ctx, payload):
 
 
 def h_marketing(conn, ctx: Ctx, payload):
+    """One Bluesky post a day, only if the owner set [marketing] enabled = true.
+    The business doesn't depend on it, so no other switch turns it on."""
     if not ctx.cfg.marketing_enabled:
-        return "skipped: marketing is off"
+        return "skipped: social posts are off"
     from . import marketing
 
     return marketing.run_marketing(conn, ctx.cfg, client=ctx.extra.get("bluesky"))
@@ -117,11 +150,17 @@ def h_metricool(conn, ctx: Ctx, payload):
 
 
 def h_promotions(conn, ctx: Ctx, payload):
-    """Prepare hand-posting sheets for live products and check recorded post
-    URLs. Writes files only; never posts anything."""
-    from .marketing import promotions
+    """Prepare posts for the owner to put up by hand, and check the ones they
+    recorded. Off unless they asked for it ([marketing] manual_promotions,
+    daily_pin). Writes files only; never posts anything."""
+    if not (ctx.cfg.marketing_manual_promotions or ctx.cfg.marketing_daily_pin):
+        return "skipped: hand-posted promotions are off"
+    from .marketing import pins, promotions
 
-    out = promotions.prepare(conn, ctx.cfg, log=ctx.log)
+    out = promotions.prepare(conn, ctx.cfg, log=ctx.log) if ctx.cfg.marketing_manual_promotions else {}
+    if ctx.cfg.marketing_daily_pin:
+        pin = pins.ensure_next(conn, ctx.cfg)  # ready (and on the website) before the owner opens the Control Center
+        out["next_pin"] = pin["id"] if pin else None
     out["verify"] = promotions.verify(conn, fetch=ctx.extra.get("fetch"))
     return out
 
@@ -129,6 +168,13 @@ def h_promotions(conn, ctx: Ctx, payload):
 def h_deploy(conn, ctx: Ctx, payload):
     pipeline.rebuild_site(conn, ctx.cfg)
     return deploy.deploy(ctx.cfg)
+
+
+def h_improve(conn, ctx: Ctx, payload):
+    """Work out suggestions from real sales. Changes nothing by itself."""
+    from . import improve
+
+    return improve.run(conn, ctx.cfg)
 
 
 def h_dashboards(conn, ctx: Ctx, payload):
@@ -150,6 +196,7 @@ HANDLERS = {
     "metricool_export": h_metricool,
     "promotions": h_promotions,
     "deploy_site": h_deploy,
+    "improve": h_improve,
     "dashboards": h_dashboards,
 }
 
@@ -166,11 +213,12 @@ def run(conn: sqlite3.Connection, ctx: Ctx, max_jobs: int = 100) -> dict:
         except Exception:
             pass
         return {"state": st, "recovered": recovered, "ran": []}
-    if not ctx.cfg.research_enabled:
-        periodic = [p for p in PERIODIC if p.kind != "research"]
-    else:
-        periodic = PERIODIC
-    queued = ops.schedule(conn, periodic)
+    from .research import market
+
+    market.sync(conn)             # what similar products cost, for prices and research
+    for r in conn.execute("SELECT id FROM jobs WHERE kind = 'publish' AND state = 'waiting_owner'").fetchall():
+        ops.retry(conn, r["id"])  # left by an older version; now a marketplace that needs the owner doesn't hold this job up
+    queued = ops.schedule(conn, wanted(ctx.cfg))
     summary = ops.run_worker(conn, ctx, HANDLERS, ctx.stop, max_jobs=max_jobs, log=ctx.log)
     summary.update({"state": control.state(conn), "recovered": recovered, "queued": queued})
     if summary["failed"]:

@@ -1,5 +1,7 @@
 # Revenue report
 
+> **Older report**, from 2026-12-21. Today's figures are in the Control Center's **Sales** tab, or `yieldflow sales`.
+
 _Period: all time to 2026-12-21 13:45 UTC. Real money only. Regenerate the live figures with `yieldflow funnel`._
 
 | Measure | Value | Source |

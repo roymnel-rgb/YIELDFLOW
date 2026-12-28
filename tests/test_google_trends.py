@@ -12,7 +12,7 @@ import json
 import pytest
 
 from test_research_engine import TODAY, FixtureHttp, setup
-from yieldflow.research import engine, sources
+from yieldflow.research import engine, market, sources
 from yieldflow.research.evaluate import evaluate
 from yieldflow.research.http import FetchedText, PoliteHttp, SourceError
 
@@ -130,6 +130,8 @@ def test_trending_candidates_are_filtered_and_must_be_evergreen(home, monkeypatc
     real_cats = sources.article_categories
     monkeypatch.setattr(sources, "article_categories",
                         lambda h, a: ([], True, a) if a == "Mercury" else real_cats(h, a))
+    for i in range(3):   # TEST DATA: others charge for it, which a trending search alone doesn't show
+        market.observe(conn, cfg, "sourdough", "gumroad", f"Rival {i}", 9.0)
     out = engine.run_research(conn, cfg, http, TODAY)
     assert out["trending_searches"] == 5
     rows = {r["id"]: r for r in conn.execute("SELECT * FROM opportunities")}

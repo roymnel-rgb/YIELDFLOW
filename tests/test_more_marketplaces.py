@@ -13,14 +13,18 @@ import pytest
 from conftest import FakeLLM, write_brief
 
 from yieldflow import autopilot, ops, pipeline, store
-from yieldflow.publishing import gumroad, manual_listing
+from yieldflow.publishing import distribution, gumroad, manual_listing
 from yieldflow.publishing import marketplaces as mk
 
-TITLE = "Moving House Checklist"
+OWN_TITLE = "Moving House Checklist"
+TITLE = "Moving House Checklist (Printable PDF + Excel)"   # what Gumroad is told (publishing/discovery.py)
+FILES = 5                                                   # checklist and planner in two paper sizes, and the ZIP
+PNG = "\ufffdPNG\r\n\x1a\n"                                 # how a real picture starts, read as text
 
 
 class FakeGumroad:
     """TEST FIXTURE: stands in for GumroadClient and records every write."""
+    known_categories = {"self-improvement", "self-improvement/outdoors", "self-improvement/crafts-and-dyi"}
 
     def __init__(self, products=None, sales=None, fail=None, fail_on=None, price_echo=None):
         self.product_list = products or []
@@ -44,13 +48,35 @@ class FakeGumroad:
     def sales(self, after=None):
         yield from self.sale_list
 
-    def create_draft(self, name, price_cents, description, tags):
+    def categories(self):
+        self._maybe_fail("categories")
+        return set(self.known_categories)
+
+    def product(self, gid):
+        self._maybe_fail("product")
+        for p in self.product_list:
+            if p["id"] == gid:
+                return dict(p)
+        raise gumroad.GumroadError("Gumroad said: The product was not found.")
+
+    def create_draft(self, name, price_cents, description, tags, category=None, summary=None):
         self._maybe_fail("create_draft")
         p = {"id": f"gid{len(self.product_list) + 1}==", "name": name, "published": False,
              "price": self.price_echo if self.price_echo is not None else price_cents,
-             "short_url": f"https://roy.gumroad.com/l/p{len(self.product_list) + 1}", "description": description}
+             "short_url": f"https://roy.gumroad.com/l/p{len(self.product_list) + 1}", "description": description,
+             "tags": list(tags), "category": category, "custom_summary": summary}
         self.product_list.append(p)
         self.log.append(("create", name, price_cents, tuple(tags)))
+        return dict(p)
+
+    def update(self, gid, **fields):
+        self._maybe_fail("update")
+        self.log.append(("update", gid, tuple(sorted(fields))))
+        p = next(p for p in self.product_list if p["id"] == gid)
+        names = {"price_cents": "price", "summary": "custom_summary"}
+        for k, v in fields.items():
+            if not (k == "price_cents" and self.price_echo is not None):
+                p[names.get(k, k)] = v
         return dict(p)
 
     def upload_file(self, path):
@@ -107,13 +133,13 @@ def _gumroad_on(cfg):
 
 # -- switching on ---------------------------------------------------------
 
-def test_gumroad_switches_on_with_a_token_only(cfg):
-    assert "gumroad" not in mk.enabled(cfg)
+def test_gumroad_switches_on_with_a_token_only(cfg, conn):
+    assert "gumroad" not in distribution.enabled(conn, cfg)
     _gumroad_on(cfg)
-    assert "gumroad" in mk.enabled(cfg)
-    assert "kofi" not in mk.enabled(cfg)
+    assert "gumroad" in distribution.enabled(conn, cfg)
+    assert "kofi" not in distribution.enabled(conn, cfg)
     cfg.marketplaces.append("kofi")
-    assert "kofi" in mk.enabled(cfg)
+    assert "kofi" in distribution.enabled(conn, cfg)
 
 
 # -- Gumroad ---------------------------------------------------------------
@@ -135,7 +161,7 @@ def test_gumroad_publishes_through_the_api_only_after_approval(cfg, conn):
     row = _row(conn, pid, "gumroad")
     assert (row["state"], row["external_key"], row["url"]) == ("published", "gid1==", "https://roy.gumroad.com/l/p1")
     # draft first, every file uploaded and attached in one call, then published; no cover without a public copy
-    assert fake.kinds() == ["create", "upload", "upload", "upload", "set_files", "enable"]
+    assert fake.kinds() == ["create"] + ["upload"] * FILES + ["set_files", "enable"]
     create = fake.log[0]
     assert create[1] == TITLE and create[2] == round(float(_price(conn, pid)) * 100)
     assert "<p>" in fake.product_list[0]["description"] and "AI model" in fake.product_list[0]["description"]
@@ -157,13 +183,13 @@ def test_gumroad_resumes_after_a_failure_without_a_second_product(cfg, conn):
     _gumroad_on(cfg)
     pid = _ready(cfg, conn)
     mk.approve(conn, cfg, pid, "gumroad")
-    fake = FakeGumroad(fail_on={"set_files": gumroad.GumroadError("Gumroad answered 500 for PUT /products/gid1==")})
+    fake = FakeGumroad(fail_on={"set_files": gumroad.GumroadError("Gumroad answered 422 for PUT /products/gid1==")})
     mk.publish_approved(conn, cfg, G(fake))
     row = _row(conn, pid, "gumroad")
     assert row["state"] == "approved" and row["attempts"] == 1 and row["external_key"] == "gid1=="
     assert "PUBLISH-ON-GUMROAD.md" in row["last_error"]  # the by-hand route is offered
     mk.publish_approved(conn, cfg, G(fake))
-    assert fake.kinds().count("create") == 1 and fake.kinds().count("upload") == 3  # uploads not repeated
+    assert fake.kinds().count("create") == 1 and fake.kinds().count("upload") == FILES  # uploads not repeated
     assert _row(conn, pid, "gumroad")["state"] == "published"
 
 
@@ -179,8 +205,7 @@ def test_gumroad_adopts_an_existing_draft_and_records_a_live_one(cfg, conn):
     pid2 = "second-product"
     _ready(cfg, conn, pid2)
     mk.approve(conn, cfg, pid2, "gumroad")
-    fake2 = FakeGumroad([{"id": "live==", "name": "Moving House Checklist", "published": True,
-                          "short_url": "https://roy.gumroad.com/l/live"}])
+    fake2 = FakeGumroad([{"id": "live==", "name": OWN_TITLE, "published": True, "short_url": "https://roy.gumroad.com/l/live"}])
     mk.publish_approved(conn, cfg, G(fake2))
     # the brief fixture gives every product the same title, so the second one finds the live one and creates nothing
     assert fake2.log == []
@@ -223,9 +248,48 @@ def test_gumroad_cover_comes_from_the_own_store_when_it_is_there(cfg, conn):
         conn.execute("UPDATE products SET store_published_at = '2026-12-19T00:00:00+00:00' WHERE id = ?", (pid,))
     mk.approve(conn, cfg, pid, "gumroad")
     fake = FakeGumroad()
-    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, "")))
-    assert ("cover", "gid1==", f"https://roy-printables.pages.dev/img/{pid}.png") in fake.log
+    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, PNG)))
+    at = f"https://roy-printables.pages.dev/img/{pid}"
+    assert [e[2] for e in fake.log if e[0] == "cover"] == [f"{at}.png", f"{at}-inside-1.png", f"{at}-inside-2.png"], "the cover comes first"
     assert fake.kinds().index("cover") < fake.kinds().index("enable")
+
+
+def test_gumroad_pictures_are_added_once_whatever_happens(cfg, conn):
+    """The website has the cover but not the rest yet, then the line drops, then everything is there."""
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    cfg.pages_project = "roy-printables"
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake, online = FakeGumroad(), {f"/img/{pid}.png"}
+    def fetch(url): return (200, PNG if url.removeprefix("https://roy-printables.pages.dev") in online else "<!doctype html>")
+    def sent(): return [e[2].rsplit("/", 1)[1] for e in fake.log if e[0] == "cover"]
+    mk.publish_approved(conn, cfg, G(fake, fetch=fetch))
+    assert sent() == [f"{pid}.png"] and _row(conn, pid, "gumroad")["state"] == "published"
+    online.add(f"/img/{pid}-inside-1.png")
+    real, fake.add_cover = fake.add_cover, lambda *a: (_ for _ in ()).throw(urllib.error.URLError("offline"))
+    mk.verify_published(conn, cfg, G(fake, fetch=fetch), fetch=no_fetch)
+    assert _row(conn, pid, "gumroad")["state"] == "verified" and len(sent()) == 1, "a missing picture is no reason to doubt the listing"
+    fake.add_cover = real
+    online.add(f"/img/{pid}-inside-2.png")
+    for _ in range(3):
+        with conn:
+            conn.execute("UPDATE listings SET checked_at = '2000-01-01T00:00:00+00:00'")     # a day later
+        mk.verify_published(conn, cfg, G(fake, fetch=fetch), fetch=no_fetch)
+    assert sent() == [f"{pid}.png", f"{pid}-inside-1.png", f"{pid}-inside-2.png"]
+
+
+def test_a_draft_that_already_has_a_cover_keeps_it_in_front(cfg, conn):
+    """Roy's camping draft of 21 December already shows its cover."""
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    cfg.pages_project = "roy-printables"
+    mk.approve(conn, cfg, pid, "gumroad")
+    draft = {"id": "old==", "name": "Moving House Checklist", "published": False, "price": 400, "covers": [{"id": "c1"}],
+             "short_url": "https://roy.gumroad.com/l/old", "description": "A list I wrote.", "tags": ["moving"]}
+    fake = FakeGumroad(products=[draft])
+    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, PNG)))
+    assert [e[2].rsplit("/", 1)[1] for e in fake.log if e[0] == "cover"] == [f"{pid}-inside-1.png", f"{pid}-inside-2.png"]
+    assert "create" not in fake.kinds() and _row(conn, pid, "gumroad")["state"] == "published"
 
 
 def test_gumroad_missing_cover_is_added_later_by_verification(cfg, conn):
@@ -238,8 +302,8 @@ def test_gumroad_missing_cover_is_added_later_by_verification(cfg, conn):
     cfg.pages_project = "roy-printables"
     with conn:
         conn.execute("UPDATE products SET store_published_at = '2026-12-19T00:00:00+00:00' WHERE id = ?", (pid,))
-    mk.verify_published(conn, cfg, G(fake, fetch=lambda url: (200, "")), fetch=no_fetch)
-    assert fake.kinds().count("cover") == 1
+    mk.verify_published(conn, cfg, G(fake, fetch=lambda url: (200, PNG)), fetch=no_fetch)
+    assert fake.kinds().count("cover") == 3 and fake.log[-3][2].endswith(f"/{pid}.png")
 
 
 def test_gumroad_offline_costs_nothing_and_bad_token_asks_owner(cfg, conn):
@@ -271,7 +335,7 @@ def test_gumroad_sales_are_copied_without_buyer_details(cfg, conn):
     _gumroad_on(cfg)
     pid = _ready(cfg, conn)
     mk.approve(conn, cfg, pid, "gumroad")
-    fake = FakeGumroad([{"id": "kUx==", "name": TITLE, "published": True, "short_url": "https://roy.gumroad.com/l/m"}])
+    fake = FakeGumroad([{"id": "kUx==", "name": OWN_TITLE, "published": True, "short_url": "https://roy.gumroad.com/l/m"}])
     mk.publish_approved(conn, cfg, {"gumroad": mk.GumroadMarketplace(client=fake)})
     sale = {"id": "s1", "email": "buyer@example.com", "full_name": "A Buyer", "product_id": "kUx==",
             "price": 399, "gumroad_fee": 90, "currency_symbol": "$", "refunded": False, "chargedback": False,
@@ -287,7 +351,7 @@ def test_gumroad_sales_are_copied_without_buyer_details(cfg, conn):
     rep = store.report(conn, "live")
     assert rep["count"] == 2
     usd = rep["currencies"]["USD"]
-    assert (usd["gross"], usd["fees"], usd["refunded"], usd["net"]) == (798, 180, 399, 309)
+    assert (usd["gross"], usd["fees"], usd["refunded"], usd["net"]) == (798, 90, 399, 309)     # Gumroad gives its fee back on a refund
     assert "net 3.09" in store.format_report(rep)
 
 
@@ -370,7 +434,7 @@ def test_cli_listed_and_gumroad_without_token(cfg, conn, capsys):
 
     pid = _ready(cfg, conn)
     cli.main(["listed", pid, "kofi", "https://ko-fi.com/s/1a2b3c4d5e"])
-    assert "is on Ko-fi" in capsys.readouterr().out
+    assert "on sale on Ko-fi" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="SETUP_CHECKLIST"):
         cli.main(["gumroad"])
     with pytest.raises(SystemExit):

@@ -22,7 +22,8 @@ YieldFlow must eventually be capable of:
 4. Automatically creating professional digital products.
 5. Performing quality assurance.
 6. Publishing products to an online storefront.
-7. Advertising through free organic marketing.
+7. Advertising through free organic marketing. (Since 2026-12-28 this means
+   being found on marketplaces, see "Owner decisions (2026-12-28)".)
 8. Receiving payments through PayPal.
 9. Automatically delivering purchased products.
 10. Monitoring sales and profitability.
@@ -77,18 +78,52 @@ YieldFlow must eventually be capable of:
 - **Kill switch.** Every scheduled job must check a single global
   `paused` flag before doing any work (requirement 13).
 
+## Owner decisions (2026-12-28): marketplace-first — these win over the older ones below
+
+From the owner's brief of 2026-12-28. What it changed in the code is in
+`docs/IMPLEMENTATION_ASSESSMENT.md`.
+
+A. **Sell through existing marketplaces that bring their own shoppers.** The
+   owner's order: Payhip, Gumroad, Amazon KDP, then others only if they offer a
+   genuine advantage. Verified since: only Amazon (and Google Play Books) show a
+   product to strangers before its first sale
+   (`docs/MARKETPLACE_CAPABILITY_MATRIX.md`).
+B. **The owner does no marketing.** They don't find customers, advertise, send
+   cold messages, run social accounts or post promotional content by hand. Never
+   build anything that depends on them doing so. Social media tools stay optional
+   and off by default.
+C. **The owner approves a product once** and picks the marketplaces. After that YieldFlow
+   publishes wherever an official API allows it. Where none exists, it prepares a
+   complete package and the shortest possible steps. Keep the switch per
+   marketplace and the global emergency stop.
+D. **Never:** paid advertising, cold outreach, spam, mass messages, fake reviews,
+   artificial engagement, misleading SEO, invented API endpoints, unsupported
+   browser workflows, or anything against a marketplace's terms.
+E. **Honest figures.** Revenue is not profit. Imported sales are never called
+   live. Search popularity, library borrowing and website visits are not proof
+   that people buy. An integration isn't called working until it was tested.
+F. **During development and testing:** no live marketplace changes, no real
+   publishing, no messages, no spending. No purchase, upgrade or change to PayPal
+   or bank arrangements without the owner's explicit approval.
+
+How the rules in `publishing/` follow from this: facts about a marketplace live in
+`capabilities.py` with an official source and a date. Change them there and
+regenerate the matrix with `yieldflow marketplaces --matrix`. Re-read a
+marketplace's own pages before changing how YieldFlow uses it.
+
 ## Owner decisions (2026-12-16) — binding until the owner changes them
 
 1. **Selling platform: Payhip Free Forever, with PayPal only (no Stripe)** (5% Payhip fee + PayPal fees per
    sale, nothing upfront). Proceeds go to the owner's existing **PayPal
    Business** account. Never write that account's email, login or any payment
-   credential into the repository.
+   credential into the repository. (Since 2026-12-28 Payhip is one of several
+   marketplaces. Amazon pays to a bank account, not PayPal.)
 2. **Website:** optional free Cloudflare Pages `*.pages.dev` address (Payhip store page suffices to sell). No domain purchase,
    no paid hosting.
 3. **Tax:** use Payhip's built-in tax handling (it collects and remits digital
    EU and UK VAT). YieldFlow does not run its own tax compliance. Any remaining
    obligation must be surfaced to the owner before live sales (see
-   `SETUP_CHECKLIST.md` item 4).
+   `SETUP_CHECKLIST.md` step 5).
 4. **Fees:** Payhip's 5% and PayPal processing fees are acceptable.
 5. **Automation scope:** research demand, find opportunities, evaluate
    competition and pricing, create products with free local AI, QA, prepare
@@ -103,6 +138,8 @@ YieldFlow must eventually be capable of:
    owner's laptop in a visible browser that he signed into himself. It never
    handles his password, never solves CAPTCHAs, and by default leaves the final
    click to him. Never run it from the cloud or with copied session cookies.
+   **Off since 2026-12-19:** Payhip's security check refused the browser, and
+   YieldFlow doesn't disguise itself. Payhip products are added by hand.
 7. **Checkout and delivery:** Payhip, via its official embed buttons
    (`payhip.js`) on the YieldFlow storefront.
 7b. **Own store (owner request, 2026-12-16, Phase 3):** YieldFlow also runs
@@ -130,7 +167,7 @@ YieldFlow must eventually be capable of:
 10b. **Marketing:** Bluesky posting is an owner switch (`[marketing]
     enabled`, default off) and uses an app password from `secrets.toml`.
     The account is self-labelled `bot`; it only posts, never replies,
-    follows or DMs. Never promote a sandbox store.
+    follows or DMs. Never promote a sandbox store. Optional since 2026-12-28.
 
 10c. **Autonomy (owner request, 2026-12-18):** YieldFlow runs as a job queue
     (`ops.py`, `autopilot.py`) with START/PAUSE/RESUME/STOP and must keep
@@ -140,6 +177,18 @@ YieldFlow must eventually be capable of:
     safety rules (`docs/BROWSER_AUTOMATION.md`). Metricool is used only
     through its Free plan's CSV import, because its API is paid and its
     terms allow no other integration.
+
+10d. **Sell mode (owner request, 2026-12-26: "Yes, go for it"):** the Control
+    Center's **Sell!** button (`sell.py`) is the owner's own switch for
+    unattended work, including one public Bluesky post a day (it counts as
+    `[marketing] enabled`). Its second tick box, off by default, approves
+    finished products for him, for Gumroad and the test-mode own store only.
+    Products on safety, health, children, legal or money topics always wait
+    for him, because QA can't check facts. Never tick or default either
+    switch on for him, and never widen what auto-approve covers without
+    asking. **Changed by the brief of 2026-12-28:** Sell mode no longer posts
+    anything; Bluesky follows `[marketing] enabled` only. The daily Pinterest
+    pin (`marketing/pins.py`) is off unless the owner sets `[marketing] daily_pin`.
 
 11. **Pricing and topics (owner request):** price products automatically,
     below real competitor prices where known, so they can compete for
@@ -165,7 +214,9 @@ YieldFlow must eventually be capable of:
 - Code layout: `src/yieldflow/` (Python 3.10+ package, CLI `yieldflow`),
   `tests/` (pytest), `deploy/` (laptop installer + systemd units),
   `examples/briefs/`, `docs/licenses/THIRD_PARTY.md`, `docs/RESEARCH.md`
-  (research sources, scoring and limitations; keep it current).
+  (research sources, scoring and limitations; keep it current),
+  `docs/MARKETPLACES.md` and `docs/DISCOVERY.md` (where products are sold and
+  how they are found).
 - Runtime data lives outside the repo in `~/yieldflow-data/` (override with
   `YIELDFLOW_HOME`): SQLite DB, briefs, work files, listing queue, built site,
   `config.toml` and `secrets.toml` (chmod 600, never committed).

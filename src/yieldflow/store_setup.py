@@ -62,12 +62,12 @@ def missing_requirements(cfg: Config) -> list[str]:
     out = []
     cf = cfg.secrets.get("cloudflare", {})
     if not cfg.pages_project:
-        out.append("Choose a store name: set pages_project in config.toml [site] (SETUP_CHECKLIST.md step 3).")
+        out.append("Choose a store name: set pages_project in config.toml [site] (SETUP_CHECKLIST.md, 'Your own PayPal store').")
     if not cf.get("api_token") or not cf.get("account_id"):
-        out.append("Add your Cloudflare API token and account ID to secrets.toml [cloudflare] (SETUP_CHECKLIST.md step 3).")
+        out.append("Add your Cloudflare API token and account ID to secrets.toml [cloudflare] (SETUP_CHECKLIST.md, 'Your own PayPal store').")
     cid, sec = paypal_credentials(cfg)
     if not cid or not sec:
-        out.append(f"Add your PayPal {cfg.paypal_env} app client ID and secret to secrets.toml [paypal] (SETUP_CHECKLIST.md step 2).")
+        out.append(f"Add your PayPal {cfg.paypal_env} app client ID and secret to secrets.toml [paypal] (SETUP_CHECKLIST.md, 'Your own PayPal store').")
     if cfg.payments_mode == "live" and not cfg.go_live:
         out.append("payments mode is 'live' but go_live is not true, so the store stays in sandbox (test money).")
     if not shutil.which("npx"):

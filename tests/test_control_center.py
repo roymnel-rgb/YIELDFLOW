@@ -64,9 +64,12 @@ def test_review_shows_what_the_owner_decides_on(cfg, conn):
     assert p["price"] == 4.0 and p["price_source"]
     assert "moving house checklist" in p["description"].lower()
     assert any(f["kind"] == "pdf" for f in p["files"]) and any("cover" in f["name"] for f in p["files"])
-    assert [s["marketplace"] for s in p["sheets"]] == ["payhip"], "the Payhip copy-paste sheet is offered"
-    (lst,) = p["listings"]
+    assert {x["marketplace"] for x in p["listings"]} == set(mk.distribution.enabled(conn, cfg)), "one line per switched-on marketplace"
+    lst = next(x for x in p["listings"] if x["marketplace"] == "payhip")
     assert lst["state"] == "pending_approval" and lst["can_approve"] and lst["can_reject"]
+    assert "You upload it" in lst["offer"]["who"] and 0 < lst["offer"]["net"] < p["price"], "what a yes means, before saying it"
+    book = next(x for x in p["listings"] if x["marketplace"] == "kdp")["offer"]
+    assert book["price"] > p["price"] and "Amazon's search" in book["shoppers"]
     assert p["qa"] and all(c["ok"] for c in p["qa"])
 
 
@@ -75,7 +78,8 @@ def test_approve_and_reject_from_the_center(cfg, conn):
     msg = cc.act(conn, cfg, {"action": "approve", "id": pid, "marketplace": "payhip"})
     assert "Approved for Payhip" in msg and "copy-paste helper" in msg
     row = _listing(conn, pid)
-    assert row["state"] == "approved" and row["approved_by"] == "owner (Control Center)"
+    assert (row["state"], row["needs"]) == ("waiting_owner", "upload"), "the files are ready at once, not on the next run"
+    assert row["approved_by"] == "owner (Control Center)"
     assert "Rejected" in cc.act(conn, cfg, {"action": "reject", "id": pid, "marketplace": "payhip"})
     assert _listing(conn, pid)["state"] == "rejected"
     with pytest.raises(cc.ActionError):
@@ -100,7 +104,7 @@ def test_publish_now_needs_approval_and_skips_browser_marketplaces(cfg, conn, mo
     assert store_fake.calls == [[pid]] and "1 of 1 uploaded" in msg
     assert payhip_fake.calls == [], "Payhip is never driven by a browser from the Control Center"
     assert _listing(conn, pid, "store")["state"] == "published"
-    assert _listing(conn, pid, "payhip")["state"] == "approved"
+    assert _listing(conn, pid, "payhip")["needs"] == "upload"
 
 
 def test_payhip_link_recorded_by_owner_updates_listing(cfg, conn, monkeypatch):

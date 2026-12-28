@@ -179,14 +179,17 @@ def test_insufficient_sources_rejected(home, monkeypatch):
     assert out["errors"]
 
 
-def test_seasonal_ranks_below_evergreen_and_weekly_cap(home, monkeypatch):
-    ids = {"wedding-planning-checklist", "road-trip-checklist", "job-interview-checklist", "gardening-checklist"}
+def test_ideas_others_charge_for_come_first_and_weekly_cap(home, monkeypatch):
+    ids = {"wedding-planning-checklist", "volunteering-checklist", "job-interview-checklist", "gardening-checklist"}
     cfg, conn = setup(home, monkeypatch, ids, max_new_products_per_week=2)
-    http = FixtureHttp(views={"Wedding_planner": (9000, 9000, True), "Road_trip": (900, 900, False),
+    http = FixtureHttp(views={"Wedding_planner": (9000, 9000, True), "Volunteering": (900, 900, False),
                               "Job_interview": (3000, 3000, False), "Gardening": (800, 800, False)})
     out = engine.run_research(conn, cfg, http, TODAY)
-    assert set(out["qualified"]) >= {"road-trip-checklist", "job-interview-checklist"}
-    assert out["advanced"] == ["job-interview-checklist", "road-trip-checklist"]
+    # A busy but seasonal topic, and a topic nobody was seen charging for, don't make it.
+    assert set(out["qualified"]) == {"gardening-checklist", "job-interview-checklist"}
+    assert out["advanced"] == ["job-interview-checklist", "gardening-checklist"]
+    brief = (cfg.briefs_dir / "gardening-checklist.toml").read_text()
+    assert "similar product(s) seen on Gumroad" in brief and "gumroad.com/l/" in brief
 
 
 def test_duplicate_detection_and_related_expansion(home, monkeypatch):

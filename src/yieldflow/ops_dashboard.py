@@ -3,9 +3,10 @@
 Shows what YieldFlow is doing and has done: control state, job queue,
 products, listings and approvals, marketing, sales and errors. Every number
 is read from the database at build time. Where there is nothing, it says
-"no data"; there are no sample figures. Sales come only from the synced
-store ledger (real PayPal/Payhip transactions); test-money sales are shown
-separately and never added to earnings.
+"no data"; there are no sample figures. Sales come from the one ledger of all
+marketplaces (finance.py), which says what was fetched automatically and what
+was imported from a report; test-money sales are shown separately and never
+added to earnings.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 from . import control, ops, store
 from .config import Config
 from .db import now
+from .publishing import distribution
 from .research.dashboard import CSS
 
 STATE_TEXT = {
@@ -25,16 +27,6 @@ STATE_TEXT = {
     "paused": ("Paused: no new work starts. Shops keep selling.", "#8A6D1F"),
     "stopped": ("Stopped: nothing runs until you START it. Shops keep selling.", "#9b4b3b"),
 }
-LISTING_TEXT = {
-    "pending_approval": "Waiting for your approval",
-    "approved": "Approved, will be published on the next run",
-    "published": "Published, being checked",
-    "verified": "Live (checked)",
-    "waiting_owner": "Needs you",
-    "rejected": "Rejected by you",
-    "failed": "Failed",
-}
-
 
 def _table(headers: list[str], rows: list[list[str]], empty: str = "no data") -> str:
     if not rows:
@@ -116,7 +108,7 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
     rows = []
     for r in conn.execute("SELECT l.*, json_extract(p.content_json, '$.title') t, p.price FROM listings l"
                           " JOIN products p ON p.id = l.product_id ORDER BY l.updated_at DESC LIMIT 100"):
-        rows.append([escape(r["t"] or r["product_id"]), escape(r["marketplace"]), escape(LISTING_TEXT.get(r["state"], r["state"])),
+        rows.append([escape(r["t"] or r["product_id"]), escape(distribution.NAMES.get(r["marketplace"], r["marketplace"])), escape(distribution.short(r)),
                      f"{r['price']:.2f} {escape(cfg.currency)}" if r["price"] else "", _link(r["url"]), escape((r["last_error"] or "")[:200])])
     p.append("<h2>Listings</h2>" + _table(["Product", "Where", "Status", "Price", "Link", "Problem"], rows))
 

@@ -18,7 +18,8 @@ Rules this helper keeps:
   first time (including any CAPTCHA or 2-step code); the profile remembers it.
 - It never solves CAPTCHAs, bot checks or 2-step codes. If Payhip shows one,
   it notifies the owner and waits.
-- It never adds a product whose exact title is already on Payhip.
+- It never adds a product whose exact title (or the listing's title) is
+  already on Payhip.
 - In "review" mode (the default) it fills everything in and leaves the final
   "Add Product" click to the owner. In "auto" mode it clicks it.
 - It reads the new product's link from the page and records it with
@@ -107,6 +108,7 @@ class Listing:
     files: list[Path]
     cover: Path
     folder: Path
+    product_title: str = ""         # what an older listing of the same product may be called
 
     @classmethod
     def from_queue(cls, folder: Path) -> "Listing":
@@ -123,6 +125,7 @@ class Listing:
             files=files,
             cover=folder / data["cover_image"],
             folder=folder,
+            product_title=data.get("product_title", ""),
         )
 
 
@@ -236,9 +239,11 @@ class PayhipUploader:
         res = Result(listing.product_id)
         try:
             self.ensure_signed_in(page)
-            if self.check_duplicates and self.already_listed(page, listing.title):
+            same = next((t for t in dict.fromkeys([listing.title, listing.product_title]) if t and self.already_listed(page, t)),
+                        None) if self.check_duplicates else None
+            if same:
                 res.status = "duplicate"
-                res.detail = (f"A Payhip product called '{listing.title}' already exists, so YieldFlow did not add "
+                res.detail = (f"A Payhip product called '{same}' already exists, so YieldFlow did not add "
                               f"another. If it is this one, run: yieldflow mark-published {listing.product_id} <its link>")
                 return res
             self.fill_form(page, listing)

@@ -8,13 +8,16 @@ Each scheduled run (at most every ``interval_days``, and never while paused):
    "more like this" search. Candidates are hypotheses, never evidence.
 2. **Deduplicate.** By resolved Wikipedia article, and by word overlap with
    existing opportunities.
-3. **Collect evidence.** Sources: Wikimedia Pageviews, MediaWiki categories,
-   Open Library and Hacker News. Every item keeps its URL, timestamp,
-   observed/estimate label and confidence.
-4. **Evaluate.** Transparent 0-100 score, confidence, rejection rules
-   (``evaluate.py``).
-5. **Advance.** When ``auto_advance`` is on, qualified opportunities (evergreen
-   first, then score) become production briefs, up to the weekly cap.
+3. **Collect evidence.** Interest: Wikimedia Pageviews, MediaWiki categories,
+   Open Library and Hacker News. Buying: similar products seen for sale
+   (``market.py``) and the owner's own sales (``improve.py``). Every item keeps
+   its URL, timestamp, observed/estimate label and confidence.
+4. **Evaluate.** Transparent 0-100 score, confidence, rejection rules and how
+   good the proof is that people pay (``evaluate.py``).
+5. **Advance.** When ``auto_advance`` is on, qualified opportunities become
+   production briefs, up to the weekly cap: proven ones first, then evergreen,
+   then score. Nothing new is started while many finished products still wait
+   for the owner's approval.
 """
 from __future__ import annotations
 
@@ -25,11 +28,12 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from importlib import resources
 
-from .. import control, progress
+from .. import control, improve, progress
 from ..config import Config
 from ..db import log_event, now
-from . import sources
-from .evaluate import RESTRICTED_RE, RISKY_CATEGORY_RE, evaluate
+from ..publishing import distribution
+from . import market, sources
+from .evaluate import RANK, RESTRICTED_RE, RISKY_CATEGORY_RE, evaluate
 from .http import Http, PoliteHttp, SourceError
 
 if sys.version_info >= (3, 11):
@@ -225,7 +229,9 @@ def evaluate_one(conn: sqlite3.Connection, cfg: Config, http: Http, oid: str, to
                  feed: sources.TrendingFeed | None = None) -> dict:
     opp = dict(conn.execute("SELECT * FROM opportunities WHERE id = ?", (oid,)).fetchone())
     evidence, cats, errors, _ = collect(http, opp, today, feed)
-    ev = evaluate(opp, evidence, cats, cfg)
+    seen = market.look(conn, cfg, opp, today)
+    evidence += market.evidence(seen, cfg)
+    ev = evaluate(opp, evidence, cats, cfg, seen, improve.family_results(conn, cfg).get(seen.shelf))
     if any("not found" in e for e in errors):
         ev.status, ev.rejection_reasons = "rejected", ev.rejection_reasons + [e for e in errors if "not found" in e]
     if "disambiguation page" in cats:
@@ -253,50 +259,64 @@ def _toml(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
+def start(conn: sqlite3.Connection, cfg: Config, oid: str) -> bool:
+    """Write the production brief for one opportunity. False if it was already made."""
+    r = conn.execute("SELECT * FROM opportunities WHERE id = ?", (oid,)).fetchone()
+    if r is None:
+        raise KeyError(f"no opportunity {oid!r}")
+    path = cfg.briefs_dir / f"{oid}.toml"
+    if conn.execute("SELECT 1 FROM products WHERE id = ?", (oid,)).fetchone() or path.exists():
+        return False
+    ev_rows = conn.execute(
+        "SELECT * FROM opportunity_evidence WHERE opportunity_id = ? AND kind = 'observed' AND run_at = "
+        "(SELECT MAX(run_at) FROM opportunity_evidence WHERE opportunity_id = ?)", (oid, oid)).fetchall()
+    blocks = [f"[[evidence]]\nsource = {_toml(e['source'])}\ndetail = {_toml(e['detail'])}\n"
+              f"url = {_toml(e['url'] or '')}\nobserved_at = {_toml((e['retrieved_at'] or '')[:10])}\n" for e in ev_rows]
+    hints = ", ".join(_toml(h) for h in json.loads(r["sections_hint_json"]))
+    text = (
+        f"# Written by YieldFlow research from opportunity '{oid}' (score {r['score'] or 0:.0f}/100, "
+        f"{r['confidence']} confidence) on {now()}\n"
+        f"id = {_toml(oid)}\nproduct_type = {_toml(r['product_type'])}\ntopic = {_toml(r['title'])}\n"
+        f"audience = {_toml(r['audience'])}\nsections_hint = [{hints}]\n\n" + "\n".join(blocks)
+    )
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+    with conn:
+        conn.execute("UPDATE opportunities SET status = 'queued', advanced_at = ? WHERE id = ?", (now(), oid))
+        log_event(conn, oid, "opportunity_advanced", f"score {r['score']}")
+    return True
+
+
+def ranked(conn: sqlite3.Connection, where: str = "status = 'qualified'", args: tuple = ()) -> list[sqlite3.Row]:
+    """Ideas in the order to make them: proof that people pay, then evergreen, then score."""
+    def order(r):
+        ev = json.loads(r["evaluation_json"] or "{}")
+        evergreen = any(f["name"].startswith("Evergreen") and f["points"] >= 15 for f in ev.get("factors", []))
+        return RANK.get(ev.get("level"), 0), evergreen, r["score"] or 0
+
+    return sorted(conn.execute(f"SELECT * FROM opportunities WHERE {where}", args).fetchall(), key=order, reverse=True)
+
+
 def advance(conn: sqlite3.Connection, cfg: Config) -> list[str]:
-    """Write production briefs for the best qualified opportunities, up to the weekly cap."""
+    """Send the best qualified opportunities to production, up to the weekly cap."""
     if not cfg.auto_advance:
+        return []
+    if (n := len(distribution.undecided(conn, cfg))) >= cfg.max_waiting_approval:
+        with conn:
+            log_event(conn, None, "research_waiting", f"{n} finished products wait for your approval, so no new ones are started")
         return []
     since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
     made = conn.execute("SELECT COUNT(*) FROM products WHERE created_at >= ?", (since,)).fetchone()[0]
     briefs_waiting = len(list(cfg.briefs_dir.glob("*.toml"))) - conn.execute(
         "SELECT COUNT(*) FROM products").fetchone()[0]
     room = max(0, cfg.max_new_products_per_week - made - max(briefs_waiting, 0))
-    rows = conn.execute("SELECT * FROM opportunities WHERE status = 'qualified'").fetchall()
-
-    def evergreen(r):
-        ev = json.loads(r["evaluation_json"] or "{}")
-        return any(f["name"].startswith("Evergreen") and f["points"] >= 15 for f in ev.get("factors", []))
-
-    ranked = sorted(rows, key=lambda r: (evergreen(r), r["score"] or 0), reverse=True)
-    advanced = []
-    for r in ranked[:room]:
-        if conn.execute("SELECT 1 FROM products WHERE id = ?", (r["id"],)).fetchone() or (cfg.briefs_dir / f"{r['id']}.toml").exists():
-            continue
-        ev_rows = conn.execute(
-            "SELECT * FROM opportunity_evidence WHERE opportunity_id = ? AND kind = 'observed' AND run_at = "
-            "(SELECT MAX(run_at) FROM opportunity_evidence WHERE opportunity_id = ?)", (r["id"], r["id"])).fetchall()
-        blocks = []
-        for e in ev_rows:
-            blocks.append(
-                f"[[evidence]]\nsource = {_toml(e['source'])}\ndetail = {_toml(e['detail'])}\n"
-                f"url = {_toml(e['url'] or '')}\nobserved_at = {_toml((e['retrieved_at'] or '')[:10])}\n"
-            )
-        hints = ", ".join(_toml(h) for h in json.loads(r["sections_hint_json"]))
-        text = (
-            f"# Written by YieldFlow research from opportunity '{r['id']}' (score {r['score']:.0f}/100, "
-            f"{r['confidence']} confidence) on {now()}\n"
-            f"id = {_toml(r['id'])}\nproduct_type = {_toml(r['product_type'])}\ntopic = {_toml(r['title'])}\n"
-            f"audience = {_toml(r['audience'])}\nsections_hint = [{hints}]\n\n" + "\n".join(blocks)
-        )
-        path = cfg.briefs_dir / f"{r['id']}.toml"
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(text)
-        tmp.replace(path)
-        with conn:
-            conn.execute("UPDATE opportunities SET status = 'queued', advanced_at = ? WHERE id = ?", (now(), r["id"]))
-            log_event(conn, r["id"], "opportunity_advanced", f"score {r['score']}")
-        advanced.append(r["id"])
+    advanced: list[str] = []
+    for r in ranked(conn):
+        if len(advanced) >= room:
+            break
+        if start(conn, cfg, r["id"]):
+            advanced.append(r["id"])
     return advanced
 
 
@@ -332,6 +352,7 @@ def _run(conn: sqlite3.Connection, cfg: Config, http: Http, today: date | None, 
          force: bool = False) -> dict:
     progress.begin(conn, "research", "Checking market demand", None,
                    "Looking for new product ideas (Wikipedia, Open Library, Hacker News, Google Trends)")
+    market.sync(conn)
     feed = trending(conn, cfg, http, out["errors"])
     out["trending_searches"] = len(feed.items) if feed else 0
     out["discovered"] = discover(conn, cfg, http, cfg.max_new_candidates_per_run, feed)

@@ -106,9 +106,10 @@ def test_auto_mode_fills_everything_saves_and_records_link(cfg, conn):
         up.__exit__(None, None, None)
     assert [r.status for r in results] == ["uploaded"], results
     assert results[0].url == "https://payhip.com/b/TeSt1"
-    assert fake.saved["title"] == "Moving House Checklist"
+    assert fake.saved["title"] == "Moving House Checklist (Printable PDF + Excel)"
     assert fake.saved["price"] == "4.00"
-    assert fake.saved["files"] == "moving-house-a4.pdf,moving-house-editable-bundle.zip,moving-house-us-letter.pdf"
+    assert fake.saved["files"] == ("moving-house-a4.pdf,moving-house-editable-bundle.zip,moving-house-planner-a4.pdf,"
+                                   "moving-house-planner-us-letter.pdf,moving-house-us-letter.pdf")
     assert fake.saved["cover"] == "1"
     assert "printable moving house checklist" in fake.saved["desc"]
     row = conn.execute("SELECT stage, payhip_url, payhip_key FROM products WHERE id = ?", (pid,)).fetchone()

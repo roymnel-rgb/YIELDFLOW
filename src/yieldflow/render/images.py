@@ -141,3 +141,46 @@ def render_pin(title: str, subtitle: str, slug: str, path: Path, size=(1000, 150
     top = max(y + int(h * 0.04), int(h * 0.4))
     _page_mock(d, (int(w * 0.16), top, int(w * 0.84), int(h * 0.95)), accent, light)
     return _save(img, path)
+
+
+def render_list_pin(heading: str, lines: list[str], more: int, title: str, slug: str, path: Path, size=(1000, 1500)) -> Path:
+    """A pin showing a few of the product's real checklist lines."""
+    accent, bg, light = palette_for(slug)
+    w, h = size
+    img = Image.new("RGB", size, accent)
+    d = ImageDraw.Draw(img)
+    pad = int(w * 0.07)
+    font, head = _fit_title(d, heading, w - 2 * pad, 3, start=int(w * 0.09))
+    y = int(h * 0.05)
+    for ln in head:
+        d.text((pad, y), ln, font=font, fill="white")
+        y += int(font.size * 1.18)
+    foot_font, foot = _fit_title(d, title, w - 2 * pad, 2, start=int(w * 0.05), minimum=28)
+    foot_h = int(foot_font.size * 1.25) * len(foot)
+    top, bottom = y + int(h * 0.03), h - foot_h - int(h * 0.06)
+    d.rounded_rectangle((pad * 0.6, top, w - pad * 0.6, bottom), radius=24, fill=bg)
+    more_font = _font(int(w * 0.034))
+    room = bottom - top - int(h * 0.04) - (int(more_font.size * 2) if more else 0)
+    text_x, text_w = int(pad * 1.2 + w * 0.075), int(w - pad * 2.4 - w * 0.075)
+    for fs in range(int(w * 0.048), 17, -2):  # the largest size at which every line fits whole
+        body = _font(fs)
+        wrapped = [_wrap(d, ln, body, text_w) for ln in lines]
+        used = sum(len(x) for x in wrapped) * int(fs * 1.3)
+        if used + len(lines) * int(fs * 0.6) <= room:
+            break
+    gap = min(int(fs * 1.6), (room - used) // max(1, len(lines)))
+    y = top + int(h * 0.02) + gap // 2
+    for ln in wrapped:
+        box = int(fs * 0.95)
+        d.rectangle((int(pad * 1.2), y + fs * 0.12, int(pad * 1.2) + box, y + fs * 0.12 + box), outline=accent, width=4)
+        for part in ln:
+            d.text((text_x, y), part, font=body, fill="#1f2a2d")
+            y += int(fs * 1.3)
+        y += gap
+    if more:
+        d.text((text_x, bottom - int(more_font.size * 2)), f"+ {more} more in this section", font=more_font, fill=accent)
+    y = h - foot_h - int(h * 0.03)
+    for ln in foot:
+        d.text((pad, y), ln, font=foot_font, fill=light)
+        y += int(foot_font.size * 1.25)
+    return _save(img, path)

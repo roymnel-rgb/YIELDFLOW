@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from .http import Http, SourceError
 
-CHECKED = "2026-12-16"
+CHECKED = "2026-12-28"
 
 
 @dataclass
@@ -32,19 +32,30 @@ class SourceInfo:
 
 
 REGISTRY = [
-    SourceInfo("Wikimedia Pageviews API", True, "Public interest volume, momentum, 12-month seasonality",
+    SourceInfo("Your own sales", True, "What really sold, and which shelves don't sell",
+               "https://github.com/roymnel-rgb/yieldflow/blob/main/docs/RESEARCH.md",
+               "The strongest evidence. Read from YieldFlow's own ledger (marketplace APIs and the sales reports you import)."),
+    SourceInfo("Gumroad catalogue search", True, "Similar products and what sellers ask for them (a dated snapshot)",
+               "https://gumroad.com/mcp",
+               "Gumroad's API has no search, so the app can't look for itself. These searches were made through Gumroad's official "
+               "connector during development and are stored with their date and links (research/observations.toml). They show asking "
+               "prices, not sales or ratings, and are ignored after a year."),
+    SourceInfo("What you see yourself", True, "Similar products, prices and the number of buyer ratings",
+               "https://github.com/roymnel-rgb/yieldflow/blob/main/docs/RESEARCH.md",
+               "Optional: yieldflow observe. Amazon and Etsy show ratings to people but forbid programs to collect them, so only you can add them."),
+    SourceInfo("Wikimedia Pageviews API", True, "Public interest, momentum, 12-month seasonality. Interest is not demand from buyers",
                "https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html",
                "Free, no key, data CC0. Identifying User-Agent, sequential requests."),
     SourceInfo("MediaWiki Action API (English Wikipedia)", True, "Related-topic discovery; filters out people, brands and creative works",
                "https://www.mediawiki.org/wiki/API:Etiquette",
                "Free, no key. Sequential requests with an identifying User-Agent. Only titles and categories are used, not article text."),
-    SourceInfo("Open Library Search API", True, "Existing books on the topic (market validation and competition)",
+    SourceInfo("Open Library Search API", True, "How many books exist on the topic: supply, not proof that anyone buys",
                "https://openlibrary.org/developers/api",
                "Free, no key. Low volume (one search per topic per run), identifying User-Agent, results cached in the database. "
                "Open Library asks heavy commercial users not to use it as a backend; YieldFlow's use is a handful of lookups a week."),
     SourceInfo("Hacker News Search API (Algolia)", True, "Public forum discussion of the topic in the last 12 months",
                "https://hn.algolia.com/api",
-               "Free, no key. Tech-leaning audience, so it is given low weight."),
+               "Free, no key. Tech-leaning audience, so it is shown but earns no points."),
     SourceInfo("Google Trends \"Trending now\" RSS feed", True,
                "Searches trending in the US right now (discovery of candidate topics; a 'trending now' signal on existing ones)",
                "https://support.google.com/trends/answer/4365538",
@@ -78,9 +89,12 @@ REGISTRY = [
     SourceInfo("YouTube Data API", False, "Search interest in video",
                "https://developers.google.com/youtube/terms/developer-policies",
                "Needs an owner API key, and its developer policies restrict storing data and deriving new metrics. Not used for now."),
-    SourceInfo("Payhip / Gumroad marketplaces", False, "Competing digital products and prices",
+    SourceInfo("Payhip marketplace", False, "Competing digital products and prices",
                "https://payhip.com/api-reference",
-               "No search or listing API. Competitor prices come only from owner observations (yieldflow comps)."),
+               "Its API has no search."),
+    SourceInfo("Google Books API", False, "Book prices and ratings",
+               "https://developers.google.com/books/docs/v1/using",
+               "Needs an API key from the owner's Google account. Not used for now."),
 ]
 
 

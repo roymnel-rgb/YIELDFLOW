@@ -6,7 +6,9 @@ read from ``secrets.toml`` in that directory, which is never committed.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +51,9 @@ paypal_fee_percent = 3.49
 paypal_fixed_fee = 0.49
 
 [research]
-# Automatic demand research from free official data (Wikipedia page views).
+# Automatic research from free official data. It measures interest (Wikipedia
+# readers) and, separately, whether people pay (similar products on sale and
+# your own sales). See docs/RESEARCH.md for the scoring.
 enabled = true
 # A topic is rejected unless its Wikipedia article averages at least this many
 # human page views per day over the last 60 days. Calibrated on the first live
@@ -74,8 +78,9 @@ trends_geo = "US"
 max_trend_candidates = 3
 # Politeness: at most this many new topics are investigated per run.
 max_new_candidates_per_run = 15
-# Keeps the manual Payhip publishing step manageable.
 max_new_products_per_week = 3
+# No new products are started while this many finished ones wait for your yes.
+max_waiting_approval = 10
 interval_days = 7
 # Optional contact (website or email) sent in the User-Agent, as Wikimedia's
 # API access policy asks. Leave blank to send none.
@@ -108,14 +113,33 @@ max_downloads = 10
 
 [publishing]
 # Where finished products are listed. "store" = your own PayPal store (needs
-# [site] pages_project), "payhip" = Payhip via the upload helper.
+# [site] pages_project), "payhip" = Payhip via the copy-paste helper,
+# "kdp" = Amazon paperbacks (YieldFlow makes the book, you upload it).
 # "gumroad" switches itself on when secrets.toml has a [gumroad] access_token.
-# Add "kofi" to also get a Ko-fi upload sheet for each approved product
-# (Ko-fi does not handle sales tax/VAT for you: read docs/MARKETPLACES.md).
-marketplaces = ["payhip", "store"]
+# Also available: "google_books", and "kofi" (Ko-fi does not handle sales
+# tax/VAT for you: read docs/MARKETPLACES.md).
+# The switches on the Control Center's Marketplaces tab win over this list.
+marketplaces = ["payhip", "store", "kdp"]
 # Nothing is published until you approve it: yieldflow approve <product>.
 # (auto_publish above still approves your own store automatically.)
 require_approval = true
+
+[limits]
+# Safety limits on automatic work, so a mistake can never flood a marketplace
+# or get your account flagged. For one marketplace only, add a section such as
+# [limits.gumroad] with the same names.
+new_listings_per_day = 3
+listing_updates_per_day = 20
+seconds_between_requests = 1
+
+[kdp]
+# Amazon paperbacks. The author name is printed on the cover and shown on
+# Amazon (blank = your store name). Choose it before the first upload, because
+# Amazon locks it 72 hours after a book goes on sale. The Control Center's
+# Marketplaces tab has a box for it. At 9.99 and above Amazon pays 60% instead
+# of 50% of the list price, before printing costs.
+author = ""
+price = 9.99
 
 [metricool]
 # Metricool's Free plan has no API, and its terms allow integration only
@@ -141,6 +165,11 @@ enabled = false
 posts_per_day = 1
 # Promote each product again at most this often.
 repost_days = 30
+# Posts YieldFlow writes for YOU to put up by hand (Pinterest, Facebook,
+# LinkedIn, Reddit), and the daily Pinterest pin window. Off: the business does
+# not depend on you promoting anything.
+manual_promotions = false
+daily_pin = false
 """
 
 EU_UK = [
@@ -168,8 +197,13 @@ class Config:
     marketing_enabled: bool = False
     marketing_posts_per_day: int = 1
     marketing_repost_days: int = 30
-    marketplaces: list = field(default_factory=lambda: ["payhip", "store"])
+    marketing_manual_promotions: bool = False
+    marketing_daily_pin: bool = False
+    marketplaces: list = field(default_factory=lambda: ["payhip", "store", "kdp"])
     require_approval: bool = True
+    limits: dict = field(default_factory=dict)      # [limits], read through distribution.limit()
+    kdp_author: str = ""
+    kdp_price: float = 9.99
     metricool_enabled: bool = False
     metricool_posts_per_month: int = 12
     metricool_networks: list = field(default_factory=list)
@@ -188,6 +222,7 @@ class Config:
     research_enabled: bool = True
     research_min_daily_views: float = 50
     max_new_products_per_week: int = 3
+    max_waiting_approval: int = 10
     research_interval_days: int = 7
     research_contact: str = ""
     research_google_trends: bool = True
@@ -247,6 +282,42 @@ def init_home(home: Path | None = None) -> Path:
     return home
 
 
+def set_value(path: Path, section: str, key: str, value: str) -> None:
+    """Write one text value into config.toml or secrets.toml, leaving every
+    other line as it is. Nothing is written unless the new text parses and
+    differs only in this value."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    line = f"{key} = {json.dumps(value, ensure_ascii=False)}"
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"\s*\[\s*{re.escape(section)}\s*\]", ln)), None)
+    if start is None:
+        lines += ([""] if lines else []) + [f"[{section}]", line]
+    else:
+        end = next((i for i in range(start + 1, len(lines)) if re.match(r"\s*\[", lines[i])), len(lines))
+        old = next((i for i in range(start + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None)
+        if old is None:
+            lines.insert(start + 1, line)
+        else:
+            lines[old] = line
+    new = "\n".join(lines) + "\n"
+    try:
+        want = tomllib.loads(text)
+        want[section] = {**want.get(section, {}), key: value}
+        safe = tomllib.loads(new) == want
+    except (tomllib.TOMLDecodeError, TypeError, AttributeError):
+        safe = False
+    if not safe:
+        raise ValueError(f"{path.name} has something unusual in it, so YieldFlow left it alone.")
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(new)
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.replace(path)
+
+
 def load(home: Path | None = None) -> Config:
     home = home or home_dir()
     raw: dict = {}
@@ -281,9 +352,14 @@ def load(home: Path | None = None) -> Config:
         marketing_enabled=raw.get("marketing", {}).get("enabled", False) is True,
         marketing_posts_per_day=int(raw.get("marketing", {}).get("posts_per_day", 1)),
         marketing_repost_days=int(raw.get("marketing", {}).get("repost_days", 30)),
-        marketplaces=[str(m) for m in raw.get("publishing", {}).get("marketplaces", ["payhip", "store"])],
+        marketing_manual_promotions=raw.get("marketing", {}).get("manual_promotions", False) is True,
+        marketing_daily_pin=raw.get("marketing", {}).get("daily_pin", False) is True,
+        marketplaces=[str(m) for m in raw.get("publishing", {}).get("marketplaces", ["payhip", "store", "kdp"])],
         # Only an explicit `false` turns approvals off.
         require_approval=raw.get("publishing", {}).get("require_approval", True) is not False,
+        limits=dict(raw.get("limits", {})),
+        kdp_author=str(raw.get("kdp", {}).get("author", "")).strip(),
+        kdp_price=float(raw.get("kdp", {}).get("price", 9.99)),
         metricool_enabled=raw.get("metricool", {}).get("enabled", False) is True,
         metricool_posts_per_month=min(20, int(raw.get("metricool", {}).get("posts_per_month", 12))),
         metricool_networks=[str(n) for n in raw.get("metricool", {}).get("networks", [])],
@@ -302,6 +378,7 @@ def load(home: Path | None = None) -> Config:
         research_enabled=bool(research.get("enabled", True)),
         research_min_daily_views=float(research.get("min_daily_views", 50)),
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
+        max_waiting_approval=max(1, int(research.get("max_waiting_approval", 10))),
         research_interval_days=int(research.get("interval_days", 7)),
         research_contact=str(research.get("contact", "")),
         research_google_trends=bool(research.get("google_trends", True)),

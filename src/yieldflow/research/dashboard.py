@@ -11,6 +11,7 @@ from html import escape
 from pathlib import Path
 
 from ..config import Config
+from .evaluate import LEVELS
 from .sources import REGISTRY
 
 STATUS_TEXT = {
@@ -53,7 +54,8 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
     parts = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><title>YieldFlow opportunities</title><style>{CSS}</style></head><body>",
              "<header><h1>YieldFlow: product opportunities</h1>",
              f"<p>Last research run: {escape(last['at']) if last else 'never'}. Every figure links to its source. "
-             "<b>Observed</b> = read directly from a source. <b>Estimate</b> = YieldFlow's own judgement. <b>No data</b> = no permitted source.</p></header><main>"]
+             "<b>Observed</b> = read directly from a source. <b>Estimate</b> = YieldFlow's own judgement. <b>No data</b> = no permitted source. "
+             "Reading or searching about a topic is counted as interest, never as proof that people buy.</p></header><main>"]
     if not rows:
         parts.append("<p class='note'>No research has been run yet, so there are no opportunities to show. "
                      "Research runs automatically about once a week, or you can start it with <code>yieldflow research</code>.</p>")
@@ -62,14 +64,16 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
         parts.append(f"<div class='card'><b>{counts.get(key, 0)}</b>{escape(STATUS_TEXT[key])}</div>")
     parts.append("</div>")
     parts.append(f"<p class='muted'>An opportunity qualifies at {cfg.research_min_score:.0f}/100 or more with medium or high confidence. "
-                 f"Automatic hand-off to production is {'ON' if cfg.auto_advance else 'OFF'} (up to {cfg.max_new_products_per_week} products a week).</p>")
+                 f"Automatic hand-off to production is {'ON' if cfg.auto_advance else 'OFF'} (up to {cfg.max_new_products_per_week} products a week, "
+                 f"best-proven ideas first, and none while {cfg.max_waiting_approval} finished products wait for your approval).</p>")
 
     for r in rows:
         ev = json.loads(r["evaluation_json"] or "{}")
         rej = r["status"] == "rejected"
         score = f"{r['score']:.0f}" if r["score"] is not None else "–"
         parts.append(f"<details class='{'rej' if rej else ''}'><summary><span class='score'>{score}</span>{escape(r['title'])} "
-                     f"<span class='muted'>· {escape(STATUS_TEXT.get(r['status'], r['status']))} · confidence {escape(r['confidence'] or 'n/a')}</span></summary>")
+                     f"<span class='muted'>· {escape(STATUS_TEXT.get(r['status'], r['status']))} · confidence {escape(r['confidence'] or 'n/a')}"
+                     + (f" · {escape(LEVELS[ev['level']])}" if ev.get("level") in LEVELS and not rej else "") + "</span></summary>")
         if ev.get("rejection_reasons"):
             parts.append("<p><b>Why rejected:</b> " + "; ".join(escape(x) for x in ev["rejection_reasons"]) + "</p>")
         parts.append(f"<p><b>Problem:</b> {escape(r['problem'])} {_badge('estimate')} "
@@ -89,7 +93,7 @@ def build(conn: sqlite3.Connection, cfg: Config, path: Path | None = None) -> Pa
             "SELECT * FROM opportunity_evidence WHERE opportunity_id = ? AND run_at = "
             "(SELECT MAX(run_at) FROM opportunity_evidence WHERE opportunity_id = ?)", (r["id"], r["id"])).fetchall()
         if evs:
-            parts.append("<table><tr><th>Evidence</th><th>Source</th><th>Retrieved (UTC)</th><th>Confidence</th></tr>")
+            parts.append("<table><tr><th>Evidence</th><th>Source</th><th>Seen on (UTC)</th><th>Confidence</th></tr>")
             for e in evs:
                 link = f"<a href='{escape(e['url'])}'>{escape(e['source'])}</a>" if e["url"] else escape(e["source"])
                 parts.append(f"<tr><td>{escape(e['detail'])} {_badge(e['kind'])}</td><td>{link}</td>"

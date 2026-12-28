@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "yieldflow"
 version = "0.1.0"
-description = "Local-first pipeline that turns owner briefs into QA-checked digital products and Payhip-ready listing packages."
+description = "Local-first business that makes original digital products and sells them on marketplaces, at no upfront cost."
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
 dependencies = [
@@ -28,7 +28,7 @@ yieldflow = "yieldflow.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-yieldflow = ["research/seeds.toml", "storeworker/*.js", "storeworker/schema.sql", "storeworker/package.json", "publishing/payhip_selectors.toml", "monitor_page.html", "control_center_page.html", "phone_page.html"]
+yieldflow = ["research/seeds.toml", "research/observations.toml", "storeworker/*.js", "storeworker/schema.sql", "storeworker/package.json", "publishing/payhip_selectors.toml", "monitor_page.html", "control_center_page.html", "phone_page.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

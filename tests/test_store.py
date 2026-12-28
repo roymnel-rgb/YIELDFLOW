@@ -55,7 +55,8 @@ def test_publish_uploads_files_once_and_syncs_price_changes(cfg, conn):
     pid = _ready_product(cfg, conn)
     fake = FakeStore()
     assert store.push_product(conn, cfg, pid, fake) == "published"
-    assert sorted(n for (_, n) in fake.files) == ["moving-house-a4.pdf", "moving-house-editable-bundle.zip", "moving-house-us-letter.pdf"]
+    assert sorted(n for (_, n) in fake.files) == ["moving-house-a4.pdf", "moving-house-editable-bundle.zip", "moving-house-planner-a4.pdf",
+                                                  "moving-house-planner-us-letter.pdf", "moving-house-us-letter.pdf"]
     assert all(d.startswith(b"PK\x03\x04" if n.endswith(".zip") else b"%PDF-") for (_, n), d in fake.files.items())
     assert fake.products[pid]["price"] == "4.00"
     row = conn.execute("SELECT stage, store_published_at FROM products WHERE id = ?", (pid,)).fetchone()
@@ -132,7 +133,9 @@ def test_sales_sync_and_report_keep_test_money_separate(conn):
     assert usd["gross"] == 499 * 4
     assert usd["refunded"] == 499
     assert usd["fees_unknown"] == 1
-    assert usd["net"] == (499 - 66) + 499  # completed PayPal sale + Payhip sale (fee unknown); refunded/disputed excluded
+    # completed PayPal sale + Payhip sale (fee unknown) - PayPal's fee on the refunded sale, which it keeps
+    assert usd["net"] == (499 - 66) + 499 - 66 and usd["held"] == 499 - 66      # disputed: held back, not counted as earned
+    assert usd["gross"] - usd["refunded"] - usd["fees"] - usd["held"] == usd["net"]
     assert [a["store_sale_id"] for a in rep["attention"]] == [4]
     text = store.format_report(rep)
     assert "REAL sales: 4" in text and "Needs your attention" in text

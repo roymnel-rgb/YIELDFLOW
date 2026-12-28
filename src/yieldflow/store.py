@@ -110,6 +110,10 @@ def _product_files(cfg: Config, pid: str) -> list[tuple[str, str, Path]]:
         (f"{pid}-us-letter.pdf", "US Letter PDF", d / f"{pid}-us-letter.pdf"),
         (f"{pid}-a4.pdf", "A4 PDF", d / f"{pid}-a4.pdf"),
     ]
+    planner = d / f"{pid}-planner-us-letter.pdf"
+    if planner.exists():  # products made before planners existed have none
+        files += [(planner.name, "Write-in planner, US Letter PDF", planner),
+                  (f"{pid}-planner-a4.pdf", "Write-in planner, A4 PDF", d / f"{pid}-planner-a4.pdf")]
     bundle = d / f"{pid}-editable-bundle.zip"
     if bundle.exists():  # products made before editable formats existed have none
         files.append((bundle.name, "Editable Word, Excel and CSV (ZIP)", bundle))
@@ -221,36 +225,35 @@ def sync_sales(conn: sqlite3.Connection, client: StoreClient) -> int:
     return n
 
 
-EARNING = ("completed", "partially_refunded")
-ATTENTION = ("disputed", "mismatch", "pending")
-
-
 def report(conn: sqlite3.Connection, env: str = "live") -> dict:
-    """Totals from real recorded transactions only. Amounts in cents."""
-    rows = conn.execute("SELECT * FROM sales WHERE env = ?", (env,)).fetchall()
-    # Sales other marketplaces report through their official APIs (Gumroad).
-    rows += conn.execute(
-        "SELECT NULL AS store_sale_id, channel, external_id, product_id, gross_cents, currency, fee_cents,"
-        " refunded_cents, status FROM marketplace_sales WHERE env = ?", (env,)).fetchall()
+    """Totals in cents, for the monitor and the operations page. They come from
+    the one sales ledger (finance.py), so every screen shows the same figures."""
+    from . import finance
+
+    rows = finance.ledger(conn, env)
     by_ccy: dict[str, dict] = {}
     products: dict[str, dict] = {}
+    count = 0
     for r in rows:
-        t = by_ccy.setdefault(r["currency"], {"sales": 0, "gross": 0, "fees": 0, "fees_unknown": 0, "refunded": 0, "net": 0})
+        if r["status"] in finance.NOT_COUNTED:
+            continue
+        count += 1
+        t = by_ccy.setdefault(r["currency"], {"sales": 0, "units": 0, "gross": 0, "fees": 0, "fees_unknown": 0, "refunded": 0, "held": 0, "net": 0})
         t["sales"] += 1
-        t["gross"] += r["gross_cents"]
-        t["refunded"] += r["refunded_cents"]
-        if r["fee_cents"] is None:
-            t["fees_unknown"] += 1
-        else:
-            t["fees"] += r["fee_cents"]
-        if r["status"] in EARNING:
-            t["net"] += r["gross_cents"] - (r["fee_cents"] or 0) - r["refunded_cents"]
+        t["units"] += r["units"]
+        t["gross"] += r["gross"]
+        t["refunded"] += r["refunded"]
+        t["fees"] += r["kept_fee"]
+        t["fees_unknown"] += 1 if r["fee"] is None and r["royalty"] is None else 0
+        t["held"] += r["held"]
+        t["net"] += r["net"]
         p = products.setdefault(r["product_id"] or "(unknown)", {"sales": 0, "refunds": 0})
-        p["sales"] += 1
-        if r["status"] in ("refunded", "reversed"):
-            p["refunds"] += 1
-    attention = [dict(r) for r in rows if r["status"] in ATTENTION]
-    return {"env": env, "currencies": by_ccy, "products": products, "attention": attention, "count": len(rows)}
+        p["sales"] += r["units"]
+        p["refunds"] += 1 if r["status"] in ("refunded", "reversed") else 0
+    attention = [{"store_sale_id": int(r["ref"].split(":")[1]) if r["ref"].startswith("sales:") else None, "channel": r["marketplace"],
+                  "external_id": r["external_id"], "product_id": r["product_id"], "status": r["status"]}
+                 for r in rows if r["status"] in finance.ATTENTION]
+    return {"env": env, "currencies": by_ccy, "products": products, "attention": attention, "count": count}
 
 
 def test_sales(conn: sqlite3.Connection, limit: int = 5) -> list[dict]:
@@ -281,10 +284,10 @@ def format_report(rep: dict) -> str:
         lines.append(
             f"  {ccy}: gross {money(t['gross'])}, fees {money(t['fees'])}"
             + (f" (+ unknown fees on {t['fees_unknown']} sales)" if t["fees_unknown"] else "")
-            + f", refunded {money(t['refunded'])}, net {money(t['net'])}"
+            + f", refunded {money(t['refunded'])}" + (f", in dispute {money(t['held'])}" if t["held"] else "") + f", net {money(t['net'])}"
         )
     for pid, p in sorted(rep["products"].items(), key=lambda kv: -kv[1]["sales"]):
-        lines.append(f"  {pid}: {p['sales']} sales, {p['refunds']} refunded")
+        lines.append(f"  {pid}: {p['sales']} sold, {p['refunds']} refunded")
     if rep["attention"]:
         lines.append("Needs your attention:")
         for a in rep["attention"]:

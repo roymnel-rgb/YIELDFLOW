@@ -10,9 +10,9 @@ def test_fields_come_from_the_listing_and_files_exist(cfg, conn):
     write_brief(cfg)
     pipeline.run_once(conn, cfg, FakeLLM())
     fields = paste_helper.load_fields(cfg.queue_dir / "moving-house")
-    assert fields[0] == ("Title", "Moving House Checklist") and fields[1] == ("Price", "4.00")
+    assert fields[0] == ("Title", "Moving House Checklist (Printable PDF + Excel)") and fields[1] == ("Price", "4.00")
     paths = [t for label, t in fields if label.startswith("File") or label == "Cover image"]
-    assert len(paths) == 4 and all(Path(p).is_file() for p in paths)
+    assert len(paths) == 6 and all(Path(p).is_file() for p in paths)
 
 
 def test_copier_walks_the_fields_in_order():

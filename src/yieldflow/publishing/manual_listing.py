@@ -40,7 +40,7 @@ VENUES = {
         steps=(
             "Name: copy the title below. Type: **Digital product**. Price: {price} {currency}. Click **Next: Customize**.",
             "Description: copy the description below.",
-            "Cover: upload `{cover}`.",
+            "Cover: upload `{cover}`{more}.",
             "Content: upload every file in `upload-these-files/`:\n{files}",
             "Click **Publish** (top right).",
         ),
@@ -59,7 +59,7 @@ VENUES = {
             "Choose the **digital file** option.",
             "Name: copy the title below.",
             "Description: copy the description below.",
-            "Preview images: upload `{cover}`.",
+            "Preview images: upload `{cover}`{more}.",
             "Summary: {summary}",
             "Assets: upload every file in `upload-these-files/`:\n{files}",
             "Price: {price} {currency}. Save.",
@@ -92,15 +92,16 @@ def sheet_path(cfg, pid: str, key: str) -> Path:
     return cfg.queue_dir / pid / f"PUBLISH-ON-{VENUES[key].name.upper().replace('-', '')}.md"
 
 
-def write_sheet(cfg, pid: str, key: str) -> Path:
-    """Write (or refresh) the upload sheet from the product's listing.json."""
+def write_sheet(cfg, pid: str, key: str, details: dict | None = None) -> Path:
+    """Write (or refresh) the upload sheet: files from the product's
+    listing.json, wording and price from the catalogue (``details``)."""
     folder = cfg.queue_dir / pid
-    data = json.loads((folder / "listing.json").read_text())
+    data = {**json.loads((folder / "listing.json").read_text()), **(details or {})}
     v = VENUES[key]
     files = "\n".join(f"     - `upload-these-files/{f}`" for f in data["files"])
-    summary = data["description"].strip().split("\n", 1)[0][:200]
+    summary = data.get("summary") or data["description"].strip().split("\n", 1)[0][:200]
     fmt = {"price": f"{float(data['price']):.2f}", "currency": data.get("currency", "USD"), "cover": data["cover_image"],
-           "files": files, "summary": summary, "pid": pid}
+           "more": "".join(f", then `{x}`" for x in data.get("more_images", [])), "files": files, "summary": summary, "pid": pid}
     steps = "\n".join(f"{i}. {s.format(**fmt)}" for i, s in enumerate(v.steps, 1))
     finish = v.finish.format(**fmt)
     text = f"""# Put "{data['title']}" on {v.name}

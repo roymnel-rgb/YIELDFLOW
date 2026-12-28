@@ -4,22 +4,30 @@
 page to this laptop only (127.0.0.1) and opens it in its own window. From it
 the owner can:
 
-- START, PAUSE, RESUME and STOP YieldFlow, or start a run now;
-- see what needs him and what YieldFlow is doing (the live monitor's data);
-- review finished products (PDFs, cover, title, price, description) and
-  approve or reject each marketplace listing;
-- publish approved listings to marketplaces that have an official API
-  (his own store; Gumroad once that adapter is installed), sync sales,
-  record competitor prices or his own price, retry failed work;
-- use the copy-paste helper for uploads he does by hand (Payhip, Ko-fi) and
-  record the link afterwards;
-- see real sales and PayPal sandbox test sales side by side, never mixed;
-- read problems in plain English, with what to do about each.
+- press SELL (``sell.py``): one switch that makes, lists and counts sales by
+  itself, with an optional second switch to approve products too;
+- START, PAUSE, RESUME and STOP YieldFlow (STOP is the emergency stop for
+  every marketplace), or start a run now;
+- see what needs the owner and what YieldFlow is doing (the live monitor's data);
+- review a finished product once and approve it for the marketplaces ticked
+  there, then see where every product stands on each of them;
+- switch each marketplace on or off, connect Gumroad, and see how close each
+  one is to showing the products to its own shoppers;
+- do the uploads no software may do (Amazon, Google, Payhip, Ko-fi) with a
+  copy button for every field, and record the result;
+- see sales from every marketplace in one place, import the reports of the
+  ones that don't let software read sales, and act on what the figures suggest;
+- set prices, and read problems in plain English with what to do about each.
 
 It calls the same functions as the ``yieldflow`` commands, so every safeguard
-still applies: nothing is published without his approval, nothing changes
-payouts, billing or the two "go live" switches (``mode`` and ``go_live`` are
-only ever read), and no secret is ever sent to the page.
+still applies: nothing is published without the owner's approval (or the
+approval switch in the Sell window), nothing changes payouts, billing
+or the two "go live" switches (``mode`` and ``go_live`` are only ever read),
+and no secret is ever sent to the page. The one secret the page can send in is
+a new Gumroad access token, which goes straight into ``secrets.toml``.
+
+What the pages show is put together in ``center_data.py``; this module holds
+the actions and the server.
 
 Why a local web page and not a native app: YieldFlow already serves its live
 monitor this way with Python's standard library, so this adds no dependency,
@@ -29,9 +37,9 @@ window. The same page can later be reached from a phone (docs/ANDROID.md).
 Protection against other websites in the same browser: the server answers only
 to the host names 127.0.0.1/localhost on its own port (no DNS rebinding), every
 data and action request must carry a random per-launch token that only this
-page knows, actions must be JSON POSTs whose Origin (if sent) is this page, and
-the server sends no CORS headers, so other sites cannot read or trigger
-anything.
+page knows, actions must be JSON POSTs whose Origin (if sent) is this page
+(report files are the one other type, under the same checks), and the server
+sends no CORS headers, so other sites cannot read or trigger anything.
 """
 from __future__ import annotations
 
@@ -47,12 +55,18 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import control, monitor, ops, pipeline, store
-from .config import Config
+from . import control, finance, improve, monitor, ops, pipeline, sales_import, sell, store
+from .center_data import marketplaces, overview, review, sales
+from .config import Config, set_value
 from .db import connect, log_event, now
+from .plain import hint
+from .publishing import distribution, eligibility
+from .publishing.distribution import AUTOMATIC, NAMES
 
 PORT = 8770
 SIGNATURE = "yieldflow-control-center"
@@ -62,54 +76,11 @@ MAX_BODY = 64 * 1024
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
 FILE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
               ".md": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8"}
-# Marketplaces published through an official API (no browser). Payhip is not
-# here: its login blocks automated browsers, so it is a copy-paste upload.
-API_MARKETS = ("store", "gumroad")
-MARKET_NAMES = {"payhip": "Payhip", "store": "Your own store", "gumroad": "Gumroad", "kofi": "Ko-fi"}
-LISTING_TEXT = {
-    "pending_approval": "Waiting for your approval",
-    "approved": "Approved, not uploaded yet",
-    "published": "Uploaded, being checked",
-    "verified": "Live (checked)",
-    "waiting_owner": "Needs you",
-    "rejected": "Rejected by you",
-    "failed": "Upload failed",
-}
-
-# Known problems -> what to do, in plain English. Matched case-insensitively
-# against an error's text; the first match wins.
-HINTS = [
-    (r"cloudflare|ray id|blocked|security check|captcha",
-     "The website's security check stopped the automated browser. Upload this one by hand with the copy-paste helper "
-     "(Publish tab), then paste the product link back here."),
-    (r"ollama|local ai|llm_unavailable|connection refused.*11434",
-     "The local AI (Ollama) isn't answering. Restarting the laptop usually fixes it; YieldFlow retries by itself."),
-    (r"database is locked",
-     "YieldFlow was busy saving something. Try again in a minute."),
-    (r"not set up|not configured|store setup|admin_token",
-     "Your own store isn't set up yet. Follow SETUP_CHECKLIST.md (free Cloudflare and PayPal test app), then run the store setup once."),
-    (r"sign[ -]?in|log[ -]?in|session expired|2fa|two-factor",
-     "A website needs you to sign in. Sign in yourself in the YieldFlow browser window, then press Retry."),
-    (r"originality|original|shared 5-word",
-     "The product was too similar to another one. Press Retry to have it rewritten, or Reject it."),
-    (r"timed? ?out|temporarily unavailable|urlopen error|name or service not known|network is unreachable",
-     "A website didn't answer. Check the laptop is online; YieldFlow retries by itself."),
-    (r"duplicate|already listed|already recorded",
-     "This looks like it is already listed there. Check the marketplace and delete any extra copy yourself."),
-]
+BUSY = "YieldFlow is in the middle of a run, so this has to wait a few minutes. Try again then."
 
 
 class ActionError(RuntimeError):
     """An owner action that could not be done; the message is plain English."""
-
-
-def hint(text: str | None) -> str | None:
-    if not text:
-        return None
-    for pattern, advice in HINTS:
-        if re.search(pattern, text, re.IGNORECASE):
-            return advice
-    return None
 
 
 def explain(exc: BaseException) -> str:
@@ -129,141 +100,6 @@ def explain(exc: BaseException) -> str:
     if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
         return "Couldn't reach the internet service. Check the laptop is online and try again."
     return f"Something went wrong ({type(exc).__name__}: {str(exc)[:300]}). It is saved in Recent problems."
-
-
-# ------------------------------------------------------------------ reading
-
-def _content(row: sqlite3.Row) -> dict:
-    try:
-        return json.loads(row["content_json"] or "{}")
-    except (ValueError, TypeError):
-        return {}
-
-
-def _listing_json(cfg: Config, pid: str) -> dict:
-    p = cfg.queue_dir / pid / "listing.json"
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def _product_files(cfg: Config, pid: str) -> list[dict]:
-    """Files the owner can open: the buyer's PDFs and the listing images."""
-    out = []
-    for base_name, base in (("queue", cfg.queue_dir / pid), ("work", cfg.work_dir / pid)):
-        if not base.is_dir():
-            continue
-        for f in sorted(base.rglob("*")):
-            if f.is_file() and f.suffix.lower() in (".pdf", ".png", ".jpg", ".jpeg") and not f.name.startswith("."):
-                rel = f.relative_to(base).as_posix()
-                out.append({"name": f.name, "path": f"{base_name}/{rel}", "kind": "pdf" if f.suffix.lower() == ".pdf" else "image"})
-        if out:
-            break  # the listing-queue copy is what gets uploaded; fall back to the work folder only if it is missing
-    return out
-
-
-def _sheets(cfg: Config, pid: str) -> list[dict]:
-    """Copy-paste upload sheets (PUBLISH-ON-<NAME>.md) in the product's folder."""
-    folder = cfg.queue_dir / pid
-    out = []
-    for f in sorted(folder.glob("PUBLISH-ON-*.md")) if folder.is_dir() else []:
-        key = f.stem.split("PUBLISH-ON-", 1)[1].lower().replace("-", "")
-        out.append({"marketplace": key, "name": MARKET_NAMES.get(key, key.title()), "file": f.name,
-                    "text": f.read_text(encoding="utf-8", errors="replace")[:20000]})
-    return out
-
-
-def review(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
-    """Finished products with everything needed to decide on them."""
-    from .publishing import marketplaces
-
-    marketplaces.ensure_listings(conn, cfg)
-    listings: dict[str, list[dict]] = {}
-    for r in conn.execute("SELECT * FROM listings ORDER BY marketplace"):
-        listings.setdefault(r["product_id"], []).append({
-            "marketplace": r["marketplace"], "name": MARKET_NAMES.get(r["marketplace"], r["marketplace"]),
-            "state": r["state"], "state_text": LISTING_TEXT.get(r["state"], r["state"]),
-            "url": r["url"] if r["url"] and r["url"].startswith("https://") else None,
-            "problem": (r["last_error"] or "")[:400] if r["state"] in ("failed", "waiting_owner", "approved") and r["last_error"] else None,
-            "advice": hint(r["last_error"]) if r["state"] in ("failed", "waiting_owner") else None,
-            "can_approve": r["state"] in ("pending_approval", "rejected", "failed", "waiting_owner"),
-            "can_reject": r["state"] in ("pending_approval", "approved"),
-            "automatic": r["marketplace"] in API_MARKETS,
-        })
-    out = []
-    for r in conn.execute("SELECT * FROM products WHERE stage IN ('awaiting_publish', 'published', 'qa_failed', 'failed')"
-                          " ORDER BY updated_at DESC"):
-        content = _content(r)
-        lj = _listing_json(cfg, r["id"])
-        listing = content.get("listing") or {}
-        qa = []
-        try:
-            qa = [{"name": c.get("name"), "ok": bool(c.get("ok")), "detail": str(c.get("detail", ""))[:300]}
-                  for c in json.loads(r["qa_report_json"] or "{}").get("checks", [])]
-        except (ValueError, AttributeError):
-            pass
-        comps = [{"price": c["price"], "source": c["source"], "at": c["observed_at"]} for c in conn.execute(
-            "SELECT price, source, observed_at FROM competitor_prices WHERE product_id = ? ORDER BY observed_at DESC LIMIT 20", (r["id"],))]
-        out.append({
-            "id": r["id"], "stage": r["stage"],
-            "title": lj.get("title") or content.get("title") or r["id"],
-            "price": r["price"], "currency": cfg.currency, "price_source": r["price_source"],
-            "net_estimate": lj.get("estimated_payout_per_sale"),
-            "description": lj.get("description") or listing.get("description", ""),
-            "bullets": listing.get("bullet_points", []), "tags": lj.get("tags") or listing.get("tags", []),
-            "files": _product_files(cfg, r["id"]), "sheets": _sheets(cfg, r["id"]),
-            "listings": listings.get(r["id"], []), "qa": qa, "competitor_prices": comps,
-            "problem": (r["last_error"] or "")[:400] if r["stage"] in ("failed", "qa_failed") else None,
-            "advice": hint(r["last_error"]) if r["stage"] in ("failed", "qa_failed") else None,
-        })
-    return out
-
-
-def _sales(conn: sqlite3.Connection) -> dict:
-    def shape(rep: dict) -> dict:
-        m = lambda c: f"{c / 100:,.2f}"
-        return {"count": rep["count"],
-                "currencies": {c: {"sales": t["sales"], "gross": m(t["gross"]), "fees": m(t["fees"]),
-                                   "fees_unknown": t["fees_unknown"], "refunded": m(t["refunded"]), "net": m(t["net"])}
-                               for c, t in rep["currencies"].items()},
-                "products": rep["products"],
-                "attention": [{"id": a["store_sale_id"], "channel": a["channel"], "status": a["status"]} for a in rep["attention"]]}
-    last = conn.execute("SELECT MAX(synced_at) t FROM sales").fetchone()["t"]
-    return {"real": shape(store.report(conn, "live")), "test": shape(store.report(conn, "sandbox")), "last_synced_at": last}
-
-
-def overview(conn: sqlite3.Connection, cfg: Config, timer: str | None = None) -> dict:
-    """Everything the page shows apart from the product review list.
-
-    Built from the live monitor's snapshot plus jobs, sales and problems.
-    Contains no secret: only the *names* of switches, never a key or token."""
-    snap = monitor.snapshot(conn, cfg)
-    snap["worker"]["next_scheduled_run"] = timer
-    jobs = [{"id": r["id"], "what": monitor.JOB_TEXT.get(r["kind"], r["kind"]), "state": r["state"],
-             "problem": (r["last_error"] or "")[:400], "advice": hint(r["last_error"])}
-            for r in conn.execute("SELECT * FROM jobs WHERE state IN ('failed', 'waiting_owner') ORDER BY id DESC LIMIT 20")]
-    titles = monitor._titles(conn)
-    problems = []
-    for r in conn.execute("SELECT product_id, kind, message, at FROM events ORDER BY id DESC LIMIT 200"):
-        text, level = monitor.describe_event(r["kind"], r["message"], titles.get(r["product_id"]) if r["product_id"] else None)
-        if level == "error" or r["kind"] == "owner_needed":
-            problems.append({"at": r["at"], "text": text[:400], "advice": hint(f"{r['kind']} {r['message']}"), "level": level})
-        if len(problems) >= 25:
-            break
-    return {
-        "monitor": snap,
-        "jobs": jobs,
-        "sales": _sales(conn),
-        "problems": problems,
-        "settings": {  # read-only: the center never changes these
-            "payments": cfg.paypal_env,  # "sandbox" unless the owner set mode = "live" AND go_live = true
-            "require_approval": cfg.require_approval,
-            "store_ready": store.ready(cfg),
-            "marketplaces": [MARKET_NAMES.get(m, m) for m in cfg.marketplaces],
-            "currency": cfg.currency,
-        },
-    }
 
 
 # ------------------------------------------------------------------ actions
@@ -298,68 +134,264 @@ def _run_now(cfg: Config) -> str:
     return "A run has begun in the background (log: logs/center-run.log)."
 
 
-def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = None) -> str:
-    """Publish approved listings to marketplaces with an official API only.
+def _quiet(*args, **kwargs) -> None:
+    pass
 
-    Approval is still required: only listings in state 'approved' are sent.
-    Payhip and Ko-fi are never driven from here (copy-paste helper instead)."""
+
+def _names(keys: list[str]) -> str:
+    words = [NAMES.get(k, k) for k in keys]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _market(body: dict) -> str:
+    mp = str(body.get("marketplace", ""))
+    if mp not in NAMES:
+        raise ActionError(f"Unknown marketplace {mp!r}." if mp else "Which marketplace?")
+    return mp
+
+
+@contextmanager
+def _alone(cfg: Config):
+    """Work that a background run could be doing at this moment too."""
+    try:
+        with pipeline.single_instance(cfg.lock_path):
+            yield
+    except pipeline.AlreadyRunning:
+        raise ActionError(BUSY) from None
+
+
+def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = None) -> str:
+    """Publish approved listings now, instead of on the next run, to the
+    marketplaces with an official API. The others are never driven from here."""
     from .publishing import marketplaces as mk
 
+    if control.state(conn) != "running":
+        raise ActionError("YieldFlow is paused or stopped, so nothing is published. Press Start or Resume first.")
     mk.ensure_listings(conn, cfg)
-    summary, needs = [], []
-    for mp in mk.enabled(cfg):
-        if mp not in API_MARKETS:
-            continue
-        ids = [r["product_id"] for r in conn.execute(
-            "SELECT l.product_id FROM listings l JOIN products p ON p.id = l.product_id"
-            " WHERE l.marketplace = ? AND l.state = 'approved' AND p.stage IN ('awaiting_publish', 'published')"
-            " ORDER BY l.approved_at", (mp,))]
-        if not ids:
-            continue
-        result: dict = {}
-        owner = mk._publish_one(conn, cfg, mp, ids, adapters or {}, lambda *a, **k: None, result)
-        if owner is not None:
-            needs.append(f"{MARKET_NAMES.get(mp, mp)}: {owner}")
-        r = result.get(mp)
-        if isinstance(r, str):
-            summary.append(f"{MARKET_NAMES.get(mp, mp)}: {r}")
-        else:
-            ok = sum(1 for o in r or [] if o["state"] == "published")
-            summary.append(f"{MARKET_NAMES.get(mp, mp)}: {ok} of {len(ids)} uploaded")
-    if not summary:
-        manual = conn.execute("SELECT COUNT(*) n FROM listings WHERE state = 'approved' AND marketplace NOT IN (%s)"
-                              % ",".join("?" * len(API_MARKETS)), API_MARKETS).fetchone()["n"]
+    on = distribution.enabled(conn, cfg)
+    waiting = [(r["product_id"], r["marketplace"]) for r in conn.execute(
+        "SELECT l.product_id, l.marketplace FROM listings l JOIN products p ON p.id = l.product_id WHERE l.state = 'approved'"
+        " AND p.stage IN ('awaiting_publish', 'published') ORDER BY l.approved_at")]
+    todo = [w for w in waiting if w[1] in AUTOMATIC and w[1] in on]
+    if not todo:
+        by_hand = conn.execute("SELECT COUNT(*) n FROM listings WHERE state = 'waiting_owner' AND needs = 'upload'").fetchone()["n"]
         return ("Nothing approved is waiting for an automatic upload."
-                + (f" {manual} approved listing(s) are for sites you upload to by hand: use the copy-paste helper." if manual else ""))
-    pipeline.rebuild_site(conn, cfg)
-    return ". ".join(summary + needs) + "."
+                + (f" {by_hand} approved listing(s) are for marketplaces you upload to by hand: see Your turn." if by_hand else ""))
+    with _alone(cfg):
+        with conn:  # the owner pressed the button, so don't wait for the next planned try
+            conn.executemany("UPDATE listings SET next_attempt_at = NULL WHERE product_id = ? AND marketplace = ? AND state = 'approved'", todo)
+        try:
+            mk.publish_approved(conn, cfg, adapters, log=_quiet, only=AUTOMATIC)
+        except ops.OwnerNeeded:
+            pass  # said per marketplace below
+        pipeline.rebuild_site(conn, cfg)
+    situation, parts = distribution.situation(conn, cfg), []
+    for mp in [m for m in on if any(w[1] == m for w in todo)]:
+        rows = [conn.execute("SELECT * FROM listings WHERE product_id = ? AND marketplace = ?", w).fetchone() for w in todo if w[1] == mp]
+        left = [r for r in rows if r["state"] not in distribution.LIVE]
+        parts.append(f"{NAMES[mp]}: {len(rows) - len(left)} of {len(rows)} uploaded"
+                     + (f" ({distribution.status(conn, cfg, left[0], situation)['text'].rstrip('.')})" if left else ""))
+    return ". ".join(parts) + "."
+
+
+def _ready_uploads(conn: sqlite3.Connection, cfg: Config) -> bool:
+    """Get what the owner uploads by hand ready at once. False if a run is going on: the next one does it."""
+    from .publishing import marketplaces as mk
+
+    try:
+        with pipeline.single_instance(cfg.lock_path):
+            mk.publish_approved(conn, cfg, log=_quiet, only=tuple(distribution.BY_HAND))
+    except pipeline.AlreadyRunning:
+        return False
+    except ops.OwnerNeeded:
+        pass
+    return True
+
+
+def _approved_text(conn: sqlite3.Connection, cfg: Config, done: list[str]) -> str:
+    """What happens next, after the owner said yes."""
+    auto, by_hand = [m for m in done if m in AUTOMATIC], [m for m in done if m not in AUTOMATIC]
+    msg = f"Approved for {_names(done)}."
+    if ready := [m for m in auto if distribution.connected(cfg, m)]:
+        when = "within 30 minutes" if control.state(conn) == "running" else "once you press Start or Resume"
+        msg += f" YieldFlow puts it on {_names(ready)} by itself {when}."
+    if missing := [m for m in auto if m not in ready]:
+        msg += f" {_names(missing)} still has to be connected (Marketplaces tab)."
+    if by_hand:
+        msg += f" Your turn for {_names(by_hand)}: the copy-paste helper is in the Marketplaces tab."
+    return msg
+
+
+def approve(conn: sqlite3.Connection, cfg: Config, body: dict) -> str:
+    """Yes to a product, for the ticked marketplaces ("decide"), for one, or for all."""
+    from .publishing import marketplaces as mk
+
+    pid, by = _need_id(body), "owner (Control Center)"
+    if body["action"] == "decide":
+        chosen = body.get("marketplaces")
+        if not isinstance(chosen, list) or not all(isinstance(m, str) and m in NAMES for m in chosen):
+            raise ActionError("Tick at least one marketplace.")
+        done = mk.decide(conn, cfg, pid, chosen, by)
+    else:
+        done = mk.approve(conn, cfg, pid, _market(body) if body.get("marketplace") else None, by)
+    if not done:
+        return "Nothing changed (already published, or not waiting for a decision)."
+    _ready_uploads(conn, cfg)
+    return _approved_text(conn, cfg, done)
+
+
+def switch(conn: sqlite3.Connection, cfg: Config, mp: str, on: bool) -> str:
+    from .publishing import marketplaces as mk
+
+    msg = distribution.set_enabled(conn, cfg, mp, on)
+    if on:
+        mk.ensure_listings(conn, cfg)
+        if n := len(mk.approved_elsewhere(conn, mp)):
+            msg += f" {n} product(s) you already approved for another marketplace can go there too: press the button below."
+    return msg
+
+
+def suggestion(conn: sqlite3.Connection, cfg: Config, body: dict) -> str:
+    try:
+        sid = int(body.get("suggestion_id"))
+    except (TypeError, ValueError):
+        raise ActionError("Which suggestion?") from None
+    if body.get("accept") is not True:
+        return improve.dismiss(conn, sid)
+    with _alone(cfg):  # it may make files or change prices
+        return improve.accept(conn, cfg, sid)
+
+
+def sell_on(conn: sqlite3.Connection, cfg: Config, auto: bool) -> str:
+    from .publishing import marketplaces as mk
+
+    sell.turn_on(conn, auto)
+    mk.ensure_listings(conn, cfg)
+    control.systemctl("enable", "--now", "yieldflow.timer")
+    _run_now(cfg)
+    st = sell.status(conn, cfg)
+    msg = "Sell mode is on and a run has begun."
+    if st["needs_token"]:
+        return msg + " Nothing can go on sale by itself yet: connect Gumroad in the Sell window."
+    if auto:
+        msg += " Finished products that pass every check go on Gumroad without asking you."
+        if st["held"]:
+            msg += f" {len(st['held'])} product(s) still need you to read them first (Review & approve)."
+    elif st["pending"]:
+        msg += f" {st['pending']} product(s) go on sale once you approve them (Review & approve)."
+    return msg
+
+
+def connect_gumroad(conn: sqlite3.Connection, cfg: Config, token: str, adapters: dict | None = None) -> str:
+    """Check the owner's own Gumroad access token with Gumroad, then save it."""
+    from .publishing import gumroad
+    from .publishing import marketplaces as mk
+
+    if not sell.TOKEN_RE.fullmatch(token):
+        raise ActionError("That doesn't look like a Gumroad access token. Copy the whole token and paste it again.")
+    make = (adapters or {}).get("gumroad_client", gumroad.GumroadClient)
+    try:
+        make(token).user()
+    except gumroad.GumroadError as exc:
+        raise ActionError(f"Not saved. {exc}") from None
+    sell.save_gumroad_token(cfg, token)
+    mk.ensure_listings(conn, cfg)
+    sell.requeue_waiting(conn)
+    with conn:  # whatever waited for the sign-in goes out on the next run
+        conn.execute("UPDATE listings SET state = 'approved', last_error = NULL, needs = NULL, attempts = 0, waits = 0, next_attempt_at = NULL"
+                     " WHERE marketplace = 'gumroad' AND state = 'waiting_owner' AND approved_at IS NOT NULL"
+                     " AND (needs = 'sign_in' OR last_error LIKE '%refused the access token%')")
+        log_event(conn, None, "gumroad_connected", "")
+    if not distribution.is_enabled(conn, cfg, "gumroad"):
+        return "Gumroad is connected, but you switched it off. Switch it on in the Marketplaces tab to publish there."
+    return "Gumroad is connected. Approved products now go on sale there by themselves."
+
+
+AUTHOR_RE = re.compile(r"(?=.*[^\W\d_])[0-9A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff .'\u2019&-]{2,60}")
+
+
+def set_author(conn: sqlite3.Connection, cfg: Config, name: str) -> str:
+    """The name printed on the covers of the books ([kdp] author in config.toml)."""
+    name = " ".join(name.split())
+    if not AUTHOR_RE.fullmatch(name):
+        raise ActionError("Use 2 to 60 letters, numbers, spaces and . ' & - only. Amazon refuses other signs in a name.")
+    set_value(cfg.home / "config.toml", "kdp", "author", name)
+    cfg.kdp_author = name
+    with conn:
+        log_event(conn, None, "author_set", name)
+    text = f"Saved. Your books now say {name} on the cover."
+    if not _ready_uploads(conn, cfg):
+        text += " YieldFlow is busy, so books that are waiting for you are made again within the hour."
+    if conn.execute("SELECT 1 FROM listings WHERE marketplace = 'kdp' AND state IN ('submitted', 'published', 'verified')").fetchone():
+        text += " A book that is already on Amazon keeps the name it has."
+    return text
+
+
+def pin_action(conn: sqlite3.Connection, a: str, body: dict) -> str:
+    from .marketing import promotions
+
+    if a == "pin_later":
+        with conn:
+            sell.put(conn, "pin_snoozed", _today())
+        return "OK, no more reminders today. 'Today's pin' at the top opens it again."
+    try:
+        pin = int(body.get("pin_id"))
+    except (TypeError, ValueError):
+        raise ActionError("Which pin?") from None
+    if a == "pin_skip":
+        promotions.record(conn, pin, skip=True)
+        return "Skipped. That picture won't be offered again."
+    url = str(body.get("url", "")).strip()
+    if url:
+        promotions.record(conn, pin, url)
+        return "Recorded. The next pin comes tomorrow."
+    promotions.report(conn, pin)
+    return "Noted. The next pin comes tomorrow. (Without its address it isn't counted as a published post.)"
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def todays_pin(conn: sqlite3.Connection, cfg: Config, fetch=None) -> dict:
+    from .marketing import pins
+    from .publishing.marketplaces import fetch_page
+
+    return pins.today(conn, cfg, fetch or (lambda url: fetch_page(url, timeout=6)), sell.get(conn, "pin_snoozed"))
 
 
 def record_link(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str, url: str) -> str:
     """The owner uploaded a product by hand and pastes its link."""
     from .publishing import marketplaces as mk
 
-    url = url.strip()
-    if mp == "payhip":
-        pipeline.mark_published(conn, cfg, pid, url)
-        from . import deploy
+    if mp == "store":
+        raise ActionError("Your own store fills itself. There is no link to record.")
+    if mp != "payhip":
+        mk.record_manual(conn, cfg, pid, mp, url.strip())
+        return f"Recorded: it's on sale on {NAMES[mp]}."
+    pipeline.mark_published(conn, cfg, pid, url.strip())
+    from . import deploy
 
-        try:
-            deployed = deploy.deploy(cfg)
-        except Exception as exc:  # the link is recorded either way
-            deployed = f"website not updated ({explain(exc)})"
-        return f"Recorded: it's live on Payhip. Website: {deployed}"
-    record = getattr(mk, "record_manual", None)  # Ko-fi / Gumroad by hand (publishing/manual_listing.py)
-    if record is None:
-        raise ActionError(f"Recording a link for {MARKET_NAMES.get(mp, mp)} isn't available in this version.")
-    record(conn, cfg, pid, mp, url)
-    return f"Recorded: it's live on {MARKET_NAMES.get(mp, mp)}."
+    try:
+        deployed = deploy.deploy(cfg)
+    except Exception as exc:  # the link is recorded either way
+        deployed = f"website not updated ({explain(exc)})"
+    return f"Recorded: it's live on Payhip. Website: {deployed}"
 
 
-def open_folder(cfg: Config, pid: str) -> str:
+def open_folder(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str = "") -> str:
+    from .publishing import books
+
     folder = cfg.queue_dir / pid
     if not folder.is_dir():
         raise ActionError("That product's listing folder doesn't exist yet (it appears after the quality check).")
+    waiting = conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state NOT IN ('published', 'verified')", (pid, mp))
+    if mp in books.FOLDERS and waiting.fetchone() and not books.package_current(conn, cfg, pid, mp):
+        _ready_uploads(conn, cfg)               # the title, wording or author changed: never let the owner upload the old files
+        if not books.package_current(conn, cfg, pid, mp):
+            raise ActionError("YieldFlow is making these files again, because something about the book changed. Try again in a few minutes.")
+    if (inside := folder / books.FOLDERS.get(mp, "upload-these-files")).is_dir():
+        folder = inside
     opener = shutil.which("xdg-open")
     if not opener:
         return f"Folder: {folder}"
@@ -387,43 +419,67 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         control.stop(conn, "stopped from the Control Center")
         ended = control.systemctl("stop", "yieldflow.service")
         return ("Stopped" + (" and the running pass was ended" if ended else "") +
-                ". Work in progress was saved. Your shops keep selling. Press Start to carry on.")
+                ". Nothing more is sent to any marketplace. Work in progress was saved, and products on sale stay on sale. Press Start to carry on.")
     if a == "run_now":
         if control.state(conn) != "running":
             raise ActionError("YieldFlow is paused or stopped. Press Start or Resume first.")
         return _run_now(cfg)
-    if a in ("approve", "reject"):
-        pid = _need_id(body)
-        mp = body.get("marketplace") or None
-        if mp is not None and mp not in mk.ADAPTERS:
-            raise ActionError(f"Unknown marketplace {mp!r}.")
-        done = (mk.approve(conn, cfg, pid, mp, by="owner (Control Center)") if a == "approve" else mk.reject(conn, cfg, pid, mp))
-        if not done:
-            return "Nothing changed (already published, or not waiting for a decision)."
-        names = ", ".join(MARKET_NAMES.get(m, m) for m in done)
-        if a == "reject":
-            return f"Rejected for {names}. It won't be published there."
-        auto = [m for m in done if m in API_MARKETS]
-        manual = [m for m in done if m not in API_MARKETS]
-        msg = f"Approved for {names}."
-        if auto:
-            msg += " Press 'Publish approved now', or it uploads on the next run."
-        if manual:
-            msg += " For " + ", ".join(MARKET_NAMES.get(m, m) for m in manual) + " use the copy-paste helper in the Publish tab."
-        return msg
+    if a == "sell_on":
+        return sell_on(conn, cfg, body.get("auto_approve") is True)
+    if a == "sell_off":
+        sell.turn_off(conn)
+        return ("Sell mode is off, so nothing is approved for you any more. Products already on sale stay on sale. "
+                "To stop everything, press Emergency stop.")
+    if a == "connect_gumroad":
+        return connect_gumroad(conn, cfg, str(body.get("token", "")).strip(), adapters)
+    if a == "author":
+        return set_author(conn, cfg, str(body.get("name", "")))
+    if a in ("pin_done", "pin_skip", "pin_later"):
+        return pin_action(conn, a, body)
+    if a in ("approve", "decide"):
+        return approve(conn, cfg, body)
+    if a == "reject":
+        done = mk.reject(conn, cfg, _need_id(body), _market(body) if body.get("marketplace") else None)
+        return f"Rejected for {_names(done)}. It won't be published there." if done else "Nothing changed (already on sale, or already rejected)."
     if a == "publish_now":
         return publish_now(conn, cfg, adapters)
-    if a == "sync_sales":
-        if not store.ready(cfg):
-            raise ActionError(hint("not set up") or "Your own store isn't set up yet.")
-        n = store.sync_sales(conn, store.StoreClient.from_config(cfg))
-        return f"Sales updated: {n} transaction(s) fetched from your store."
+    if a == "switch":
+        return switch(conn, cfg, _market(body), body.get("on") is True)
+    if a == "add_there":
+        mp = _market(body)
+        done = mk.approve_everywhere_approved(conn, cfg, mp, "owner (Control Center)")
+        _ready_uploads(conn, cfg)
+        return f"{len(done)} product(s) added to {NAMES[mp]}." if done else "Nothing to add there."
     if a == "record_link":
-        pid = _need_id(body)
-        mp = str(body.get("marketplace", ""))
-        if mp not in MARKET_NAMES:
-            raise ActionError("Which marketplace is the link for?")
-        return record_link(conn, cfg, pid, mp, str(body.get("url", "")))
+        return record_link(conn, cfg, _need_id(body), _market(body), str(body.get("url", "")))
+    if a == "submitted":
+        return mk.mark_submitted(conn, cfg, _need_id(body), _market(body))
+    if a == "refused":
+        return mk.mark_refused(conn, _need_id(body), _market(body))
+    if a == "changed":
+        pid, mp = _need_id(body), _market(body)
+        return f"Noted: {NAMES[mp]} is up to date." if mk.confirm_change(conn, cfg, pid, mp) else "It was already up to date."
+    if a == "confirm_rule":
+        pid = _need_id(body) if body.get("id") else ""
+        return eligibility.confirm(conn, _market(body), str(body.get("key", "")), body.get("yes") is True, pid, body.get("skip") is True)
+    if a == "suggestion":
+        return suggestion(conn, cfg, body)
+    if a == "add_cost":
+        (amount,), currency = _prices([body.get("amount", "")]), str(body.get("currency") or cfg.currency).strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ActionError("The currency is a three-letter code, like USD.")
+        finance.add_cost(conn, amount, currency, str(body.get("note", "")))
+        return f"Saved: {amount:.2f} {currency}. It comes off your estimated profit."
+    if a == "nothing_sold":
+        return sales_import.nothing_sold(conn, str(body.get("month") or ""))
+    if a == "sync_sales":
+        came, wrong = finance.fetch(conn, cfg, (adapters or {}).get("gumroad_client"))
+        if not came and not wrong:
+            raise ActionError("Nothing to fetch yet: Gumroad isn't connected (Marketplaces tab) and your own store isn't set up "
+                              "(SETUP_CHECKLIST.md). You can still import a report below.")
+        if wrong and not came:
+            raise ActionError(f"Couldn't fetch sales. {'. '.join(wrong)}")
+        return ". ".join(came + wrong) + "."
     if a == "comps":
         pid = _need_id(body)
         prices = _prices(body.get("prices", ""))
@@ -431,6 +487,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         if url and not url.startswith("https://"):
             raise ActionError("The page link must start with https://")
         d = pipeline.add_competitor_prices(conn, cfg, pid, prices, "owner-observed", url)
+        pipeline.refresh_listing(conn, cfg, pid)
         msg = f"Saved {len(prices)} competitor price(s). New price: {d.price:.2f} {cfg.currency} ({d.source})."
         if len(prices) < 3:
             msg += " Tip: 3 or more prices give a fairer price."
@@ -439,6 +496,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         pid = _need_id(body)
         price = _prices([body.get("price", "")])[0]
         d = pipeline.reprice(conn, cfg, pid, price, "owner override")
+        pipeline.refresh_listing(conn, cfg, pid)
         return f"Price set to {d.price:.2f} {cfg.currency} ({d.source})."
     if a == "retry_job":
         try:
@@ -456,7 +514,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
                 log_event(conn, pid, "retry_requested", "from the Control Center")
         return "Queued for another try on the next run." if n else "Only failed products can be retried."
     if a == "open_folder":
-        return open_folder(cfg, _need_id(body))
+        return open_folder(conn, cfg, _need_id(body), str(body.get("marketplace", "")))
     raise ActionError("Unknown action.")
 
 
@@ -467,7 +525,7 @@ def _resolve_file(cfg: Config, pid: str, rel: str) -> Path | None:
     if not ID_RE.match(pid):
         return None
     base_name, _, rest = rel.partition("/")
-    base = {"queue": cfg.queue_dir, "work": cfg.work_dir}.get(base_name)
+    base = {"queue": cfg.queue_dir, "work": cfg.work_dir, "promo": cfg.home / "promotions"}.get(base_name)
     if base is None or not rest:
         return None
     root = (base / pid).resolve()
@@ -553,9 +611,13 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
                     if time.monotonic() - state["timer_at"] > 30:
                         state["timer"], state["timer_at"] = monitor.next_timer_run(), time.monotonic()
                     return self._json(200, overview(conn, cfg, state["timer"]))
-                if path == "/api/products":
-                    with action_lock:
-                        return self._json(200, review(conn, cfg))
+                if path in ("/api/products", "/api/marketplaces"):
+                    with action_lock:  # both may write listings that are new or changed
+                        return self._json(200, (review if path == "/api/products" else marketplaces)(conn, cfg))
+                if path == "/api/sales":
+                    return self._json(200, sales(conn, cfg))
+                if path == "/api/pin":
+                    return self._json(200, todays_pin(conn, cfg, (adapters or {}).get("fetch")))
                 return self._send(404, b"not found", "text/plain")
             except sqlite3.Error as exc:
                 return self._json(503, {"error": explain(exc)})
@@ -568,22 +630,29 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
             origin = self.headers.get("Origin")
             if origin is not None and origin not in allowed_origins:
                 return self._send(403, b"forbidden", "text/plain")
-            if self.path != "/api/action" or not self._token_ok(self.headers.get(TOKEN_HEADER)):
+            report = self.path == "/api/import"  # a sales report the owner picked; everything else is an action
+            if not (report or self.path == "/api/action") or not self._token_ok(self.headers.get(TOKEN_HEADER)):
                 return self._send(403, b"forbidden", "text/plain")
-            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
-                return self._send(415, b"json only", "text/plain")
+            want = "application/octet-stream" if report else "application/json"
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != want:
+                return self._send(415, want.encode() + b" only", "text/plain")
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = -1
-            if length < 0 or length > MAX_BODY:
+            if length < 0 or length > (sales_import.MAX_BYTES if report else MAX_BODY):
                 return self._send(413, b"too large", "text/plain")
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError
-            except ValueError:
-                return self._json(400, {"ok": False, "message": "Bad request."})
+            raw = self.rfile.read(length)
+            if report:
+                body = {"action": "import"}
+                name, month = urllib.parse.unquote(self.headers.get("X-File-Name", "")), self.headers.get("X-Month") or None
+            else:
+                try:
+                    body = json.loads(raw or b"{}")
+                    if not isinstance(body, dict):
+                        raise ValueError
+                except ValueError:
+                    return self._json(400, {"ok": False, "message": "Bad request."})
             state["last"] = time.monotonic()
             with action_lock:  # one action at a time
                 try:
@@ -591,7 +660,7 @@ def make_server(cfg: Config, port: int = PORT, idle_s: float = 900, adapters: di
                 except sqlite3.Error as exc:
                     return self._json(503, {"ok": False, "message": explain(exc)})
                 try:
-                    msg = act(conn, cfg, body, adapters)
+                    msg = sales_import.import_report(conn, cfg, name, raw, month)["message"] if report else act(conn, cfg, body, adapters)
                     return self._json(200, {"ok": True, "message": msg})
                 except ActionError as exc:
                     return self._json(400, {"ok": False, "message": str(exc)})

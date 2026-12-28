@@ -157,9 +157,9 @@ def test_autonomous_pass_produces_and_waits_for_approval(cfg, conn):
     kinds = [r["job"] for r in out["ran"]]
     assert "periodic:produce" in kinds and "periodic:dashboards" in kinds
     assert conn.execute("SELECT stage FROM products").fetchone()["stage"] == "awaiting_publish"
-    # one listing per marketplace; the own store isn't configured, so Payhip only
+    # one listing per marketplace that is switched on; the own store isn't configured
     rows = conn.execute("SELECT marketplace, state FROM listings").fetchall()
-    assert [(r["marketplace"], r["state"]) for r in rows] == [("payhip", "pending_approval")]
+    assert {(r["marketplace"], r["state"]) for r in rows} == {("kdp", "pending_approval"), ("payhip", "pending_approval")}
     assert (cfg.home / "operations.html").exists()
     # nothing was published without approval
     assert conn.execute("SELECT COUNT(*) n FROM events WHERE kind LIKE 'payhip_helper:%'").fetchone()["n"] == 0

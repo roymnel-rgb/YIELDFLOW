@@ -1,0 +1,230 @@
+# Similar products really seen for sale, and when.
+#
+# How they were found: Gumroad's own catalogue search, read through Gumroad's
+# official connector (gumroad.com/mcp) during development. The running app
+# searches no marketplace, because none offers sellers a free search API
+# (docs/RESEARCH.md). Only results about the topic are listed; `shown` is how
+# many results the search returned in all.
+#
+# What this proves: what other sellers ask. It is not proof that anyone pays,
+# because the search shows no sales and no ratings. YieldFlow treats it that
+# way (evaluate.py) and stops using a search after a year (market.py).
+#
+# To add what you see yourself:  yieldflow observe "<topic>" <marketplace> "<title>" <price>
+#
+# products = [title, asking price (0 = free), currency, link]
+
+[[search]]
+topic = "home maintenance"
+query = "home maintenance planner"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 25
+products = [
+  ["The Well-Led Home Binder", 37.00, "USD", "https://chasitykwill.gumroad.com/l/xiktm"],
+  ["The Money Pit Prevention Kit", 37.00, "USD", "https://moneypitproof.gumroad.com/l/mgxfxr"],
+  ["Complete Home & Family Collection (Notion)", 39.00, "USD", "https://kindral.gumroad.com/l/home-family-collection"],
+  ["Home Management Planner (Notion)", 15.00, "USD", "https://kindral.gumroad.com/l/home-management-planner"],
+  ["Home Admin OS PRO 2026", 29.00, "USD", "https://rosidssoy.gumroad.com/l/homeadmin-pro"],
+  ["Home Operating Calendar", 0, "USD", "https://chasitykwill.gumroad.com/l/fnqqio"],
+]
+
+[[search]]
+topic = "cleaning"
+query = "home maintenance planner; decluttering checklist printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 33
+products = [
+  ["Home Cleaning Planner for Adults (Printable PDF)", 6.99, "USD", "https://bilaluna.gumroad.com/l/CleaningPlannerPink"],
+  ["The ADHD Cleaning Planner", 14.00, "USD", "https://alphamessage.gumroad.com/l/adhdcleaning"],
+  ["FREE Whole-Home Deep Clean Checklist", 0, "USD", "https://athera.gumroad.com/l/mnhio"],
+  ["Home Reset Template", 0, "USD", "https://chasitykwill.gumroad.com/l/huhwyk"],
+]
+
+[[search]]
+topic = "declutter"
+query = "decluttering checklist printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 8
+products = [
+  ["Simple Spaces Decluttering Guide", 8.00, "USD", "https://feathered8172.gumroad.com/l/hojefj"],
+  ["The Ultimate Declutter Planner", 9.00, "USD", "https://laughdreamexplore.gumroad.com/l/gWSEZ"],
+  ["My House Is Stressing Me Out: Home Organization & Decluttering Journal", 3.00, "USD", "https://thesassyscripts.gumroad.com/l/peeqa"],
+  ["Declutter Your Home Checklist Binder", 12.00, "USD", "https://simplelifeofalady.gumroad.com/l/declutter-your-home-checklist-binder"],
+  ["The Calm Home Way: Declutter, Organize and Keep a Beautiful Home", 39.99, "USD", "https://unclekenji.gumroad.com/l/dzzwu"],
+]
+
+[[search]]
+topic = "wedding"
+query = "wedding planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 25
+products = [
+  ["485 page Wedding Planner Template Bundle Complete", 22.00, "USD", "https://conceptostore.gumroad.com/l/Wedding_planner"],
+  ["Wedding Planner Canva Templates TWC", 17.50, "USD", "https://toekziedigital.gumroad.com/l/wedding-planner-twc"],
+  ["Wedding Planner 5-in-1 Bundle", 10.00, "USD", "https://weddingspire.gumroad.com/l/bandp-bundle"],
+  ["Digital Wedding Planner, Printable Wedding Planner Book", 12.00, "USD", "https://wbjecka.gumroad.com/l/bundle"],
+  ["Wedding Planner Printable PDF", 9.99, "USD", "https://shopmommoneymap.gumroad.com/l/wedding-planner-printable-pdf"],
+  ["Wedding Planner Book ONLY", 6.00, "USD", "https://weddingspire.gumroad.com/l/iumedn"],
+  ["Bride's Wedding Venue Workbook", 9.00, "USD", "https://toekziedigital.gumroad.com/l/dThWj"],
+  ["Wedding Planner Pro Beige", 8.00, "USD", "https://bridaldreamstudios.gumroad.com/l/weddingplannerbeige"],
+  ["Threefold Cord Bride Bundle", 3.98, "USD", "https://packageyp.gumroad.com/l/izebwq"],
+  ["15 Wedding Day Packing Lists", 1.00, "CAD", "https://fernandfire.gumroad.com/l/15WeddingDayPackingLists"],
+  ["Free Wedding Planner Canva Template", 0, "USD", "https://bridaldreamstudios.gumroad.com/l/weddingplannerfree"],
+]
+
+[[search]]
+topic = "moving house"
+query = "moving checklist planner"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 25
+products = [
+  ["Moving to Bermuda Relocation Toolkit", 49.00, "USD", "https://bermudaguides.gumroad.com/l/bermuda-relocation-toolkit"],
+  ["Ultimate Move Abroad Budget & Planner", 20.00, "USD", "https://daylightfulness.gumroad.com/l/moveabroadbugetguide"],
+  ["Home renovation/Moving planner", 46.00, "USD", "https://kerrylabs.gumroad.com/l/bjkba"],
+  ["Step by Step Guide to Moving Out", 10.99, "USD", "https://elevatewithkami.gumroad.com/l/zyiqb"],
+]
+
+[[search]]
+topic = "meal"
+query = "meal planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 25
+products = [
+  ["How to Make Cooking Easy: Guide to Meal Planning & Budget Cooking", 6.99, "USD", "https://gghhanirahman.gumroad.com/l/gbocdo"],
+  ["Wellness Habit System: Workout, Meal Prep & Sleep Planner", 9.00, "USD", "https://lilumagic66.gumroad.com/l/WellnessHabit"],
+]
+
+[[search]]
+topic = "camping"
+query = "camping trip planner checklist"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 7
+products = [
+  ["Camping Planner for Glamping", 7.00, "USD", "https://jsreed.gumroad.com/l/campingplanner"],
+  ["National Park Planner", 5.00, "USD", "https://nationalparkobsessed.gumroad.com/l/NationalParkPlanner"],
+  ["RV Camping Checklist", 1.98, "USD", "https://themommyhoodclub.gumroad.com/l/rv-checklist"],
+  ["Tent Camping Checklist", 1.98, "USD", "https://themommyhoodclub.gumroad.com/l/tent-checklist"],
+  ["Camping Checklist Spreadsheet", 0, "USD", "https://earlybirdstrategy.gumroad.com/l/TKZjq"],
+  ["The Ultimate Boondocking Guide and Planner", 19.00, "USD", "https://thewaywardhome.gumroad.com/l/UltimateBoondockingPlanner"],
+]
+
+[[search]]
+topic = "time management"
+query = "time management planner printable; study planner printable; travel planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 36
+products = [
+  ["The Life Operating System: A Working Manual + AI Prompt Pack", 35.00, "USD", "https://ideastothrive.gumroad.com/l/lifeos-workbook"],
+  ["From Busy to Balanced", 39.00, "USD", "https://aimlief.gumroad.com/l/beyondbusy"],
+  ["The 3C Framework: How to Organize your work and studies", 14.99, "EUR", "https://enricovincente.gumroad.com/l/the3Cframework"],
+  ["All-in-One Digital Planner 2026, Undated Digital Planner", 5.99, "USD", "https://houseofbecomingher.gumroad.com/l/Planner"],
+  ["The Ultimate Life Planner 2027: Printable Planner + Spreadsheet Dashboard", 99.99, "USD", "https://livewithsophia.gumroad.com/l/libraryhaven"],
+]
+
+[[search]]
+topic = "garden"
+query = "garden planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 12
+products = [
+  ["The Homestead Year: Silas Mercer's Frontier Planner (Printable, 134 pages)", 22.00, "USD", "https://silasmercer.gumroad.com/l/homestead-year"],
+  ["The No-Regret Front Yard Planner", 37.00, "USD", "https://wholeguides.gumroad.com/l/no-regret-planner"],
+  ["Healing Hand Garden Planner - Vol.1", 15.00, "USD", "https://jazzygreensdesign.gumroad.com/l/ppnot"],
+  ["The Vegetable Gardening kit", 27.00, "USD", "https://theveggiegardener.gumroad.com/l/hsdpci"],
+  ["The First-Year Homestead Build Order: A Monthly Planner", 14.99, "USD", "https://homesteadsprout.gumroad.com/l/first-year-homestead-build-order"],
+]
+
+[[search]]
+topic = "study"
+query = "study planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 12
+products = [
+  ["Test-Smart: A Strategic Guide to Acing High Stakes Exams", 47.00, "USD", "https://mrwiseguy.gumroad.com/l/dmyzw"],
+  ["The Student-Athlete's SAT Playbook", 20.99, "USD", "https://chicagotennisfamily.gumroad.com/l/sat-playbook"],
+  ["Occupational Therapy Fieldwork & Career Success Journal, 142-Page Student Planner", 25.47, "USD", "https://acupofrehab.gumroad.com/l/ilzxb"],
+]
+
+[[search]]
+topic = "travel"
+query = "travel planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 12
+products = [
+  ["Salem 2026 Halloween & Fall Guide: Attractions, Tours, Parking & Trip Planner", 7.00, "USD", "https://marco9873952300.gumroad.com/l/rrhktw"],
+  ["First-Time Japan Planner - Printable & Digital", 25.00, "AUD", "https://japlanease.gumroad.com/l/FirstTimeJapan"],
+  ["The Jetsetter's Bible: Unlock Upgrades, Plan Perfectly, Pack Like a Pro", 19.99, "USD", "https://popularaitools.gumroad.com/l/travel-planner-upgrade"],
+  ["The Senior Cruise Companion Collection", 27.00, "USD", "https://margaretcruising.gumroad.com/l/ooqgba"],
+]
+
+[[search]]
+topic = "job interview"
+query = "job interview preparation checklist"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 8
+products = [
+  ["Interview Prep for the Ambitious", 8.00, "GBP", "https://virtue8.gumroad.com/l/xwqfx"],
+  ["The Technical Interview Success Kit", 16.79, "USD", "https://auprodigy.gumroad.com/l/technical-interview-kit"],
+  ["Google FDE: 7-Day Interview Sprint (2027 Edition)", 69.30, "USD", "https://tobiweissmann.gumroad.com/l/syyxl"],
+]
+
+[[search]]
+topic = "pet"
+query = "new puppy checklist planner"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 4
+products = [
+  ["The New Puppy Command Center", 7.99, "USD", "https://biscuitthegolden.gumroad.com/l/NewPuppyCommandCenter"],
+  ["Preparing for a New Puppy: Pet Care Planner (Notion Template)", 10.00, "USD", "https://nuriagabas.gumroad.com/l/pet-care-planner"],
+  ["Free Pet Care Starter Kit, 7 Fillable A4 Checklists for Cats & Dogs", 0, "EUR", "https://mypetofficial.gumroad.com/l/kensjr"],
+]
+
+[[search]]
+topic = "homeschool"
+query = "homeschool planner printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 8
+products = [
+  ["My Child's Homeschool & Home Learning Binder", 9.00, "USD", "https://autismtools.gumroad.com/l/Autism-Homeschooling-Binder"],
+  ["The NY Homeschool Compliance System", 27.00, "USD", "https://homeschoolinginny.gumroad.com/l/zzjrep"],
+  ["All About Feelings: Printable eBook Guide for Homeschool Moms", 10.00, "USD", "https://adhdmomschoolhouse.gumroad.com/l/autismprintables"],
+]
+
+[[search]]
+topic = "party"
+query = "party event planning checklist printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 7
+products = [
+  ["The Reluctant Planner: The Holiday Party Edition", 24.99, "USD", "https://shelleyoto.gumroad.com/l/khicir"],
+  ["Ultimate Christmas Mega Bundle 2026: Holiday Planner, Games, Gift Tags & Canva Templates", 19.99, "USD", "https://festivecraftco.gumroad.com/l/FestivecraftCo"],
+  ["ADHD-Friendly, Teacher, Wedding, Travel and Event Planners (23 A4 Printable Pages)", 4.00, "USD", "https://mrzakaryazaki.gumroad.com/l/ADHD"],
+  ["Ultimate Party Planner Template - Digital Printable", 0, "USD", "https://berryblossom.gumroad.com/l/UltimatePartyPlannerTemplate"],
+]
+
+[[search]]
+topic = "goal setting"
+query = "goal setting worksheet printable"
+marketplace = "gumroad"
+seen = "2026-12-28"
+shown = 8
+products = [
+  ["Goal Setting Bundle", 25.00, "USD", "https://myproductivityplann.gumroad.com/l/goalsettingbundle"],
+  ["Year Planner & End of Year Reflection Bundle (Printable PDF)", 9.99, "USD", "https://productivefish.gumroad.com/l/printable-year-planner-end-of-year-reflection"],
+  ["Student Success Pack 2025: SMART Goals + Reflection + Tracker", 39.00, "AUD", "https://sucohub.gumroad.com/l/abnqq"],
+]
