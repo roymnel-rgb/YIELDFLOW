@@ -28,9 +28,18 @@ def _do(action: str, **body) -> None:
         sys.exit(control_center.explain(exc))
 
 
+ALIASES = {"amazon": "kdp", "google": "google_books", "google-books": "google_books", "ko-fi": "kofi"}
+
+
+def _market(text: str) -> str:
+    """The marketplace the owner means: "Amazon" is kdp."""
+    name = text.strip().lower()
+    return ALIASES.get(name, name)
+
+
 def _markets(text: str | None) -> list[str] | None:
-    """"kdp,gumroad" as a list; None for all that are switched on."""
-    return [m.strip() for m in text.split(",") if m.strip()] if text and text != "all" else None
+    """"amazon,gumroad" as a list of marketplaces; None for all that are switched on."""
+    return [_market(m) for m in text.split(",") if m.strip()] if text and text != "all" else None
 
 
 def cmd_init(args):
@@ -242,7 +251,7 @@ def cmd_eligibility(args):
 
     if args.confirm:
         mp, key = args.confirm
-        _do("confirm_rule", marketplace=mp, key=key, id=args.product, yes=not args.undo)
+        _do("confirm_rule", marketplace=_market(mp), key=key, id=args.product, yes=not args.undo)
         return
     cfg, conn = _ctx()
     mark = {"done": "✓", "open": "○", "unknown": "?"}
@@ -406,8 +415,8 @@ def cmd_comps(args):
     print(f"Recorded {len(args.prices)} competitor prices. Price for {args.id}: {d.price:.2f} ({d.source})")
     row = conn.execute("SELECT stage FROM products WHERE id = ?", (args.id,)).fetchone()
     if row["stage"] == "published":
-        print("This product is already live: change the price on Payhip yourself if you want to, then run")
-        print(f"  yieldflow reprice {args.id} <new price>")
+        print("It is already on sale. Gumroad and your own store get the new price by themselves on the next run;"
+              " `yieldflow status` names the marketplaces where you change it yourself.")
     else:
         print("The listing folder is refreshed with the new price on the next run (or run: yieldflow run).")
 
@@ -673,7 +682,7 @@ def main(argv=None):
     sub.add_parser("publish", help="publish approved listings now, where a marketplace lets software do it").set_defaults(func=cmd_publish)
     s = sub.add_parser("marketplaces", help="switch marketplaces on or off, and see what each one allows")
     s.add_argument("action", nargs="?", choices=["on", "off", "add"], help="add: also list there everything you approved elsewhere")
-    s.add_argument("name", nargs="?", metavar="marketplace")
+    s.add_argument("name", nargs="?", metavar="marketplace", type=_market)
     s.add_argument("--matrix", action="store_true", help="print the capability matrix, with a source for every rule")
     s.set_defaults(func=cmd_marketplaces)
     s = sub.add_parser("eligibility", help="how close Payhip, Gumroad and the bookshops are to showing your products to their shoppers")
@@ -691,7 +700,7 @@ def main(argv=None):
     s.set_defaults(func=cmd_improve)
     s = sub.add_parser("observe", help="note a similar product you saw for sale: observe TOPIC MARKETPLACE TITLE PRICE")
     s.add_argument("topic")
-    s.add_argument("marketplace")
+    s.add_argument("marketplace", type=_market)
     s.add_argument("title")
     s.add_argument("price", type=float)
     s.add_argument("--ratings", type=int, help="how many buyers rated it (proof that people pay)")
@@ -726,16 +735,16 @@ def main(argv=None):
     s.set_defaults(func=cmd_retry)
     s = sub.add_parser("listed", help="record a product you uploaded by hand once it's on sale: listed ID MARKETPLACE LINK")
     s.add_argument("id")
-    s.add_argument("marketplace", choices=["kdp", "google_books", "payhip", "kofi", "gumroad"])
+    s.add_argument("marketplace", type=_market, choices=["kdp", "google_books", "payhip", "kofi", "gumroad"])
     s.add_argument("url")
     s.set_defaults(func=cmd_listed)
     s = sub.add_parser("submitted", help="you sent a book to Amazon or Google and it is being checked: submitted ID kdp|google_books")
     s.add_argument("id")
-    s.add_argument("marketplace", choices=["kdp", "google_books"])
+    s.add_argument("marketplace", type=_market, choices=["kdp", "google_books"])
     s.set_defaults(func=cmd_submitted)
     s = sub.add_parser("changed", help="you copied a new price or text to a listing yourself: changed ID MARKETPLACE")
     s.add_argument("id")
-    s.add_argument("marketplace")
+    s.add_argument("marketplace", type=_market)
     s.set_defaults(func=cmd_changed)
     sub.add_parser("gumroad", help="check the Gumroad connection and fetch Gumroad sales").set_defaults(func=cmd_gumroad)
     s = sub.add_parser("mark-published", help="record the Payhip link after publishing")
