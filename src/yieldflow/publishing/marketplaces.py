@@ -673,6 +673,8 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print,
 
     Run by one process at a time (``pipeline.single_instance``), because a
     listing found half-way ("publishing") is taken to be a power cut's leftover."""
+    from . import books
+
     ensure_listings(conn, cfg)
     adapters = adapters or {}
     with conn:
@@ -693,6 +695,10 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print,
             " AND ((l.state = 'approved' AND COALESCE(l.next_attempt_at, '') <= ?)"
             "  OR (? AND l.state = 'waiting_owner' AND l.approved_at IS NOT NULL AND l.updated_at <= ?))"
             " ORDER BY l.approved_at, l.product_id", (mp, now(), 1 if recheck else 0, cutoff))]
+        if mp in catalogue.BOOKS:                # not uploaded yet, and the title, wording, price or author has changed since
+            ids += [r["product_id"] for r in conn.execute(
+                "SELECT l.product_id FROM listings l JOIN products p ON p.id = l.product_id WHERE l.marketplace = ? AND l.state = 'waiting_owner'"
+                " AND l.needs = 'upload' AND p.stage IN ('awaiting_publish', 'published')", (mp,)) if not books.package_current(conn, cfg, r["product_id"], mp)]
         if mp in distribution.AUTOMATIC:
             left = distribution.left_today(conn, cfg, mp, "new_listings_per_day")
             if len(ids) > left:

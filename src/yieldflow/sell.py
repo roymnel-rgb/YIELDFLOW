@@ -25,20 +25,12 @@ Neither switch touches payments, payouts, ``mode``, ``go_live`` or
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
-import sys
-from pathlib import Path
 
 from . import control
-from .config import Config
+from .config import Config, set_value
 from .db import log_event, now
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover
-    import tomli as tomllib
 
 SELL, AUTO = "sell_mode", "auto_approve"
 
@@ -223,40 +215,11 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{20,200}")
 
 
 def save_gumroad_token(cfg: Config, token: str) -> None:
-    """Write ``[gumroad] access_token`` into secrets.toml, leaving every other
-    line as it is. The new text must parse and differ only in this value."""
+    """Write ``[gumroad] access_token`` into secrets.toml."""
     if not TOKEN_RE.fullmatch(token):
         raise ValueError("That doesn't look like a Gumroad access token (letters, numbers, - and _ only).")
-    path: Path = cfg.home / "secrets.toml"
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    line = f'access_token = "{token}"'
-    lines = text.splitlines()
-    start = next((i for i, ln in enumerate(lines) if re.match(r"\s*\[\s*gumroad\s*\]", ln)), None)
-    if start is None:
-        lines += ([""] if lines else []) + ["[gumroad]", line]
-    else:
-        end = next((i for i in range(start + 1, len(lines)) if re.match(r"\s*\[", lines[i])), len(lines))
-        old = next((i for i in range(start + 1, end) if re.match(r"\s*access_token\s*=", lines[i])), None)
-        if old is None:
-            lines.insert(start + 1, line)
-        else:
-            lines[old] = line
-    new = "\n".join(lines) + "\n"
     try:
-        want = tomllib.loads(text)
-        want["gumroad"] = {**want.get("gumroad", {}), "access_token": token}
-        safe = tomllib.loads(new) == want
-    except (tomllib.TOMLDecodeError, TypeError, AttributeError):
-        safe = False
-    if not safe:
-        raise ValueError("secrets.toml has something unusual in it, so YieldFlow left it alone. "
-                         "Add the token by hand (SETUP_CHECKLIST.md, Gumroad).")
-    tmp = path.with_name(".secrets.toml.tmp")
-    tmp.unlink(missing_ok=True)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(new)
-        fh.flush()
-        os.fsync(fh.fileno())
-    tmp.replace(path)
+        set_value(cfg.home / "secrets.toml", "gumroad", "access_token", token)
+    except ValueError as exc:
+        raise ValueError(f"{exc} Add the token by hand (SETUP_CHECKLIST.md, Gumroad).") from None
     cfg.secrets.setdefault("gumroad", {})["access_token"] = token

@@ -30,7 +30,7 @@ from pathlib import Path
 from reportlab.lib.pagesizes import LETTER
 
 from ..config import Config
-from ..render import bookcover, planner
+from ..render import bookcover, images, planner
 from . import discovery, fees
 
 TRIM = LETTER                                   # 8.5 x 11 in
@@ -210,7 +210,8 @@ Start: https://kdp.amazon.com/en_US/bookshelf, then **Create** and **Paperback**
 
 ## Page 1: Paperback Details
 
-1. Language: English. Title, subtitle, author, description: copy from below. The title must stay exactly as printed on the cover.
+1. Language: English. Title, subtitle, author, description: copy from below, exactly as they are printed on the cover. Amazon locks
+   title, subtitle and author 72 hours after the book goes on sale. To use another author name, change it in the Control Center first.
 2. Publishing rights: you own the rights (not public domain). Adult content: No.
 3. Primary marketplace: Amazon.com. Categories: pick up to 3, the closest you can find to: {'; '.join(d['categories'])}.
 4. Tick **Low-content book**. Planners must have this, or Amazon rejects them.
@@ -328,6 +329,18 @@ def prepare_package(conn, cfg: Config, pid: str, mp: str) -> Path:
     return write_package(cfg, product, d, mp, folder)
 
 
+def package_current(conn, cfg: Config, pid: str, mp: str) -> bool:
+    """False once the title, the wording, the price or the author changed after the package was made."""
+    from . import catalogue
+
+    d = catalogue.details(conn, cfg, pid, mp)
+    try:
+        made = json.loads((cfg.queue_dir / pid / FOLDERS[mp] / "listing.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return made == json.loads(json.dumps(d)) and current(cfg, catalogue.product(conn, cfg, pid), d)
+
+
 def write_package(cfg: Config, product: dict, d: dict, mp: str, folder: Path) -> Path:
     """Put the upload package for one bookshop into ``folder``. Returns the sheet."""
     pid, f = product["id"], files(cfg, product["id"])
@@ -339,7 +352,9 @@ def write_package(cfg: Config, product: dict, d: dict, mp: str, folder: Path) ->
         shutil.copy2(f["cover"], out / f"{pid}-cover.pdf")
         text = _kdp_sheet(pid, d)
     else:
-        shutil.copy2(cfg.work_dir / pid / f"{pid}-planner-us-letter.pdf", out / f"{pid}.pdf")
+        # The colour planner buyers download, with the author's name instead of the shop's.
+        planner.render(product, discovery.family_for(product).key, out / f"{pid}.pdf", title=d["title"], subtitle=d["subtitle"],
+                       author=d["author"], accent=images.palette_for(pid)[0], print_book=False)
         shutil.copy2(f["front"], out / f"{pid}-cover.jpg")
         text = _google_sheet(pid, d)
     (out / "listing.json").write_text(json.dumps(d, indent=2))

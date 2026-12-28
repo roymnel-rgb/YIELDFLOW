@@ -6,7 +6,9 @@ read from ``secrets.toml`` in that directory, which is never committed.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -132,7 +134,9 @@ seconds_between_requests = 1
 
 [kdp]
 # Amazon paperbacks. The author name is printed on the cover and shown on
-# Amazon (blank = your store name). At 9.99 and above Amazon pays 60% instead
+# Amazon (blank = your store name). Choose it before the first upload, because
+# Amazon locks it 72 hours after a book goes on sale. The Control Center's
+# Marketplaces tab has a box for it. At 9.99 and above Amazon pays 60% instead
 # of 50% of the list price, before printing costs.
 author = ""
 price = 9.99
@@ -276,6 +280,42 @@ def init_home(home: Path | None = None) -> Path:
         secrets.write_text("# Local secrets. Never commit or share this file.\n")
         secrets.chmod(0o600)
     return home
+
+
+def set_value(path: Path, section: str, key: str, value: str) -> None:
+    """Write one text value into config.toml or secrets.toml, leaving every
+    other line as it is. Nothing is written unless the new text parses and
+    differs only in this value."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    line = f"{key} = {json.dumps(value, ensure_ascii=False)}"
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"\s*\[\s*{re.escape(section)}\s*\]", ln)), None)
+    if start is None:
+        lines += ([""] if lines else []) + [f"[{section}]", line]
+    else:
+        end = next((i for i in range(start + 1, len(lines)) if re.match(r"\s*\[", lines[i])), len(lines))
+        old = next((i for i in range(start + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None)
+        if old is None:
+            lines.insert(start + 1, line)
+        else:
+            lines[old] = line
+    new = "\n".join(lines) + "\n"
+    try:
+        want = tomllib.loads(text)
+        want[section] = {**want.get(section, {}), key: value}
+        safe = tomllib.loads(new) == want
+    except (tomllib.TOMLDecodeError, TypeError, AttributeError):
+        safe = False
+    if not safe:
+        raise ValueError(f"{path.name} has something unusual in it, so YieldFlow left it alone.")
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(new)
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.replace(path)
 
 
 def load(home: Path | None = None) -> Config:

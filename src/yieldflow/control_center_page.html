@@ -418,6 +418,9 @@ function marketCard(c){
   head.append(el("h2",null,c.name),sw);s.append(head,el("p","small",c.who));
   if(c.connect&&!c.token)s.append(el("p","warn small",c.connect));
   if(c.token&&c.on){s.append(el("p","warn small",c.connected?"Gumroad refused the saved access token. Paste a new one.":"Not connected yet. YieldFlow needs your access token once."),tokenForm());}
+  if(c.author){const i=input("Name on the book covers","Name on the book covers"), r=el("div","row");i.value=c.author;i.maxLength=60;r.style.marginBottom="10px";
+    r.append(i,btn("Save name","",e=>act({action:"author",name:i.value},e.target)));
+    s.append(el("h4",null,"Name on the book covers"),el("p",c.author_chosen?"small":"small warn",(c.author_chosen?"":"Not chosen yet, so the covers show your shop's name. ")+"Choose it before your first upload: Amazon locks it 72 hours after a book goes on sale. A pen name is fine, if you use the same one on every book."),r);}
   if(c.add)s.append(btn("Add the "+c.add+" product(s) you approved elsewhere","primary",e=>act({action:"add_there",marketplace:c.key},e.target)));
   s.append(el("h4",null,"Being found by shoppers there"),el("p","small",c.discovery.headline));
   c.discovery.rules.forEach(r=>s.append(rule(r,c.key)));

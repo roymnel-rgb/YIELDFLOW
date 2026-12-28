@@ -10,7 +10,7 @@ from conftest import _ago, finished
 from PIL import Image
 from test_catalogue import TOPICS, made
 
-from yieldflow.publishing import books, catalogue, discovery, fees
+from yieldflow.publishing import books, catalogue, discovery, distribution, fees
 from yieldflow.publishing import marketplaces as mk
 from yieldflow.render import bookcover, planner
 
@@ -139,8 +139,49 @@ def test_the_google_package_uses_the_colour_planner(ready):
     sheet = books.prepare_package(conn, cfg, pid, "google_books")
     out = cfg.queue_dir / pid / "google-play-books"
     assert {x.name for x in out.iterdir()} == {f"{pid}.pdf", f"{pid}-cover.jpg", "listing.json"}
-    assert (out / f"{pid}.pdf").read_bytes() == (cfg.work_dir / pid / f"{pid}-planner-us-letter.pdf").read_bytes()
+    mine, download = out / f"{pid}.pdf", cfg.work_dir / pid / f"{pid}-planner-us-letter.pdf"
+    assert books._pdf_facts(mine) == books._pdf_facts(download), "the same pages and fonts as the download"
+    assert b"(YieldFlow Printables)" in mine.read_bytes() and b"(YieldFlow Printables)" in download.read_bytes()
     assert "copy protection" in sheet.read_text().lower() and "off" in sheet.read_text()
+
+
+@pytest.mark.parametrize("mp", catalogue.BOOKS)
+def test_a_book_that_waits_for_its_upload_is_made_again_when_something_changes(ready, mp):
+    cfg, conn, pid = ready
+    distribution.set_enabled(conn, cfg, mp, True)
+    mk.approve(conn, cfg, pid, mp)
+    mk.publish_approved(conn, cfg)
+    pdf = cfg.queue_dir / pid / books.FOLDERS[mp] / (f"{pid}-interior.pdf" if mp == "kdp" else f"{pid}.pdf")
+    before, log = pdf.stat().st_mtime_ns, conn.execute("SELECT COUNT(*) FROM listing_log").fetchone()[0]
+    mk.publish_approved(conn, cfg)
+    assert books.package_current(conn, cfg, pid, mp) and pdf.stat().st_mtime_ns == before, "nothing changed, so nothing is made again"
+    cfg.kdp_author = "Test Author"
+    assert not books.package_current(conn, cfg, pid, mp)
+    mk.publish_approved(conn, cfg)
+    assert books.package_current(conn, cfg, pid, mp) and b"(Test Author)" in pdf.read_bytes()
+    assert "Test Author" in (cfg.queue_dir / pid / books.SHEETS[mp]).read_text()
+    assert conn.execute("SELECT state FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()[0] == "waiting_owner"
+    assert conn.execute("SELECT COUNT(*) FROM listing_log").fetchone()[0] == log, "still waiting for the same upload: no news"
+
+
+def test_the_title_of_a_paperback_on_sale_never_changes(ready):
+    cfg, conn, pid = ready
+    first = catalogue.details(conn, cfg, pid, "kdp")
+    mk.mark_submitted(conn, cfg, pid, "kdp")
+
+    def rename(title):
+        content = json.loads(conn.execute("SELECT content_json FROM products").fetchone()[0])
+        content["title"], content["subtitle"] = title, "Another subtitle for the same tasks"
+        with conn:
+            conn.execute("UPDATE products SET content_json = ?", (json.dumps(content),))
+
+    rename("Relocation Day Checklist")                                # while Amazon is still checking the book
+    mk.record_manual(conn, cfg, pid, "kdp", "https://www.amazon.com/dp/B0ABCDEFGH")
+    rename("Third Title Checklist")
+    now_ = catalogue.details(conn, cfg, pid, "kdp")
+    assert (now_["title"], now_["subtitle"]) == (first["title"], first["subtitle"]), "what he sent in is what Amazon shows for good"
+    assert not {"title", "subtitle"} & {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "kdp")}
+    assert "Third Title" in catalogue.details(conn, cfg, pid, "gumroad")["title"], "elsewhere it can change"
 
 
 def test_products_made_before_books_existed_get_one_without_ai(ready):

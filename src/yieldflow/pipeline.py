@@ -203,7 +203,7 @@ def render_planner(conn, cfg: Config, pid: str, content: dict, brief: dict, pric
     files, record = product_files(cfg, pid), _record(cfg, pid, content, brief, price)
     title, subtitle = discovery.book_title(record)
     planner.render_editions(record, discovery.family_for(record).key, files["planner_letter"], files["planner_a4"], title=title,
-                            subtitle=subtitle, author=books.author(cfg), accent=images.palette_for(pid)[0])
+                            subtitle=subtitle, author=cfg.store_name, accent=images.palette_for(pid)[0])
     books.ensure_files(cfg, record, _book_details(conn, cfg, record))
 
 

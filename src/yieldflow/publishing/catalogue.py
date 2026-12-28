@@ -25,6 +25,7 @@ from ..db import now
 DIGITAL = ("gumroad", "payhip", "store", "kofi")   # sold as downloads
 BOOKS = ("kdp", "google_books")                    # sold as books
 EDITABLE = ("title", "subtitle", "description", "summary", "tags", "category", "price")
+LOCKED = {"kdp": ("title", "subtitle")}            # what can't change once it is on sale there (KDP help G200736410)
 # What each action in the publication log means, for the owner.
 LOG_TEXT = {
     "prepared": "listing written", "changed": "listing text changed", "edited": "wording set", "adopted": "took over a draft that was already there",
@@ -95,11 +96,21 @@ def changes(old: dict, new: dict) -> list[tuple[str, object, object]]:
     return [(k, old.get(k), new.get(k)) for k in EDITABLE if k in new and old.get(k) != new.get(k)]
 
 
+def _locked(conn: sqlite3.Connection, row: sqlite3.Row | None, pid: str, mp: str) -> dict:
+    """The wording a live listing keeps for good, because the marketplace doesn't let anyone change it."""
+    if mp not in LOCKED or row is None or not row["pushed_json"]:
+        return {}
+    if not conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state IN ('published', 'verified')", (pid, mp)).fetchone():
+        return {}
+    shown = json.loads(row["pushed_json"])
+    return {k: shown[k] for k in LOCKED[mp] if shown.get(k)}
+
+
 def details(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str) -> dict:
     """What this marketplace is told about this product, saved and versioned."""
     row = _row(conn, pid, mp)
     overrides = json.loads(row["overrides_json"]) if row else {}
-    new = {**build(conn, cfg, pid, mp), **overrides}
+    new = {**build(conn, cfg, pid, mp), **overrides, **_locked(conn, row, pid, mp)}
     if row is None:
         with conn:
             conn.execute("INSERT INTO listing_details (product_id, marketplace, details_json, updated_at) VALUES (?, ?, ?, ?)",

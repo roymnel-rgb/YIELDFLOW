@@ -35,7 +35,7 @@ The four classes: **Fully automatable**; **Partially automatable**; **Requires o
 | Listing costs | None. Author copies and proofs cost money and are optional; YieldFlow never orders them. |
 | Transaction fees | Amazon keeps its share and the printing cost out of each sale: you get [60% of the list price at $9.99 and above, 50% at $9.98 and below](https://kdp.amazon.com/en_US/help/topic/G201834330), minus [printing](https://kdp.amazon.com/en_US/help/topic/G201834340) ($2.84 for a large black-ink book of 24 to 110 pages on Amazon.com). At $9.99 that leaves about $3.15. |
 | Official API | None for publishing or for reports. |
-| Product creation and publishing | By hand on KDP's website. [At most 2 new titles per format per week](https://kdp.amazon.com/en_US/help/topic/G202172740), counted from Sunday 00:00 UTC. |
+| Product creation and publishing | By hand on KDP's website. [At most 2 new titles per format per week](https://kdp.amazon.com/en_US/help/topic/G202172740), counted from Sunday 00:00 UTC. [Title, subtitle and author are locked 72 hours after a book goes on sale](https://kdp.amazon.com/en_US/help/topic/G200736410); a [pen name is allowed, the same one on all your books](https://kdp.amazon.com/en_US/help/topic/G2BWJN2BY98T5PV2). |
 | Sales reporting | By hand: download the [Prior Months' Royalties report](https://kdp.amazon.com/en_US/help/topic/G200641190) and import it. |
 | Marketplace discovery | Amazon search and browse categories. Placement depends on [sales history, availability, how long a book has been listed and its popularity](https://kdp.amazon.com/en_US/help/topic/GATLM5TG2NFRXQ89), plus the title, [7 keywords](https://kdp.amazon.com/en_US/help/topic/G201298500) and [3 categories](https://kdp.amazon.com/en_US/help/topic/G200652170). |
 | Eligibility requirements | None to be searchable. Review takes [up to 72 hours, longer for a first book, and possibly 3 to 4 weeks for low-content books](https://kdp.amazon.com/en_US/help/topic/G202173620). |
@@ -47,7 +47,7 @@ The four classes: **Fully automatable**; **Partially automatable**; **Requires o
 |---|---|---|
 | Create the product | Partially automatable | YieldFlow prepares every field; you paste them into KDP |
 | Upload files and cover | Partially automatable | YieldFlow makes the print-ready interior and cover; you upload the two PDFs |
-| Change a live listing | Requires owner intervention | you change it on KDP |
+| Change a live listing | Requires owner intervention | you change it on KDP (title, subtitle and author can't change any more) |
 | Put it on sale | Requires owner intervention | you press Publish on KDP |
 | Report sales | Partially automatable | you download KDP's report; YieldFlow reads it |
 | Report refunds | Partially automatable | in the same report |

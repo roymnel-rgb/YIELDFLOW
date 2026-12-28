@@ -85,7 +85,7 @@ PLATFORMS: list[Platform] = [
             "listing": "None. Author copies and proofs cost money and are optional; YieldFlow never orders them.",
             "fees": "Amazon keeps its share and the printing cost out of each sale: you get [60% of the list price at $9.99 and above, 50% at $9.98 and below](https://kdp.amazon.com/en_US/help/topic/G201834330), minus [printing](https://kdp.amazon.com/en_US/help/topic/G201834340) ($2.84 for a large black-ink book of 24 to 110 pages on Amazon.com). At $9.99 that leaves about $3.15.",
             "api": "None for publishing or for reports.",
-            "publishing": "By hand on KDP's website. [At most 2 new titles per format per week](https://kdp.amazon.com/en_US/help/topic/G202172740), counted from Sunday 00:00 UTC.",
+            "publishing": "By hand on KDP's website. [At most 2 new titles per format per week](https://kdp.amazon.com/en_US/help/topic/G202172740), counted from Sunday 00:00 UTC. [Title, subtitle and author are locked 72 hours after a book goes on sale](https://kdp.amazon.com/en_US/help/topic/G200736410); a [pen name is allowed, the same one on all your books](https://kdp.amazon.com/en_US/help/topic/G2BWJN2BY98T5PV2).",
             "sales": "By hand: download the [Prior Months' Royalties report](https://kdp.amazon.com/en_US/help/topic/G200641190) and import it.",
             "discovery": "Amazon search and browse categories. Placement depends on [sales history, availability, how long a book has been listed and its popularity](https://kdp.amazon.com/en_US/help/topic/GATLM5TG2NFRXQ89), plus the title, [7 keywords](https://kdp.amazon.com/en_US/help/topic/G201298500) and [3 categories](https://kdp.amazon.com/en_US/help/topic/G200652170).",
             "eligibility": "None to be searchable. Review takes [up to 72 hours, longer for a first book, and possibly 3 to 4 weeks for low-content books](https://kdp.amazon.com/en_US/help/topic/G202173620).",
@@ -96,7 +96,7 @@ PLATFORMS: list[Platform] = [
         ops={
             "create": (PARTIAL, "YieldFlow prepares every field; you paste them into KDP"),
             "files": (PARTIAL, "YieldFlow makes the print-ready interior and cover; you upload the two PDFs"),
-            "update": (OWNER, "you change it on KDP"),
+            "update": (OWNER, "you change it on KDP (title, subtitle and author can't change any more)"),
             "publish": (OWNER, "you press Publish on KDP"),
             "sales": (PARTIAL, "you download KDP's report; YieldFlow reads it"),
             "refunds": (PARTIAL, "in the same report"),

@@ -188,7 +188,7 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
         "paused": "you paused YieldFlow", "resumed": "you resumed YieldFlow",
         "sell_on": "you turned Sell mode on", "sell_off": "you turned Sell mode off",
         "auto_approved": f"approved automatically ({msg})",
-        "gumroad_connected": "Gumroad connected",
+        "gumroad_connected": "Gumroad connected", "author_set": f"name on your books: {msg}",
         "marketplace_on": f"you switched {msg} on", "marketplace_off": f"you switched {msg} off",
         "planner_added": "write-in planner and paperback added",
         "suggestions": f"{msg} (Sales tab)", "suggestion_accepted": f"you accepted a suggestion: {msg}",

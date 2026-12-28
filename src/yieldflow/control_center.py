@@ -62,7 +62,7 @@ from pathlib import Path
 
 from . import control, finance, improve, monitor, ops, pipeline, sales_import, sell, store
 from .center_data import marketplaces, overview, review, sales
-from .config import Config
+from .config import Config, set_value
 from .db import connect, log_event, now
 from .plain import hint
 from .publishing import distribution, eligibility
@@ -194,15 +194,18 @@ def publish_now(conn: sqlite3.Connection, cfg: Config, adapters: dict | None = N
     return ". ".join(parts) + "."
 
 
-def _ready_uploads(conn: sqlite3.Connection, cfg: Config) -> None:
-    """Get what the owner uploads by hand ready at once. If a run is going on, it does this itself."""
+def _ready_uploads(conn: sqlite3.Connection, cfg: Config) -> bool:
+    """Get what the owner uploads by hand ready at once. False if a run is going on: the next one does it."""
     from .publishing import marketplaces as mk
 
     try:
         with pipeline.single_instance(cfg.lock_path):
             mk.publish_approved(conn, cfg, log=_quiet, only=tuple(distribution.BY_HAND))
-    except (pipeline.AlreadyRunning, ops.OwnerNeeded):
+    except pipeline.AlreadyRunning:
+        return False
+    except ops.OwnerNeeded:
         pass
+    return True
 
 
 def _approved_text(conn: sqlite3.Connection, cfg: Config, done: list[str]) -> str:
@@ -304,6 +307,26 @@ def connect_gumroad(conn: sqlite3.Connection, cfg: Config, token: str, adapters:
     return "Gumroad is connected. Approved products now go on sale there by themselves."
 
 
+AUTHOR_RE = re.compile(r"(?=.*[^\W\d_])[0-9A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff .'\u2019&-]{2,60}")
+
+
+def set_author(conn: sqlite3.Connection, cfg: Config, name: str) -> str:
+    """The name printed on the covers of the books ([kdp] author in config.toml)."""
+    name = " ".join(name.split())
+    if not AUTHOR_RE.fullmatch(name):
+        raise ActionError("Use 2 to 60 letters, numbers, spaces and . ' & - only. Amazon refuses other signs in a name.")
+    set_value(cfg.home / "config.toml", "kdp", "author", name)
+    cfg.kdp_author = name
+    with conn:
+        log_event(conn, None, "author_set", name)
+    text = f"Saved. Your books now say {name} on the cover."
+    if not _ready_uploads(conn, cfg):
+        text += " YieldFlow is busy, so books that are waiting for you are made again within the hour."
+    if conn.execute("SELECT 1 FROM listings WHERE marketplace = 'kdp' AND state IN ('submitted', 'published', 'verified')").fetchone():
+        text += " A book that is already on Amazon keeps the name it has."
+    return text
+
+
 def pin_action(conn: sqlite3.Connection, a: str, body: dict) -> str:
     from .marketing import promotions
 
@@ -356,13 +379,17 @@ def record_link(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str, url: s
     return f"Recorded: it's live on Payhip. Website: {deployed}"
 
 
-def open_folder(cfg: Config, pid: str, mp: str = "") -> str:
-    from .publishing.books import FOLDERS
+def open_folder(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str = "") -> str:
+    from .publishing import books
 
     folder = cfg.queue_dir / pid
     if not folder.is_dir():
         raise ActionError("That product's listing folder doesn't exist yet (it appears after the quality check).")
-    if (inside := folder / FOLDERS.get(mp, "upload-these-files")).is_dir():
+    if mp in books.FOLDERS and not books.package_current(conn, cfg, pid, mp):
+        _ready_uploads(conn, cfg)               # the title, wording or author changed: never let him upload the old files
+        if not books.package_current(conn, cfg, pid, mp):
+            raise ActionError("YieldFlow is making these files again, because something about the book changed. Try again in a few minutes.")
+    if (inside := folder / books.FOLDERS.get(mp, "upload-these-files")).is_dir():
         folder = inside
     opener = shutil.which("xdg-open")
     if not opener:
@@ -404,6 +431,8 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
                 "To stop everything, press Emergency stop.")
     if a == "connect_gumroad":
         return connect_gumroad(conn, cfg, str(body.get("token", "")).strip(), adapters)
+    if a == "author":
+        return set_author(conn, cfg, str(body.get("name", "")))
     if a in ("pin_done", "pin_skip", "pin_later"):
         return pin_action(conn, a, body)
     if a in ("approve", "decide"):
@@ -480,7 +509,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
                 log_event(conn, pid, "retry_requested", "from the Control Center")
         return "Queued for another try on the next run." if n else "Only failed products can be retried."
     if a == "open_folder":
-        return open_folder(cfg, _need_id(body), str(body.get("marketplace", "")))
+        return open_folder(conn, cfg, _need_id(body), str(body.get("marketplace", "")))
     raise ActionError("Unknown action.")
 
 

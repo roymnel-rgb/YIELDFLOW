@@ -222,6 +222,7 @@ def _card(conn: sqlite3.Connection, cfg: Config, mp: str, now_: dict, found: dic
         "key": mp, "name": distribution.NAMES[mp], "on": on, "connected": connected,
         "connect": distribution.CONNECT.get(mp) if on and not connected else None,
         "token": mp == "gumroad" and (not connected or refused is not None),
+        "author": (cfg.kdp_author or cfg.store_name) if mp == "kdp" and on else "", "author_chosen": bool(cfg.kdp_author),
         "who": (f"You upload each product, {by_hand[0]}: {by_hand[1]}. YieldFlow gets everything ready." if by_hand else
                 "YieldFlow publishes and updates approved products here by itself."),
         "first_sale": p.first_sale, "fees": _plain(p.facts["fees"]), "sales": _plain(p.facts["sales"]), "tested": p.tested,

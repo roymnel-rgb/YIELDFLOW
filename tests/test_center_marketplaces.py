@@ -126,6 +126,34 @@ def test_an_amazon_upload_from_your_turn_to_on_sale(ready):
         do(ready, "record_link", id=ready.pid, marketplace="store", url="https://x.pages.dev/p/x.html")
 
 
+def test_the_name_on_the_covers_is_set_in_the_window(ready, monkeypatch):
+    do(ready, "decide", id=ready.pid, marketplaces=["kdp"])
+    card = lambda: next(c for c in cc.marketplaces(ready.conn, ready.cfg)["cards"] if c["key"] == "kdp")  # noqa: E731
+    assert (card()["author"], card()["author_chosen"]) == ("YieldFlow Printables", False)
+    path = ready.cfg.home / "config.toml"
+    before = path.read_text()
+    for bad in ("", "R", "2026", "<b>Roy</b>", "x" * 61):
+        with pytest.raises(cc.ActionError, match="letters"):
+            do(ready, "author", name=bad)
+    assert path.read_text() == before
+    said = do(ready, "author", name="  Test   O'Neill ")
+    assert "say Test O'Neill on the cover" in said and "already on Amazon" not in said
+    assert path.read_text() == before.replace('author = ""', 'author = "Test O\'Neill"'), "every other line is untouched"
+    assert config.load(ready.cfg.home).kdp_author == ready.cfg.kdp_author == card()["author"] == "Test O'Neill"
+    sheet = ready.cfg.queue_dir / ready.pid / "PUBLISH-ON-AMAZON-KDP.md"
+    assert "Test O'Neill" in sheet.read_text() and {f["label"]: f["value"] for f in turns(ready, "kdp")[0]["fields"]}["Author"] == "Test O'Neill"
+
+    # While a run is busy the files can't be made again, so the old ones aren't handed out either.
+    monkeypatch.setattr(cc.shutil, "which", lambda cmd: None)
+    with pipeline.single_instance(ready.cfg.lock_path):
+        assert "made again within the hour" in do(ready, "author", name="Second Name")
+        with pytest.raises(cc.ActionError, match="making these files again"):
+            do(ready, "open_folder", id=ready.pid, marketplace="kdp")
+    assert do(ready, "open_folder", id=ready.pid, marketplace="kdp").endswith("amazon-kdp") and "Second Name" in sheet.read_text()
+    do(ready, "submitted", id=ready.pid, marketplace="kdp")
+    assert "already on Amazon keeps the name" in do(ready, "author", name="Third Name")
+
+
 def test_a_price_change_on_a_hand_made_listing_asks_the_owner_once(ready):
     do(ready, "decide", id=ready.pid, marketplaces=["payhip"])
     do(ready, "record_link", id=ready.pid, marketplace="payhip", url="https://payhip.com/b/AbC1")
