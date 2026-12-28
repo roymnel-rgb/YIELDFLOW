@@ -78,7 +78,7 @@ from them.
 ## When something doesn't sell
 
 Once a day `improve.py` compares how long each product has been on sale with what
-was really sold, and writes suggestions. Nothing changes until you press Accept.
+was really sold, and writes suggestions. Nothing changes until you press a suggestion's button.
 
 | What it sees | What it suggests |
 |---|---|
@@ -125,4 +125,4 @@ still in the code but switched off, and nothing waits for them
 - **Control Center, Marketplaces tab:** for every product and marketplace, whether
   shoppers there can find it, and what is still missing.
 - **Control Center, Sales tab:** suggestions, and products with no sales yet.
-- **Terminal:** `yieldflow eligibility`, `yieldflow improve`, `yieldflow listing <product>`.
+- **Terminal:** `yieldflow eligibility`, `yieldflow improve`, `yieldflow listings`.

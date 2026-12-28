@@ -264,8 +264,11 @@ def _gumroad(recs, match, ctx) -> tuple[list[dict], Counter]:
         full = _yes(r.get("fully refunded?")) or (_yes(r.get("refunded?")) and not refund)
         status = "disputed" if _yes(r.get("disputed?")) and not _yes(r.get("dispute won?")) else (
             "refunded" if full else "partially_refunded" if refund else "completed")
+        fee = cents(r.get("fees"), "Fees")
+        if fee is not None:                            # what an affiliate gets is a cost too, in a column of its own
+            fee += cents(r.get("affiliate commission"), "Affiliate commission") or 0
         out.append({"external_id": str(r["purchase id"]).strip(), "product_id": pid, "title": None, "units": max(1, _int(r.get("quantity"), 1)),
-                    "gross": gross, "currency": "USD", "fee": cents(r.get("fees"), "Fees"), "refunded": gross if full else refund,
+                    "gross": gross, "currency": "USD", "fee": fee, "refunded": gross if full else refund,
                     "status": status, "at": when(r["purchase date"], "Purchase Date"), "royalty": None, "note": None,
                     "discover": 1 if _yes(r.get("discover?")) else 0 if "discover?" in r else None})
     return out, other

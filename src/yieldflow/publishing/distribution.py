@@ -265,7 +265,9 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
             return say("published", "In your test store. Nobody can really buy it there: it takes only PayPal test money until you switch on "
                                     "live payments.")
         diff = catalogue.pending_changes(conn, cfg, pid, mp) if now_["on"].get(mp) else []
-        if diff and mp in AUTOMATIC:
+        if row["waits"] and row["next_attempt_at"] and now_["on"].get(mp):
+            text += f" The last change hasn't gone through yet. {_said(problem)} Next try after {_clock(row['next_attempt_at'])}."
+        elif diff and mp in AUTOMATIC:
             text += " An update goes out on the next run."
         elif diff:
             price = next((d for d in diff if d[0] == "price"), None)

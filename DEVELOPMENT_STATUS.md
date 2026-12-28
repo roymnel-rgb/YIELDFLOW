@@ -89,7 +89,7 @@ Legend: **Built (offline-tested)** = code exists and automated tests cover it, b
 
 Store: `node --test tests/store/*.test.mjs` runs 20 worker tests. `pytest tests/test_store.py` runs 10 laptop-side tests. `YIELDFLOW_E2E=1 pytest tests/test_store_e2e.py` runs the end-to-end test on the real Workers runtime with a mock PayPal: publish, buy, download, refund webhook, sales sync. It passed on 2026-12-16 and runs in CI (`store` job). Test data in these is labelled TEST FIXTURE.
 
-`pytest -q`: 526 passed, 14 skipped, 0 failed on 2026-12-28 (the installed package, Python 3.10). The skipped ones are opt-in: 5 against the live research sources (`YIELDFLOW_LIVE_TESTS=1`), 1 store run on the real Workers runtime (`YIELDFLOW_E2E=1`) and 8 against the real local AI, which run only on the laptop (`YIELDFLOW_OLLAMA_IT=1`, 8 of 8 passed there on 2026-12-16).
+`pytest -q`: 527 passed, 14 skipped, 0 failed on 2026-12-28 (the installed package, Python 3.10). The skipped ones are opt-in: 5 against the live research sources (`YIELDFLOW_LIVE_TESTS=1`), 1 store run on the real Workers runtime (`YIELDFLOW_E2E=1`) and 8 against the real local AI, which run only on the laptop (`YIELDFLOW_OLLAMA_IT=1`, 8 of 8 passed there on 2026-12-16).
 
 What the tests cover for the marketplace work, failures included: a busy or offline marketplace, a refused or expired token, a wrong saved price, a crash in the middle of publishing, a pause in the middle of a pass, two products with one title, a link used twice, a listing taken down, a book Amazon refuses, a missing or unreadable report, a report imported twice, part refunds, sales in different currencies, and figures that aren't known yet. No test talks to a marketplace, posts, sends or buys anything.
 

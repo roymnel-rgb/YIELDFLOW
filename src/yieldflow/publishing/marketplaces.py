@@ -414,6 +414,8 @@ class GumroadMarketplace:
                 d = catalogue.adopt(conn, cfg, pid, "gumroad", gumroad.listing_fields(found[0]))
                 save(id=gid, adopted=True, **({"cover": "already there"} if gumroad.has_cover(found[0]) else {}))
             if gumroad.is_live(found[0]):
+                if steps.get("attached"):              # YieldFlow published it just before a power cut
+                    save(published=True)               # so that verify_listings adds any picture still missing
                 return Outcome(pid, "published", found[0].get("short_url"), external_key=gid)
         if bad := discovery.problems(d, "gumroad"):
             return Outcome(pid, "failed", detail="The listing can't go out: " + "; ".join(bad))
@@ -822,7 +824,7 @@ def push_updates(conn, cfg: Config, adapters: dict | None = None, log=print) -> 
                 waits = r["waits"] + 1
                 with conn:
                     conn.execute("UPDATE listings SET waits = ?, last_error = ?, next_attempt_at = ? WHERE product_id = ? AND marketplace = ?",
-                                 (waits, f"The last update didn't go through: {exc}"[:1000], _later(_wait_s(waits)), pid, mp))
+                                 (waits, str(exc)[:1000], _later(_wait_s(waits)), pid, mp))
                     catalogue.record(conn, pid, mp, "update_failed", str(exc))
                     if waits == 1:
                         log_event(conn, pid, f"listing:{mp}:update_failed", str(exc)[:300])
@@ -927,7 +929,8 @@ def verify_published(conn, cfg: Config, adapters=None, fetch=fetch_page) -> dict
             why = f"public page answered {status}" + ("" if status != 200 else " but did not show the title")
         with conn:
             if ok:
-                _upsert(conn, pid, mp, "verified", verified_at=r["verified_at"] or now(), checked_at=now(), last_error=None, attempts=0)
+                _upsert(conn, pid, mp, "verified", verified_at=r["verified_at"] or now(), checked_at=now(), attempts=0,
+                        last_error=r["last_error"] if r["waits"] else None)     # a change that still has to go through
                 if r["state"] == "published":
                     log_event(conn, pid, f"listing:{mp}:verified", r["url"])
                     catalogue.record(conn, pid, mp, "verified", r["url"])

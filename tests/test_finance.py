@@ -321,7 +321,7 @@ def table(cols, rows):
 PAYHIP = ["First Name", "Last Name", "Email", "Items in Cart", "Num of Items in Cart", "Currency", "Amount Gross", "Amount Net", "PayPal/Stripe Fee",
           "Payhip Fee", "Status", "Date", "IP Address"]
 GUMROAD = ["Purchase ID", "Item Name", "Buyer Name", "Buyer Email", "Purchase Date", "Sale Price ($)", "Fees ($)", "Net Total ($)", "Partial Refund ($)",
-           "Fully Refunded?", "Disputed?", "Dispute Won?", "Discover?", "Quantity"]
+           "Fully Refunded?", "Disputed?", "Dispute Won?", "Discover?", "Quantity", "Affiliate", "Affiliate commission ($)"]
 GOOGLE = ["Transaction Date", "Id", "Product", "Type", "Preorder", "Qty", "Primary ISBN", "Title", "Author", "List Price Currency", "List Price",
           "Publisher Revenue", "Payment Currency", "Payment Amount"]
 KDP = ["Title", "Author", "ASIN/ISBN", "Marketplace", "Units Sold", "Units Refunded", "Net Units Sold", "Royalty Type", "Transaction Type", "Currency",
@@ -388,8 +388,11 @@ def test_gumroad_export(conn, cfg):
     finished(conn, title="Moving House Checklist")
     r = load(conn, cfg, gumroad_csv({"Item Name": "Moving House Checklist", "Discover?": "1"},
                                     {"Purchase ID": "p2", "Item Name": "Moving House Checklist", "Partial Refund ($)": "4.00"},
-                                    {"Purchase ID": "p3", "Item Name": "Moving House Checklist", "Disputed?": "1"}))
-    assert r["added"] == 3
+                                    {"Purchase ID": "p3", "Item Name": "Moving House Checklist", "Disputed?": "1"},
+                                    {"Purchase ID": "p4", "Item Name": "Moving House Checklist", "Affiliate": "someone@example.test",
+                                     "Affiliate commission ($)": "1.00"}))
+    assert r["added"] == 4
+    assert {x["external_id"]: x["fee"] for x in finance.ledger(conn)} == {"p1": 209, "p2": 209, "p3": 209, "p4": 309}, "an affiliate's share is a cost"
     rep = adds_up(finance.report(conn, cfg))
     assert rep["discover_units"] == 1 and rep["marketplaces"]["gumroad"]["USD"]["refunded"] == 400
     assert [a["status"] for a in rep["attention"]] == ["disputed"]

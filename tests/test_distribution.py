@@ -10,13 +10,17 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from conftest import _ago, finished, on_sale, sold
 from test_marketplaces import FakeMarketplace
-from test_more_marketplaces import FILES, FakeGumroad, G
+from test_more_marketplaces import FILES, PNG, FakeGumroad, G
 
 from yieldflow import control, ops
 from yieldflow.publishing import catalogue, distribution, gumroad
 from yieldflow.publishing import marketplaces as mk
 
 TOKEN = "TEST-TOKEN-0123456789"
+
+
+class PowerCut(BaseException):
+    """The laptop dies at this point."""
 
 
 @pytest.fixture
@@ -105,10 +109,6 @@ def test_a_listing_is_claimed_before_anything_is_sent(shop):
 def test_a_power_cut_half_way_never_makes_a_second_product(shop):
     cfg, conn, pid = shop
     mk.approve(conn, cfg, pid, "gumroad")
-
-    class PowerCut(BaseException):
-        pass
-
     fake = FakeGumroad(fail_on={"set_files": PowerCut()})
     with pytest.raises(PowerCut):
         mk.publish_approved(conn, cfg, G(fake))
@@ -117,6 +117,26 @@ def test_a_power_cut_half_way_never_makes_a_second_product(shop):
     mk.publish_approved(conn, cfg, G(fake))
     assert fake.kinds().count("create") == 1 and fake.kinds().count("upload") == FILES
     assert row(conn, pid)["state"] == "published"
+
+
+def test_a_power_cut_right_after_publishing_still_gets_its_pictures(shop):
+    cfg, conn, pid = shop
+    cfg.pages_project = "roy-printables"
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake = FakeGumroad()
+    publish = fake.enable
+
+    def published_then_cut(gid):
+        publish(gid)
+        raise PowerCut
+
+    fake.enable = published_then_cut
+    with pytest.raises(PowerCut):
+        mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (404, "")))
+    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (404, "")))
+    assert row(conn, pid)["state"] == "published" and fake.kinds().count("enable") == 1, "found on sale, not published twice"
+    mk.verify_published(conn, cfg, G(fake, fetch=lambda url: (200, PNG)))
+    assert fake.kinds().count("cover") == 3
 
 
 def test_a_product_missing_from_the_list_is_looked_up_before_making_a_new_one(shop):
@@ -347,9 +367,14 @@ def test_an_update_gumroad_ignores_is_reported_and_tried_later(shop):
     n = len(fake.log)
     mk.push_updates(conn, cfg, G(fake))
     assert len(fake.log) == n, "not hammered"
+    mk.verify_published(conn, cfg, G(fake))
+    st = say(conn, cfg, pid)
+    assert st["key"] == "published" and "Checked: it's live" in st["text"]
+    assert "hasn't gone through yet" in st["text"] and "did not take the new price" in st["text"] and "Next try after" in st["text"]
     fake.price_echo = None
     due(conn, pid)
     assert mk.push_updates(conn, cfg, G(fake))["updated"] and row(conn, pid)["waits"] == 0
+    assert "gone through" not in say(conn, cfg, pid)["text"]
 
 
 def test_changed_files_are_sent_once_and_only_where_yieldflow_put_them(shop):
