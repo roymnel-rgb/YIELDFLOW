@@ -81,7 +81,7 @@ PLATFORMS: list[Platform] = [
     Platform(
         key="kdp", name="Amazon KDP (paperbacks)",
         role="On. YieldFlow builds the whole book package; you upload it. The strongest free route to buyers who are already searching.",
-        first_sale="Yes. A paperback is searchable on Amazon from the day it goes live, with no sales threshold.",
+        first_sale="Yes. A paperback shows up in Amazon search [within 72 hours of going on sale](https://kdp.amazon.com/en_US/help/topic/GPYDJ3SECAVVPNVG), with no sales threshold.",
         facts={
             "registration": "Free. Needs tax details and a bank account; [PayPal isn't a payout option](https://kdp.amazon.com/en_US/help/topic/G200620010).",
             "listing": "None. Author copies and proofs cost money and are optional; YieldFlow never orders them.",
@@ -265,6 +265,9 @@ NOT_ADDED = [
     ("Barnes & Noble Press", "[Minimum print price of $14.99](https://press.barnesandnoble.com/bnpress-blog/may-2026-policy-updates/), too high for a short planner."),
     ("Creative Fabrica", "Wants [fonts, graphics and craft files](https://help.creativefabrica.com/hc/en-us/articles/25796577543196-What-are-the-guidelines-for-submitting-products-on-Creative-Fabrica), which YieldFlow doesn't make."),
     ("Zazzle", "Instant downloads are limited to [cards, invitations and prints](https://www.zazzle.com/creators/playbook/instant%20downloads%20faqs)."),
+    ("Google Shopping's free listings", "Not now. They lead to your own website, so your store would need real payments first. Google "
+     "[bans digital books from its adverts but not from free listings](https://support.google.com/merchants/answer/6150006); for other "
+     "downloads its page doesn't say. Worth another look once your own store takes real money."),
     ("Facebook Marketplace", "Meta's commerce policy bans downloadable goods (checked 2026-12-19)."),
     ("itch.io, Lemon Squeezy, Creative Market, subscription shops", "Wrong audience, closing, invitation-only or a monthly fee (checked 2026-12-19, see docs/MARKETPLACES.md)."),
 ]
@@ -282,9 +285,9 @@ def matrix_markdown() -> str:
         "## The finding that matters most",
         "",
         "**Neither Gumroad nor Payhip can bring you your first buyer.** Both open their marketplace only after you have "
-        "already sold something: $100 on Gumroad, $50 on Payhip. **Amazon KDP can.** A paperback is in Amazon's search from "
-        "the day it goes live. So YieldFlow turns each product into a book as well as a download, and treats the Gumroad "
-        "and Payhip marketplaces as something to unlock later. Being findable makes a first sale possible, not certain: "
+        "already sold something: $100 on Gumroad, $50 on Payhip. **Amazon KDP can.** A paperback is in Amazon's search "
+        "within about 3 days of going on sale. So YieldFlow turns each product into a book as well as a download, and treats the "
+        "Gumroad and Payhip marketplaces as something to unlock later. Being findable makes a first sale possible, not certain: "
         "many similar planners are already on sale there.",
         "",
         "## Who does what",

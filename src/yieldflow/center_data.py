@@ -30,7 +30,7 @@ START_AT = {
 # Who can find a brand-new product there: (before, after) the account meets the
 # marketplace's own conditions. The full rules are in the Marketplaces tab.
 SHOPPERS = {
-    "kdp": ("In Amazon's search from its first day",) * 2,
+    "kdp": ("In Amazon's search within about 3 days of going on sale",) * 2,
     "google_books": ("In Google Play's search once it's live",) * 2,
     "gumroad": ("Only people with the link find it until you've sold $100 on Gumroad", "Can be shown in Gumroad's Discover"),
     "payhip": ("Only people with the link find it until you've sold $50 on Payhip", "Can be shown in Payhip's marketplace"),
@@ -235,7 +235,7 @@ def _card(conn: sqlite3.Connection, cfg: Config, mp: str, now_: dict, found: dic
         "author": (cfg.kdp_author or cfg.store_name) if mp == "kdp" and on else "", "author_chosen": bool(cfg.kdp_author),
         "who": (f"You upload each product, {by_hand[0]}: {by_hand[1]}. YieldFlow gets everything ready." if by_hand else
                 "YieldFlow publishes and updates approved products here by itself."),
-        "first_sale": p.first_sale, "fees": _plain(p.facts["fees"]), "sales": _plain(p.facts["sales"]), "tax": _plain(p.facts["tax"]), "tested": p.tested,
+        "first_sale": _plain(p.first_sale), "fees": _plain(p.facts["fees"]), "sales": _plain(p.facts["sales"]), "tax": _plain(p.facts["tax"]), "tested": p.tested,
         "limits": _limits(conn, cfg, mp, now_) if on else "",
         "discovery": found[mp],
         "add": len(mk.approved_elsewhere(conn, mp)) if on else 0,
@@ -300,7 +300,7 @@ def _totals(cur: str, t: dict) -> dict:
               "note": f"{t['fees_unknown']} sale(s) came without a fee" if t["fees_unknown"] else ""}]
     if t["held"]:
         lines.append({"label": "In dispute, not counted yet", "amount": m(-t["held"])})
-    lines.append({"label": "Net revenue", "amount": m(t["net"]), "sum": True})
+    lines.append({"label": "Net revenue", "amount": m(t["net"]), "sum": True, "note": finance.too_high_text(t["too_high"]) if t["too_high"] else ""})
     lines.append({"label": "Fees nobody reported (estimate)", "amount": m(-t["estimated_fees"])})
     lines.append({"label": "Costs you entered", "amount": m(-t["costs"])})
     lines.append({"label": "Estimated profit before tax", "amount": m(t["profit"]), "sum": True})

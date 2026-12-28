@@ -183,7 +183,7 @@ def actions(conn: sqlite3.Connection, cfg: Config, snap: dict) -> dict:
         todo.append(f"{f['promotions_prepared']} post(s) are ready for you to publish by hand (yieldflow promotions).")
     if f["products_live"] and not f["products_findable"]:
         blockers.append("Shoppers can't find your products by searching a marketplace yet; only people with the link can. "
-                        "The quickest way in is an Amazon paperback, which is in Amazon's search from its first day.")
+                        "The quickest way in is an Amazon paperback, which is in Amazon's search within about 3 days of going on sale.")
     if not cfg.marketing_enabled and cfg.secrets.get("bluesky", {}).get("app_password") and f["products_live"]:
         todo.append("Bluesky is connected but switched off: set enabled = true under [marketing] in config.toml.")
     since = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(timespec="seconds")

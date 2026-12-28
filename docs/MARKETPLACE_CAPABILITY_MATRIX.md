@@ -4,7 +4,7 @@ What each marketplace officially allows, read on the linked pages in the week of
 
 ## The finding that matters most
 
-**Neither Gumroad nor Payhip can bring you your first buyer.** Both open their marketplace only after you have already sold something: $100 on Gumroad, $50 on Payhip. **Amazon KDP can.** A paperback is in Amazon's search from the day it goes live. So YieldFlow turns each product into a book as well as a download, and treats the Gumroad and Payhip marketplaces as something to unlock later. Being findable makes a first sale possible, not certain: many similar planners are already on sale there.
+**Neither Gumroad nor Payhip can bring you your first buyer.** Both open their marketplace only after you have already sold something: $100 on Gumroad, $50 on Payhip. **Amazon KDP can.** A paperback is in Amazon's search within about 3 days of going on sale. So YieldFlow turns each product into a book as well as a download, and treats the Gumroad and Payhip marketplaces as something to unlock later. Being findable makes a first sale possible, not certain: many similar planners are already on sale there.
 
 ## Who does what
 
@@ -25,7 +25,7 @@ The four classes: **Fully automatable**; **Partially automatable**; **Requires o
 
 **In YieldFlow:** On. YieldFlow builds the whole book package; you upload it. The strongest free route to buyers who are already searching.
 
-**Can strangers find a new product?** Yes. A paperback is searchable on Amazon from the day it goes live, with no sales threshold.
+**Can strangers find a new product?** Yes. A paperback shows up in Amazon search [within 72 hours of going on sale](https://kdp.amazon.com/en_US/help/topic/GPYDJ3SECAVVPNVG), with no sales threshold.
 
 **Tested so far:** The package is built and checked against KDP's published measurements in automated tests. No book has been uploaded to KDP yet.
 
@@ -232,5 +232,6 @@ Nothing was built for these, so some reasons rest on news or other third-party p
 | Barnes & Noble Press | [Minimum print price of $14.99](https://press.barnesandnoble.com/bnpress-blog/may-2026-policy-updates/), too high for a short planner. |
 | Creative Fabrica | Wants [fonts, graphics and craft files](https://help.creativefabrica.com/hc/en-us/articles/25796577543196-What-are-the-guidelines-for-submitting-products-on-Creative-Fabrica), which YieldFlow doesn't make. |
 | Zazzle | Instant downloads are limited to [cards, invitations and prints](https://www.zazzle.com/creators/playbook/instant%20downloads%20faqs). |
+| Google Shopping's free listings | Not now. They lead to your own website, so your store would need real payments first. Google [bans digital books from its adverts but not from free listings](https://support.google.com/merchants/answer/6150006); for other downloads its page doesn't say. Worth another look once your own store takes real money. |
 | Facebook Marketplace | Meta's commerce policy bans downloadable goods (checked 2026-12-19). |
 | itch.io, Lemon Squeezy, Creative Market, subscription shops | Wrong audience, closing, invitation-only or a monthly fee (checked 2026-12-19, see docs/MARKETPLACES.md). |

@@ -90,9 +90,12 @@ def test_from_an_idea_to_net_earnings_without_any_marketing(home, monkeypatch):
     assert (cfg.queue_dir / PID / "amazon-kdp" / f"{PID}-interior.pdf").is_file()
     cc.act(conn, cfg, {"action": "submitted", "id": PID, "marketplace": "kdp"})
     cc.act(conn, cfg, {"action": "record_link", "id": PID, "marketplace": "kdp", "url": "https://www.amazon.com/dp/B0TESTBOOK"})
+    (turn,) = cc.marketplaces(conn, cfg)["your_turn"]
+    assert turn["do"] == "inside" and (cfg.queue_dir / PID / "amazon-kdp" / "inside-1.jpg").is_file(), "once: free pictures of the real pages"
+    cc.act(conn, cfg, {"action": "confirm_rule", "id": PID, "marketplace": "kdp", "key": "inside_shown", "yes": True})
     assert cc.marketplaces(conn, cfg)["your_turn"] == []
 
-    # Discovery: open on Amazon from the first day, and an honest "not yet" for Gumroad.
+    # Discovery: open on Amazon without a first sale, and an honest "not yet" for Gumroad.
     found = eligibility.Discovery(conn, cfg)
     assert found.open_for("kdp", PID) and not found.open_for("gumroad", PID)
     assert "$100.00" in found.waiting(PID, "gumroad")

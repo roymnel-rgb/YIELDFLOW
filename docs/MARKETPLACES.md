@@ -13,7 +13,7 @@ the terms or the site refuse one, and nothing that costs money up front.
 
 | Marketplace | Who publishes | Can a stranger find a new product? | Left from one sale (estimate) | Who collects sales tax |
 |---|---|---|---|---|
-| **Amazon KDP** (paperback) | You, about 10 minutes a book, 2 new books a week | **Yes**, from the day it goes live | $3.15 at $9.99 | Amazon |
+| **Amazon KDP** (paperback) | You, about 10 minutes a book, 2 new books a week | **Yes**, within about 3 days of going on sale | $3.15 at $9.99 | Amazon |
 | **Gumroad** | YieldFlow, after you approve | No, only after $100 of sales | $2.68 at $3.99 ($2.79 if found through Discover) | Gumroad |
 | **Payhip** | You, about 3 minutes a product | No, only after $50 of sales and a review | $3.16 at $3.99 | Payhip, except in four US states |
 | **Google Play Books** (off) | You, about 5 minutes a book | **Yes**, once live | $2.79 at $3.99 | Not clear: ask your accountant first |
@@ -64,8 +64,14 @@ account, so YieldFlow never opens KDP in a browser.
 - Title, subtitle and author are locked 72 hours after a book goes on sale.
   YieldFlow never asks you to change them on a live book. The description,
   keywords, categories and price stay changeable.
-- Repetitive books can get an account closed. That's why the same planner isn't
-  split into many near-copies, and why YieldFlow keeps to the 2 books a week.
+- Amazon refuses [very short or repetitive books](https://kdp.amazon.com/en_US/help/topic/G200952510).
+  That's why the same planner isn't split into many near-copies, and why YieldFlow
+  keeps to the 2 books a week. If Amazon refuses one, press **It was refused**: its
+  email says why, and the other marketplaces carry on.
+- Without an ISBN there are [no sample pages](https://kdp.amazon.com/en_US/help/topic/GGE5T76TWKA85DJM),
+  so shoppers would see only the cover. YieldFlow draws three pictures of the real
+  pages for Amazon's free A+ Content, and shows you where to put them once the book
+  is on sale (`render/previews.py`).
 - The price is 9.99 (`[kdp] price` in `config.toml`), because Amazon pays 60% of
   the list price from $9.99 up and 50% below. The lowest price that pays anything
   is about $5.69.
@@ -77,8 +83,8 @@ press **Nothing sold that month**.
 
 **What YieldFlow does** (`publishing/gumroad.py`), only for products you approved:
 creates the product as a draft, or adopts an unpublished one with the same title;
-uploads the files; adds category, up to 10 tags, a summary and the cover; checks
-the price Gumroad saved; publishes; then checks that the page is live. Every step
+uploads the files; adds category, up to 10 tags, a summary, the cover and two
+pictures of real pages; checks the price Gumroad saved; publishes; then checks that the page is live. Every step
 is recorded, so a power cut resumes where it stopped. Later changes go out by
 themselves, and sales are read every hour with Gumroad's own fee.
 
@@ -87,10 +93,10 @@ themselves, and sales are read every hour with Gumroad's own fee.
 `[limits.gumroad]` in `config.toml`.
 
 **What it can't do:** refunds, deleting, payouts, discount codes and e-mails are
-not in the list of calls the client is allowed to make (`ALLOWED`). The cover has
-to come from a public web address, so it is your own store's copy; without one,
-the product goes on sale without a cover and gets it later. Ratings can only be
-switched on by you.
+not in the list of calls the client is allowed to make (`ALLOWED`). The pictures
+have to come from a public web address, so they are your own store's copies; without
+one, the product goes on sale without pictures and gets them later. Ratings can only
+be switched on by you.
 
 **Never a browser:** Gumroad's [terms](https://gumroad.com/terms) forbid automated
 use of its web pages. The documented API is the permitted route.
@@ -111,8 +117,8 @@ you add products by hand with the copy buttons under **Your turn** (or
 
 **Sales** arrive by themselves through Payhip's webhook if your own store is set up
 and its API key is saved. Otherwise import Payhip's customer export. The export
-shows that something was refunded but not how much, so a part refund has to be
-corrected from Payhip's own page.
+says that part of a sale was refunded but not how much, so YieldFlow marks such a
+sale and says that its net amount is really a bit less.
 
 **Being on Payhip is not being in Payhip's marketplace.** That opens after $50 of
 sales (your own purchases don't count) and a review, and then each product is
@@ -130,7 +136,7 @@ prepares the files and the sheet, and you upload them.
 
 Cloudflare's free plan and PayPal's official checkout ([PAYMENTS.md](PAYMENTS.md)).
 It has no shoppers of its own, so the marketplaces come first. It earns its place
-because it hosts the cover pictures Gumroad needs and the address Payhip reports
+because it hosts the pictures Gumroad needs and the address Payhip reports
 sales to. It stays in PayPal test mode until you switch on both live settings.
 
 ## Ko-fi

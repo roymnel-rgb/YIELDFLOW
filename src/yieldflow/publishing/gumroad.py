@@ -315,13 +315,28 @@ def _count(value) -> int:
         return 1
 
 
-def sale_row(s: dict, product_map: dict[str, str]) -> dict:
-    """Map one Gumroad sale to a marketplace_sales row. Drops buyer details.
+def _affiliate_share(s: dict) -> int | None:
+    """What goes to an affiliate who brought the buyer, in cents: 0 without one, None if Gumroad's amount can't be read."""
+    a = s.get("affiliate")
+    if not a:
+        return 0
+    m = re.fullmatch(r"\$?([\d,]+(?:\.\d{1,2})?)", str(a.get("amount") or "").strip()) if isinstance(a, dict) else None
+    return round(float(m.group(1).replace(",", "")) * 100) if m else None
 
-    ``quantity``, ``discover_fee_charged`` and ``amount_refundable_in_currency``
-    aren't in any documentation we could read, so they are used only when
-    Gumroad sends them, and the row says so when something is missing."""
+
+def sale_row(s: dict, product_map: dict[str, str]) -> dict:
+    """Map one Gumroad sale to a marketplace_sales row. Drops buyer and affiliate details.
+
+    ``affiliate``, ``discover_fee_charged`` and ``amount_refundable_in_currency``
+    are in Gumroad's public source code (app/models/purchase.rb) but, like
+    ``quantity``, not in any documentation we could read. So they are used only
+    when Gumroad sends them, and the row says so when something is missing."""
     gross, note, refunded = int(s.get("price") or 0), None, 0
+    fee, share = int(s["gumroad_fee"]) if s.get("gumroad_fee") is not None else None, _affiliate_share(s)
+    if share is None:
+        note = "An affiliate brought this buyer and Gumroad didn't say how much they get, so the net amount is too high."
+    elif fee is not None:
+        fee += share
     if (s.get("chargedback") or s.get("disputed")) and not s.get("dispute_won"):
         status = "disputed"
     elif s.get("refunded"):
@@ -343,7 +358,7 @@ def sale_row(s: dict, product_map: dict[str, str]) -> dict:
         "external_product_id": str(s.get("product_id")),
         "gross_cents": gross,
         "currency": "USD" if symbol in ("$", "US$") else f"({symbol})",
-        "fee_cents": int(s["gumroad_fee"]) if s.get("gumroad_fee") is not None else None,
+        "fee_cents": fee,
         "refunded_cents": refunded,
         "status": status,
         "created_at": s.get("created_at") or now(),

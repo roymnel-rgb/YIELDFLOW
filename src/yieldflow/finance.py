@@ -46,6 +46,7 @@ NOTHING_SOLD = "nothing_sold"                      # sales_imports.report: the o
 LOST = ("refunded", "reversed", "denied")          # nothing was earned
 ATTENTION = ("disputed", "mismatch", "pending")
 NOT_COUNTED = ("pending", "denied", "mismatch")    # no money has really arrived
+TOO_HIGH = "so the net amount is too high"          # in the note of a sale whose marketplace left out an amount
 KDP_REPORT_DAY = 17        # Amazon makes last month's report "near the 15th of each month" (KDP help G200641190)
 ASK_AGAIN_DAYS = 31        # how often the other reports are asked for
 
@@ -118,7 +119,7 @@ def ledger(conn: sqlite3.Connection, env: str = "live") -> list[dict]:
 
 def _blank() -> dict:
     return {"sales": 0, "units": 0, "gross": 0, "refunded": 0, "refunds": 0, "fees": 0, "fees_unknown": 0, "held": 0, "net": 0,
-            "royalties": 0, "estimated_fees": 0}
+            "royalties": 0, "estimated_fees": 0, "too_high": 0}
 
 
 def _add(t: dict, r: dict, cfg: Config | None) -> None:
@@ -134,6 +135,7 @@ def _add(t: dict, r: dict, cfg: Config | None) -> None:
     t["fees"] += r["kept_fee"]
     t["royalties"] += r["royalty"] or 0
     t["fees_unknown"] += 1 if r["royalty"] is None and r["fee"] is None else 0
+    t["too_high"] += 1 if TOO_HIGH in (r["note"] or "") else 0
     if cfg is not None:
         t["estimated_fees"] += _unreported(cfg, r)
 
@@ -417,6 +419,10 @@ def _none_or_unknown(q: dict) -> str:
     return "; ".join(words + ", ".join(names) for words, names in said if names)
 
 
+def too_high_text(n: int) -> str:
+    return f"really a bit less: for {n} sale(s) the marketplace didn't say how much went to a refund or an affiliate"
+
+
 def format_text(rep: dict) -> str:
     """The report for the terminal."""
     from .publishing import distribution
@@ -430,7 +436,7 @@ def format_text(rep: dict) -> str:
                   f"    - refunds                            {money(t['refunded']):>12}",
                   f"    - marketplace fees and shares        {money(t['fees']):>12}" + (f"   ({t['fees_unknown']} sale(s) without a reported fee)" if t["fees_unknown"] else ""),
                   *([f"    - in dispute, not counted yet        {money(t['held']):>12}"] if t["held"] else []),
-                  f"    = Net revenue                        {money(t['net']):>12}",
+                  f"    = Net revenue                        {money(t['net']):>12}" + (f"   ({too_high_text(t['too_high'])})" if t["too_high"] else ""),
                   f"    - fees nobody reported (estimate)    {money(t['estimated_fees']):>12}",
                   f"    - costs you entered                  {money(t['costs']):>12}",
                   f"    = Estimated profit before tax        {money(t['profit']):>12}"]

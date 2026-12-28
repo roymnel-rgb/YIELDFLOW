@@ -204,7 +204,7 @@ def next_steps(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
 
 
 HEADLINES = {
-    "kdp": "In Amazon search from the day a book goes live. No sales needed first.",
+    "kdp": "In Amazon search within about 3 days of a book going on sale. No sales needed first.",
     "google_books": "In Google Play and Google Books search once a book is live. No sales needed first.",
     "store": "No shoppers of its own.",
     "kofi": "No shoppers of its own that we know of.",

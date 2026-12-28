@@ -15,7 +15,7 @@ from conftest import _ago, finished, gumroad_known, on_sale, sold
 from test_more_marketplaces import FakeGumroad
 
 from yieldflow import finance, sales_import, store
-from yieldflow.publishing import distribution
+from yieldflow.publishing import distribution, gumroad
 
 ASIN = "B0TESTBOOK"
 
@@ -144,6 +144,25 @@ def test_fetching_reports_each_marketplace_on_its_own(conn, cfg):
     assert came == ["Gumroad: 1 transaction(s) read"] and wrong == []
     assert finance.report(conn, cfg)["currencies"]["USD"]["net"] == 790
     assert "fetched automatically, last at" in finance.source_text(finance.freshness(conn, cfg)["gumroad"])
+
+
+def test_an_affiliates_share_comes_off_the_net_and_no_name_is_kept(conn, cfg):
+    """Gumroad's own affiliates get 10% of a sale they bring. The amount is money written as text."""
+    pid = finished(conn)
+    on_sale(conn, pid, key="g1")
+    sale = {"product_id": "g1", "price": 999, "gumroad_fee": 209, "currency_symbol": "$", "created_at": "2026-12-20T10:00:00Z"}
+    who = {"email": "affiliate@example.com"}
+    fake = FakeGumroad(sales=[{**sale, "id": "s1", "affiliate": {**who, "amount": "$0.79"}}, {**sale, "id": "s2", "affiliate": {**who, "amount": "$1"}},
+                              {**sale, "id": "s3", "affiliate": None}])
+    gumroad.sync_sales(conn, fake)
+    usd = finance.report(conn, cfg)["currencies"]["USD"]
+    assert (usd["gross"], usd["fees"], usd["net"], usd["too_high"]) == (2997, 3 * 209 + 79 + 100, 2997 - 3 * 209 - 179, 0)
+    assert "affiliate@example.com" not in json.dumps([dict(r) for r in conn.execute("SELECT * FROM marketplace_sales")])
+
+    fake.sale_list.append({**sale, "id": "s4", "affiliate": {**who, "amount": "?"}})          # it brought the buyer, but for how much?
+    gumroad.sync_sales(conn, fake)
+    rep = finance.report(conn, cfg)
+    assert rep["currencies"]["USD"]["too_high"] == 1 and "really a bit less: for 1 sale(s)" in finance.format_text(rep)
 
 
 def test_a_marketplace_that_does_not_answer_is_explained_and_nothing_is_lost(conn, cfg):

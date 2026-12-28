@@ -5,7 +5,7 @@
 This is everything that needs you, with the details. YieldFlow does the rest. It's all free: nothing here needs a card, a subscription or an advert. **Never paste passwords, bank details, secrets or keys into GitHub or chat.** What YieldFlow needs stays on your laptop, in `~/yieldflow-data/secrets.toml`.
 
 - [Start selling](#start-selling-once): update, Amazon, the name on your books, Gumroad, taxes
-- [For each product](#for-each-product): approve, then upload the book
+- [For each product](#for-each-product): approve, upload the book, show its inside
 - [Once a month](#once-a-month-about-2-minutes): Amazon's sales report
 - [When YieldFlow tells you](#when-yieldflow-tells-you): Payhip's and Gumroad's own marketplaces
 - [Optional](#optional): Payhip, Google Play Books, your own PayPal store, the local AI, posts
@@ -34,7 +34,7 @@ After an update, your finished products get a write-in planner and an Amazon pap
 
 ### 2. Open a free Amazon KDP account
 
-This is the most important step. A paperback is in Amazon's search from the day it goes on sale. Gumroad and Payhip show a product to their own shoppers only after it has already sold ($100 on Gumroad, $50 on Payhip), so they can't bring the first buyer.
+This is the most important step. A paperback is in [Amazon's search within about 3 days of going on sale](https://kdp.amazon.com/en_US/help/topic/GPYDJ3SECAVVPNVG). Gumroad and Payhip show a product to their own shoppers only after it has already sold ($100 on Gumroad, $50 on Payhip), so they can't bring the first buyer.
 
 1. Go to [kdp.amazon.com](https://kdp.amazon.com) and sign in with your own Amazon account. One account per person: don't open a second one.
 2. Fill in **your details, your bank account and the US tax interview** yourself. [Amazon doesn't pay to PayPal.](https://kdp.amazon.com/en_US/help/topic/G200620010) YieldFlow never sees or asks for any of this.
@@ -85,13 +85,19 @@ YieldFlow researches, creates, checks and prices at most 3 products a week, and 
 
 1. Marketplaces tab, **Your turn**: press **Open Amazon KDP**. Create a new paperback.
 2. Copy each field across with its **Copy** button. **Open the files folder** shows the two PDFs to upload: the inside and the cover.
-3. Open **Step by step** for the answers to Amazon's other questions. The important ones: tick **low-content book**, choose no ISBN, and answer **Yes** to AI-generated content. [Amazon requires that answer](https://kdp.amazon.com/en_US/help/topic/G200672390), and hiding it can cost you the account.
+3. Open **Step by step** for the answers to Amazon's other questions. The important ones: tick **low-content book**, choose no ISBN, and answer **Yes** to AI-generated content. [Amazon requires that answer](https://kdp.amazon.com/en_US/help/topic/G200672390).
 4. Press Publish on Amazon, then **I've submitted it** in the Control Center.
 5. Amazon checks the book. That usually takes up to 72 hours, longer for a first book, and [low-content books can take 3 to 4 weeks](https://kdp.amazon.com/en_US/help/topic/G202173620). When its email says the book is live, paste the book's Amazon link and press **Save link**.
 
-If Amazon refuses a book, its email says why. Don't send the same book again unchanged; tell me and we'll look at the reason first.
+If Amazon refuses a book, press **It was refused**. Its email says why. Don't send the same book again unchanged; tell me and we'll look at the reason first. Your other marketplaces carry on.
 
 Amazon allows [2 new paperbacks a week](https://kdp.amazon.com/en_US/help/topic/G202172740). YieldFlow counts them for you and says when the next one can go in.
+
+### Show shoppers the inside (about 5 minutes, once the book is on sale)
+
+Amazon shows [no sample pages for planners without an ISBN](https://kdp.amazon.com/en_US/help/topic/GGE5T76TWKA85DJM), so people would see only the cover. Its free [A+ Content](https://kdp.amazon.com/en_US/help/topic/G8EP5W6H9CY7T8GS) puts pictures on the book's page instead, and YieldFlow has three ready, drawn from the real pages.
+
+Once you've saved the book's Amazon link, a new card appears under **Your turn**: **Open the files folder** has the pictures, **Step by step** says where they go, and the **Copy** buttons hold the words Amazon asks for. Amazon checks them, usually within 8 business days. Press **Done**, or **Skip, don't ask again** if you'd rather not.
 
 ### If YieldFlow asks you to change something
 

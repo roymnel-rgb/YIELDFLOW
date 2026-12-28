@@ -170,11 +170,12 @@ def finished(conn, pid="moving-house", topic="Moving house checklist", title=Non
 
 
 def on_sale(conn, pid, mp="gumroad", days=0, state="published", url=None, key=None):
-    """A listing that went live this many days ago."""
+    """A listing that went live this many days ago (and a few minutes, so a slow test doesn't count one day less)."""
+    at = _ago(days + 0.01)
     with conn:
         conn.execute("INSERT OR REPLACE INTO listings (product_id, marketplace, state, url, external_key, approved_at, approved_by, published_at, updated_at)"
                      " VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, ?)",
-                     (pid, mp, state, url or f"https://example.test/{mp}/{pid}", key, _ago(days), _ago(days), _ago(days)))
+                     (pid, mp, state, url or f"https://example.test/{mp}/{pid}", key, at, at, at))
 
 
 def sold(conn, pid, mp="gumroad", cents=399, fee=132, units=1, days=0, status="completed", refunded=0, env="live", currency="USD", ext=None,
