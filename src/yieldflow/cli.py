@@ -251,7 +251,7 @@ def cmd_eligibility(args):
 
     if args.confirm:
         mp, key = args.confirm
-        _do("confirm_rule", marketplace=_market(mp), key=key, id=args.product, yes=not args.undo)
+        _do("confirm_rule", marketplace=_market(mp), key=key, id=args.product, yes=not args.undo, skip=args.skip)
         return
     cfg, conn = _ctx()
     mark = {"done": "✓", "open": "○", "unknown": "?"}
@@ -562,7 +562,7 @@ def cmd_listed(args):
 
 def cmd_submitted(args):
     """The owner uploaded a book; the bookshop checks it before it goes on sale."""
-    _do("submitted", id=args.id, marketplace=args.marketplace)
+    _do("refused" if args.refused else "submitted", id=args.id, marketplace=args.marketplace)
 
 
 def cmd_changed(args):
@@ -694,6 +694,7 @@ def main(argv=None):
     s.add_argument("--confirm", nargs=2, metavar=("MARKETPLACE", "RULE"), help="say that a step only you can see is done")
     s.add_argument("--product", default="", help="with --confirm: the product, for a step that is per product")
     s.add_argument("--undo", action="store_true", help="with --confirm: take it back")
+    s.add_argument("--skip", action="store_true", help="with --confirm: you don't want to do this optional step, so stop asking")
     s.set_defaults(func=cmd_eligibility)
     s = sub.add_parser("import-sales", help="read a sales report you downloaded from Amazon KDP, Google Play Books, Payhip or Gumroad")
     s.add_argument("file", nargs="?")
@@ -747,6 +748,7 @@ def main(argv=None):
     s = sub.add_parser("submitted", help="you sent a book to Amazon or Google and it is being checked: submitted ID kdp|google_books")
     s.add_argument("id")
     s.add_argument("marketplace", type=_market, choices=["kdp", "google_books"])
+    s.add_argument("--refused", action="store_true", help="they checked it and said no")
     s.set_defaults(func=cmd_submitted)
     s = sub.add_parser("changed", help="you copied a new price or text to a listing yourself: changed ID MARKETPLACE")
     s.add_argument("id")

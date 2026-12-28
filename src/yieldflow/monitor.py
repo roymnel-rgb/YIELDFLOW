@@ -151,7 +151,7 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
     msg = (message or "").strip()
     who = f"{title}: " if title else ""
     level = "error" if kind in ERROR_KINDS or kind.endswith(":failed") or kind.endswith(":not_live") else (
-        "attention" if kind in ATTENTION_KINDS or kind.endswith((":waiting_owner", ":to_upload", ":pending_approval")) else "info")
+        "attention" if kind in ATTENTION_KINDS or kind.endswith((":waiting_owner", ":to_upload", ":pending_approval", ":refused")) else "info")
     stage_text = {
         "generated": "content written by local AI", "rendered": "PDF, images and editable files made",
         "qa_passed": "passed the quality check", "qa_failed": "failed the quality check",
@@ -169,7 +169,7 @@ def describe_event(kind: str, message: str | None, title: str | None) -> tuple[s
             "updated": f"{who}{where} listing updated ({msg})",
             "update_failed": f"{who}{where} didn't take an update; trying again later",
             "no_cover": f"{who}on {where} without a cover picture for now",
-            "to_upload": f"{who}ready for you to upload on {where}",
+            "to_upload": f"{who}ready for you to upload on {where}", "refused": f"{who}{where} said no to it",
         }.get(st, f"{who}{where} listing {distribution.SHORT.get(st, st)}")
         return text + (f" ({msg})" if msg and level != "info" and st != "to_upload" else ""), level
     if kind == "research_run":

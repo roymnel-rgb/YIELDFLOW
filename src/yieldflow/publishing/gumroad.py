@@ -299,6 +299,11 @@ def find_products(products: list[dict], title: str) -> list[dict]:
     return [p for p in products if not p.get("deleted") and _norm(p.get("name", "")) == want]
 
 
+def has_cover(product: dict) -> bool:
+    """Whether Gumroad already shows a picture for it (``covers`` in newer answers, ``preview_url`` in older ones)."""
+    return bool(product.get("covers") or product.get("preview_url"))
+
+
 def is_live(product: dict) -> bool:
     return bool(product.get("published")) and not product.get("deleted")
 

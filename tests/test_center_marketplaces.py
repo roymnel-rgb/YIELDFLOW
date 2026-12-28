@@ -120,10 +120,42 @@ def test_an_amazon_upload_from_your_turn_to_on_sale(ready):
     with pytest.raises(ValueError, match="Amazon"):
         do(ready, "record_link", id=ready.pid, marketplace="kdp", url="https://evil.example/dp/B0ABCDEFGH")
     assert "on sale on Amazon KDP" in do(ready, "record_link", id=ready.pid, marketplace="kdp", url="https://www.amazon.com/dp/B0ABCDEFGH")
-    assert state(ready, "kdp")["url"] == "https://www.amazon.com/dp/B0ABCDEFGH" and turns(ready, "kdp") == []
-    assert grid(ready)["kdp"]["status"]["key"] == "published"
+    assert state(ready, "kdp")["url"] == "https://www.amazon.com/dp/B0ABCDEFGH" and grid(ready)["kdp"]["status"]["key"] == "published"
+    (turn,) = turns(ready, "kdp")
+    assert turn["do"] == "inside" and not turn["submit"], "one optional thing is left"
     with pytest.raises(cc.ActionError, match="fills itself"):
         do(ready, "record_link", id=ready.pid, marketplace="store", url="https://x.pages.dev/p/x.html")
+
+
+def test_pictures_of_the_inside_after_the_book_is_on_sale(ready, monkeypatch):
+    monkeypatch.setattr(cc.shutil, "which", lambda cmd: None)
+    do(ready, "decide", id=ready.pid, marketplaces=["kdp"])
+    upload = turns(ready, "kdp")[0]["steps"]
+    assert "Publish Your Paperback Book" in upload and "Standard Image" not in upload, "one job at a time"
+    do(ready, "record_link", id=ready.pid, marketplace="kdp", url="https://www.amazon.com/dp/B0ABCDEFGH")
+    (turn,) = turns(ready, "kdp")
+    assert "Standard Image & Text Overlay" in turn["steps"] and "Publish Your Paperback Book" not in turn["steps"]
+    assert [f["label"] for f in turn["fields"]] == [f"Words for picture {i}" for i in (1, 2, 3)] and all(f["value"] for f in turn["fields"])
+    folder = Path(do(ready, "open_folder", id=ready.pid, marketplace="kdp").removeprefix("Folder: "))
+    assert {f"inside-{i}.jpg" for i in (1, 2, 3)} <= {x.name for x in folder.iterdir()}
+    ready.cfg.kdp_author = "Later Name"
+    do(ready, "reprice", id=ready.pid, price="12.50")
+    assert do(ready, "open_folder", id=ready.pid, marketplace="kdp").endswith("amazon-kdp"), "a book on sale never waits for new files"
+    assert "won't be asked" in do(ready, "confirm_rule", marketplace="kdp", key="inside_shown", id=ready.pid, skip=True)
+    assert turns(ready, "kdp") == [] and grid(ready)["kdp"]["status"]["do"] is None
+
+
+def test_amazon_says_no_to_a_book(ready):
+    do(ready, "decide", id=ready.pid, marketplaces=["kdp", "payhip"])
+    with pytest.raises(ValueError, match="isn't checking"):
+        do(ready, "refused", id=ready.pid, marketplace="kdp")
+    do(ready, "submitted", id=ready.pid, marketplace="kdp")
+    assert "email says why" in do(ready, "refused", id=ready.pid, marketplace="kdp")
+    st = grid(ready)["kdp"]["status"]
+    assert (st["key"], st["do"]) == ("failed", "retry") and "said no" in st["text"] and "other marketplaces aren't affected" in st["text"]
+    assert turns(ready, "kdp") == [] and turns(ready, "payhip"), "the rest carries on"
+    assert "the marketplace said no" in [x["text"] for x in cc.marketplaces(ready.conn, ready.cfg)["log"]]
+    assert "Your turn for Amazon KDP" in do(ready, "approve", id=ready.pid, marketplace="kdp") and turns(ready, "kdp")[0]["do"] == "upload"
 
 
 def test_the_name_on_the_covers_is_set_in_the_window(ready, monkeypatch):
@@ -169,6 +201,18 @@ def test_confirming_a_marketplace_rule(ready):
     assert "Taken back" in do(ready, "confirm_rule", marketplace="gumroad", key="risk_review", yes=False)
     with pytest.raises(ValueError):
         do(ready, "confirm_rule", marketplace="gumroad", key="balance", yes=True)
+
+
+def test_a_product_stays_in_the_window_while_its_price_changes(ready):
+    sheet = ready.cfg.queue_dir / ready.pid / "PUBLISH-ON-PAYHIP.md"
+    do(ready, "reprice", id=ready.pid, price="6.50")
+    assert "6.50" in sheet.read_text() and cc.review(ready.conn, ready.cfg)[0]["listings"], "the listing folder is up to date at once"
+    with pipeline.single_instance(ready.cfg.lock_path):                       # a run is busy, so the folder has to wait
+        do(ready, "comps", id=ready.pid, prices="9 9 9")
+        do(ready, "reprice", id=ready.pid, price="7.50")
+        assert "6.50" in sheet.read_text() and cc.review(ready.conn, ready.cfg)[0]["listings"] and grid(ready)["payhip"]
+    pipeline.refresh_listing(ready.conn, ready.cfg, ready.pid)
+    assert "7.50" in sheet.read_text()
 
 
 # ------------------------------------------------------------------ sales

@@ -139,17 +139,14 @@ def contents_list(product: dict, family: str) -> list[str]:
     return out
 
 
-class _Pen:
-    """Draws the planner's pages on a reportlab canvas."""
+class Pen:
+    """Draws the planner's pages on a reportlab canvas, or on a picture that
+    takes the same calls (render/previews.py)."""
 
-    def __init__(self, path: Path, product: dict, title: str, subtitle: str, author: str, size, accent: str | None,
+    def __init__(self, c, product: dict, title: str, subtitle: str, author: str, size, accent: str | None,
                  gutter: float, outer: float, year: int):
         register_fonts()
-        self.c = canvas.Canvas(str(path), pagesize=size, initialFontName=SANS, initialFontSize=10, pageCompression=1)
-        self.c.setTitle(title)
-        self.c.setAuthor(author)
-        self.c.setSubject(subtitle)
-        self.c.setCreator("YieldFlow")
+        self.c = c
         self.w, self.h = size
         self.product, self.title, self.subtitle, self.author, self.year = product, title, subtitle, author, year
         self.gutter, self.outer = gutter, outer
@@ -162,6 +159,13 @@ class _Pen:
                           self.accent.blue + (1 - self.accent.blue) * .86) if accent else Color(.89, .89, .89)
         self.n = 0
         self.overflow: list[str] = []
+
+    def draw(self, number: int, page: Page) -> None:
+        self.begin(number)
+        getattr(self, f"page_{page.kind}")(page)
+        if page.kind not in ("title", "credits"):
+            self.footer()
+        self.c.showPage()
 
     # -- helpers
     def begin(self, number: int) -> None:
@@ -452,6 +456,11 @@ class _Pen:
         self.lines_to(self.header(p.heading) + 6)
 
 
+def margins(print_book: bool) -> tuple[float, float]:
+    """(inner, outer): a wide inner margin for binding, equal ones for a download."""
+    return (.75 * IN, .5 * IN) if print_book else (.6 * IN, .6 * IN)
+
+
 def render(product: dict, family: str, path: Path, *, title: str, subtitle: str, author: str, size=LETTER,
            accent: str | None = None, print_book: bool = True, year: int | None = None) -> dict:
     """Draw the planner. Returns page count and any text that did not fit.
@@ -460,19 +469,20 @@ def render(product: dict, family: str, path: Path, *, title: str, subtitle: str,
     a download gets equal margins. ``accent`` None = black ink only."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.pdf")
-    gutter, outer = (.75 * IN, .5 * IN) if print_book else (.6 * IN, .6 * IN)
-    pages = layout(product, family)
-    pen = _Pen(tmp, product, tidy(title), tidy(subtitle), tidy(author), size, accent, gutter, outer, year or date.today().year)
+    pages, title, subtitle, author = layout(product, family), tidy(title), tidy(subtitle), tidy(author)
+    register_fonts()
+    c = canvas.Canvas(str(tmp), pagesize=size, initialFontName=SANS, initialFontSize=10, pageCompression=1)
+    c.setTitle(title)
+    c.setAuthor(author)
+    c.setSubject(subtitle)
+    c.setCreator("YieldFlow")
+    pen = Pen(c, product, title, subtitle, author, size, accent, *margins(print_book), year or date.today().year)
     toc = [(p.toc, i) for i, p in enumerate(pages, 1) if p.toc]
     for i, p in enumerate(pages, 1):
-        pen.begin(i)
         if p.kind == "contents":
             p.data["toc"] = toc
-        getattr(pen, f"page_{p.kind}")(p)
-        if p.kind not in ("title", "credits"):
-            pen.footer()
-        pen.c.showPage()
-    pen.c.save()
+        pen.draw(i, p)
+    c.save()
     tmp.replace(path)
     return {"pages": len(pages), "overflow": pen.overflow}
 

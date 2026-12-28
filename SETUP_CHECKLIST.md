@@ -1,127 +1,238 @@
 # Your setup checklist
 
-> **Getting the first sale?** Start with **[MANUAL_ACTIONS_REQUIRED.md](MANUAL_ACTIONS_REQUIRED.md)**: the short, ordered list for selling on Gumroad and getting visitors (2026-12-21).
+> **In a hurry?** [MANUAL_ACTIONS_REQUIRED.md](MANUAL_ACTIONS_REQUIRED.md) has the same steps on one page.
 
-This is everything that needs you. YieldFlow handles the rest. It's all free: nothing here needs a card or a subscription. **Never paste passwords, secrets or keys into GitHub or chat.** They only go into one file on your laptop, `~/yieldflow-data/secrets.toml`.
+This is everything that needs you, with the details. YieldFlow does the rest. It's all free: nothing here needs a card, a subscription or an advert. **Never paste passwords, bank details, secrets or keys into GitHub or chat.** What YieldFlow needs stays on your laptop, in `~/yieldflow-data/secrets.toml`.
 
-## To start selling (about 45 minutes, done once)
+- [Start selling](#start-selling-once): update, Amazon, the name on your books, Gumroad, taxes
+- [For each product](#for-each-product): approve, then upload the book
+- [Once a month](#once-a-month-about-2-minutes): Amazon's sales report
+- [When YieldFlow tells you](#when-yieldflow-tells-you): Payhip's and Gumroad's own marketplaces
+- [Optional](#optional): Payhip, Google Play Books, your own PayPal store, the local AI, posts
+- [Controls](#controls)
 
-1. **Payhip (you already have it).** Stay on the **Free Forever** plan and don't start a paid trial. In **Settings → Payment**, connect your PayPal Business account, and don't connect Stripe. Payhip now handles your EU and UK buyers, because it collects their VAT.
-   - Optional, so Payhip sales show up in your YieldFlow sales report: in Payhip, go to **Settings → Developer**, copy your **API key** and paste it into `secrets.toml` (see the example below). After step 5, set the Payhip **webhook URL** to `https://YOUR-STORE.pages.dev/api/webhooks/payhip`.
+## Start selling (once)
 
-2. **Let YieldFlow take PayPal test payments.** This uses PayPal's official developer site. You sign in on PayPal's own page, and YieldFlow never sees your PayPal or bank password.
-   1. Go to **developer.paypal.com** and log in with your PayPal Business login.
-   2. Open **Apps & Credentials** and make sure the switch at the top says **Sandbox**.
-   3. Click **Create App**, name it `YieldFlow`, and choose **Merchant**.
-   4. Copy the **Client ID** and the **Secret** into `secrets.toml` as `sandbox_client_id` and `sandbox_client_secret`.
-   5. Under **Testing Tools → Sandbox Accounts**, note the email and password of the **Personal** test account. You'll use it in step 5 to make a pretend purchase. It's test money only.
+### 1. Install or update YieldFlow
 
-3. **Free Cloudflare account for your store** (keeps it open 24/7 while your laptop is off).
-   1. Sign up at **dash.cloudflare.com**. Don't add a card, and don't buy a domain.
-   2. Go to **My Profile → API Tokens → Create Token → Create Custom Token**. Give it these permissions, all set to **Account** and **Edit**: **Cloudflare Pages**, **D1** and **Workers KV Storage**. Create it and copy the token.
-   3. Copy your **Account ID**. It's on the right-hand side of your Cloudflare home page.
-   4. Put both in `secrets.toml`. Then choose your store's address: in `~/yieldflow-data/config.toml`, under `[site]`, set `pages_project = "yourname-printables"`. Your store will be `https://yourname-printables.pages.dev`.
-   5. Install Node.js once, so Cloudflare's official tool can run: `sudo apt install nodejs npm`
+Already installed? Open a terminal and paste:
 
-4. **Check taxes once with an accountant, before real sales.** Read **[docs/TAX_AND_LEGAL_GEORGIA.md](docs/TAX_AND_LEGAL_GEORGIA.md)** first: it explains Georgia sales tax on digital products, other states, income and self-employment tax, quarterly payments, 1099-K forms and local business licences, with a link to the official page for each point and a list of questions to take to the accountant. It is research, not tax advice. In short: PayPal doesn't collect tax, so on your own store you are the seller. Payhip collects and pays **EU and UK VAT**, Canadian tax and, since 1 July 2026, **US state sales tax** (except Colorado, Missouri, Mississippi and Wyoming). YieldFlow sends EU and UK buyers to Payhip automatically. Income tax on your profits is always yours. If your accountant says to route other countries to Payhip too (for example `"US"` and `"CA"`), add them to `route_to_payhip_countries` in `config.toml`.
+```bash
+cd ~/Documents/YIELDFLOW && git pull && ./deploy/install-laptop.sh
+```
 
-5. **Install YieldFlow, then create your store.** Open a terminal and paste:
-   ```bash
-   git clone https://github.com/roymnel-rgb/yieldflow.git ~/Documents/YIELDFLOW
-   cd ~/Documents/YIELDFLOW && ./deploy/install-laptop.sh
-   yieldflow store status     # lists anything still missing, in plain English
-   yieldflow store setup      # creates the store, database and PayPal webhook, then deploys
-   ```
-   If you already installed YieldFlow, run `git pull` and `./deploy/install-laptop.sh` first. Then try a pretend purchase on your store using the PayPal **Personal** test account from step 2. The store shows a yellow "Test store" banner until you go live, and search engines are told not to list it.
-5b. **Tidy up the local AI, once (about 10 minutes, needs your password).** Your laptop has two copies of Ollama, the free program that runs the AI. They fight over the same connection, so one of them has crashed and restarted thousands of times. This command keeps your downloaded AI models, switches to the official version, makes it start every time the laptop boots, keeps it private to your laptop and turns on your NVIDIA graphics card. Open a terminal and paste:
-   ```bash
-   cd ~/Documents/YIELDFLOW && sudo ./deploy/setup-local-ai.sh
-   ```
-   Type your laptop password when asked. When it finishes, **restart the laptop** (needed for the graphics card), then type `yieldflow llm-check`. It should say the model is installed and show a test answer. If the graphics driver ever causes display problems, open Zorin's **Additional Drivers** app and switch back to the "nouveau" driver; YieldFlow works without the graphics card, just a little slower.
-   If you'd rather not touch the graphics driver, use `sudo ./deploy/setup-local-ai.sh --skip-nvidia` instead. YieldFlow already works today without this step.
+First time on a laptop:
 
-### Example `~/yieldflow-data/secrets.toml`
+```bash
+git clone https://github.com/roymnel-rgb/yieldflow.git ~/Documents/YIELDFLOW
+cd ~/Documents/YIELDFLOW && ./deploy/install-laptop.sh
+```
+
+Then open **YieldFlow Control Center** from the app menu. Everything below happens there or on the marketplace's own website. YieldFlow works by itself every 30 minutes while the laptop is on. If the Control Center says "stopped" or "paused", press **Start** or **Resume**.
+
+After an update, your finished products get a write-in planner and an Amazon paperback on the next run, unless you had already approved them for a real marketplace. You don't have to do anything for that.
+
+### 2. Open a free Amazon KDP account
+
+This is the most important step. A paperback is in Amazon's search from the day it goes on sale. Gumroad and Payhip show a product to their own shoppers only after it has already sold ($100 on Gumroad, $50 on Payhip), so they can't bring the first buyer.
+
+1. Go to [kdp.amazon.com](https://kdp.amazon.com) and sign in with your own Amazon account. One account per person: don't open a second one.
+2. Fill in **your details, your bank account and the US tax interview** yourself. [Amazon doesn't pay to PayPal.](https://kdp.amazon.com/en_US/help/topic/G200620010) YieldFlow never sees or asks for any of this.
+3. In the Control Center, **Marketplaces** tab, Amazon KDP card, press **Yes: My KDP account has my tax and bank details**.
+
+Everything is free. Amazon offers proof and author copies for money; you don't need them, and YieldFlow never orders any.
+
+### 3. Choose the name on your books
+
+**Marketplaces** tab, Amazon KDP card: type the name for the covers and press **Save name**. Do it before the first upload, because [Amazon locks the author name 72 hours after a book goes on sale](https://kdp.amazon.com/en_US/help/topic/G200736410).
+
+Use your own name or a pen name, the same on every book. [Amazon allows pen names](https://kdp.amazon.com/en_US/help/topic/G2BWJN2BY98T5PV2); its help pages don't say whether a shop name is fine. If you leave the box empty, the covers carry your shop's name.
+
+### 4. Connect Gumroad (about 2 minutes)
+
+After this, YieldFlow puts the products you approve on Gumroad by itself: it uploads the files, sets the category and keywords, publishes, checks that the page is live, keeps it up to date and counts the sales. Gumroad handles sales tax and VAT for you.
+
+1. On Gumroad, open **Settings → Advanced → Applications**. Create an application named `YieldFlow` with redirect URI `http://127.0.0.1`.
+2. Click **Generate access token** and copy it.
+3. In the Control Center, **Marketplaces** tab, paste it into the Gumroad card and save. It is stored only on your laptop.
+
+Gumroad also needs to know how to pay you (**Settings → Payments**). You did that on 2026-12-26. Three drafts are already on your Gumroad account; YieldFlow finishes those instead of making new ones.
+
+To disconnect: switch Gumroad off on the Marketplaces tab, or revoke the token on Gumroad.
+
+### 5. Check your taxes with an accountant
+
+Read [docs/TAX_AND_LEGAL_GEORGIA.md](docs/TAX_AND_LEGAL_GEORGIA.md) first. It links to the official page for each point and ends with questions to take along. It is research, not tax advice.
+
+In short: **Amazon and Gumroad collect and pay the sales tax themselves**, so you can start there. Payhip does it for the EU, the UK, Canada and, since July 2026, most US states. On your **own PayPal store** and on **Ko-fi** you are the seller, and for **Google Play Books** it isn't clear, so ask before you sell on those three. Income tax on your profit is yours everywhere.
+
+### 6. Keep your PayPal password out of the project folder
+
+A file called `PAYPAL E-MAIL AND PASSWORD.txt` was in `~/Documents/YIELDFLOW` on 2026-12-19. If it's still there, move what's in it into a password manager and delete the file.
+
+## For each product
+
+YieldFlow researches, creates, checks and prices at most 3 products a week, and stops making more while 10 are waiting for you.
+
+### Approve it once
+
+**Review & approve** tab. Open the PDF and read every line: the automatic checks can't tell whether a fact is right. Tick the marketplaces it may go to and press **Approve**. Your ticks are remembered for that product, so you don't approve it again.
+
+- **Gumroad** then happens by itself on the next run (or press **Publish approved now**).
+- **Amazon, Payhip and Google Play Books** can only be done by you, because they have no way for software to add products. YieldFlow gets everything ready, and it appears under **Your turn** on the Marketplaces tab.
+
+### Upload the book to Amazon (about 10 minutes, 2 new books a week)
+
+1. Marketplaces tab, **Your turn**: press **Open Amazon KDP**. Create a new paperback.
+2. Copy each field across with its **Copy** button. **Open the files folder** shows the two PDFs to upload: the inside and the cover.
+3. Open **Step by step** for the answers to Amazon's other questions. The important ones: tick **low-content book**, choose no ISBN, and answer **Yes** to AI-generated content. [Amazon requires that answer](https://kdp.amazon.com/en_US/help/topic/G200672390), and hiding it can cost you the account.
+4. Press Publish on Amazon, then **I've submitted it** in the Control Center.
+5. Amazon checks the book. That usually takes up to 72 hours, longer for a first book, and [low-content books can take 3 to 4 weeks](https://kdp.amazon.com/en_US/help/topic/G202173620). When its email says the book is live, paste the book's Amazon link and press **Save link**.
+
+If Amazon refuses a book, its email says why. Don't send the same book again unchanged; tell me and we'll look at the reason first.
+
+Amazon allows [2 new paperbacks a week](https://kdp.amazon.com/en_US/help/topic/G202172740). YieldFlow counts them for you and says when the next one can go in.
+
+### If YieldFlow asks you to change something
+
+When you change a price, or say yes to a better title or keyword list, YieldFlow updates Gumroad and your own store by itself. For Amazon, Payhip and Google it shows the new text with a copy button. Change it there, then press **I've changed it**.
+
+On Gumroad, switch **ratings** on for each product once (the product's **Share** tab). Software can't do that, and Gumroad's own marketplace asks for it later.
+
+## Once a month (about 2 minutes)
+
+Amazon doesn't let software read your sales, so YieldFlow asks for one file. From the 17th, "Needs you" on the Overview tab asks for last month's report.
+
+1. On KDP, open **Reports → Prior Months' Royalties**, choose the month and download the file.
+2. In the Control Center, **Sales** tab, choose the file under **Import a sales report**.
+
+Nothing sold that month? Press **Nothing sold that month** instead. Until you do one or the other, YieldFlow says "not known" for that month and never treats it as zero. Importing the same file twice does no harm.
+
+Google Play Books and Payhip work the same way, if you use them. YieldFlow reminds you once a month. Sales from an imported file are always labelled as imported, with the date, and never as live.
+
+## When YieldFlow tells you
+
+- **After $50 of sales on Payhip**: submit each product once to Payhip's marketplace, on its **Category & Tags** tab. Payhip checks it, usually within 10 days.
+- **After $100 on Gumroad**: Gumroad reviews your account for its Discover marketplace, which takes about 3 weeks. When it says yes, tick it off on the Marketplaces tab.
+
+The Marketplaces tab shows how far each one is.
+
+## Optional
+
+### The one-button way: Sell!
+
+**Sell!** in the Control Center starts YieldFlow and keeps it going: it makes products, publishes on Gumroad what you approve, prepares the Amazon books and records sales. The window shows anything still missing. It doesn't post on social media.
+
+**Also approve products for me** is a separate tick box, off unless you tick it. It covers Gumroad and your own store's test mode only, never Amazon. Because the automatic checks can't tell whether a fact is right, products about safety, health, children, law or money still wait for you.
+
+To stop, use **Turn Sell mode off** in the same window, or press **Emergency stop**.
+
+### Payhip (about 3 minutes a product)
+
+Payhip's website blocks automated browsers, and its official connection covers only coupons and licence keys, so you add products there yourself. **Your turn** on the Marketplaces tab has a copy button for each field, or type `yieldflow paste <product>` for a small helper window. Save the product's Payhip link there afterwards.
+
+Stay on the **Free Forever** plan. In **Settings → Payment**, connect your PayPal Business account and not Stripe. To have Payhip sales counted by themselves, copy your **API key** from **Settings → Developer** into `secrets.toml` (example below) and set the webhook address there to `https://YOUR-STORE.pages.dev/api/webhooks/payhip`. That needs your own store. Without it, import Payhip's customer export on the Sales tab.
+
+### Google Play Books (about 5 minutes a book)
+
+A second place where new books are searchable, with no printing cost. Whether people buy planners there isn't proven, and who collects US sales tax on them isn't clear, so ask your accountant first. Then open a free partner account at [play.google.com/books/publish](https://play.google.com/books/publish) with your bank account and US tax details, wait for Google's review, then switch **Google Play Books** on in the Marketplaces tab.
+
+### Your own PayPal store
+
+It runs in **test mode** at your `pages.dev` address, and that is fine: it costs nothing, and Gumroad uses its copy of the cover pictures. It has no shoppers of its own, so real payments there can wait until the accountant check (step 5).
+
+<details>
+<summary>Setting it up from nothing</summary>
+
+1. **PayPal test app.** Sign in at **developer.paypal.com** with your PayPal Business login. Open **Apps & Credentials**, choose **Sandbox**, click **Create App**, name it `YieldFlow`, choose **Merchant**, and copy the Client ID and Secret into `secrets.toml` as `sandbox_client_id` and `sandbox_client_secret`. Under **Testing Tools → Sandbox Accounts**, note the login of the **Personal** test account for a pretend purchase.
+2. **Free Cloudflare account.** Sign up at **dash.cloudflare.com**. Don't add a card and don't buy a domain. Go to **My Profile → API Tokens → Create Token → Create Custom Token** with these permissions, all **Account** and **Edit**: Cloudflare Pages, D1, Workers KV Storage. Copy the token and your **Account ID** into `secrets.toml`.
+3. **Address.** In `~/yieldflow-data/config.toml`, under `[site]`, set `pages_project = "yourname-printables"`.
+4. Install Node.js once: `sudo apt install nodejs npm`
+5. `yieldflow store status` lists anything missing. `yieldflow store setup` creates the store.
+
+</details>
+
+<details>
+<summary>Going live with real payments (only after the accountant check)</summary>
+
+1. On **developer.paypal.com → Apps & Credentials**, switch to **Live**, create an app called `YieldFlow`, and copy its Client ID and Secret into `secrets.toml` as `live_client_id` and `live_client_secret`.
+2. In `config.toml` under `[payments]`, set `mode = "live"` **and** `go_live = true`. Both are needed on purpose, and YieldFlow never sets them.
+3. Run `yieldflow store setup` again. The test banner disappears and the store takes real PayPal payments.
+
+PayPal's US fee is about 3.49% + $0.49 a sale, with no monthly fee. A dispute costs $15; YieldFlow shows disputes on the Sales tab and you answer them in PayPal's Resolution Center. Buyers in the EU and UK are sent to your Payhip page, because Payhip handles their VAT. If your accountant wants other countries sent there too, add them to `route_to_payhip_countries` in `config.toml`.
+
+</details>
+
+### Tidy up the local AI (once, needs your laptop password)
+
+Your laptop had two copies of Ollama, the free program that runs the AI, and they fought over the same connection. This keeps your downloaded models, switches to the official version, starts it with the laptop, keeps it private and turns on your NVIDIA graphics card:
+
+```bash
+cd ~/Documents/YIELDFLOW && sudo ./deploy/setup-local-ai.sh
+```
+
+Restart the laptop afterwards and type `yieldflow llm-check`. If the graphics driver causes display problems, open Zorin's **Additional Drivers** app and go back to "nouveau". To leave the graphics driver alone, add `--skip-nvidia` to the command. YieldFlow also works without this step, only slower.
+
+### Posts on social media (off; nothing depends on them)
+
+- **Bluesky:** one automatic post a day about a product that is really on sale. Create an app password at **bsky.app → Settings → Privacy and security → App passwords**, put it in `secrets.toml` (never your main password), and set `enabled = true` under `[marketing]` in `config.toml`.
+- **Metricool:** a ready-made posting plan once a month, which you import into Metricool's free plan. Set `enabled = true` and your `networks` under `[metricool]`.
+- **Pinterest, Facebook, LinkedIn and Reddit texts, and Today's pin**, are switched off, because you'd have to post them yourself. `manual_promotions = true` and `daily_pin = true` under `[marketing]` bring them back.
+
+Details: [docs/MARKETING.md](docs/MARKETING.md).
+
+### Ko-fi (only after asking your accountant)
+
+Ko-fi pays straight into PayPal and takes 5%, but doesn't collect sales tax or VAT for you, and we found no sign that people look for planners there. Switch it on in the Marketplaces tab if you still want it. Ko-fi forbids robots, so you upload by hand.
+
+### Google Trends access
+
+Google's official Trends connection is invitation-only and free. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends and tell me if you're accepted.
+
+### Not possible
+
+Facebook Marketplace doesn't allow downloadable products, and Etsy charges $0.20 per listing before any sale. The others we checked are in the [capability matrix](docs/MARKETPLACE_CAPABILITY_MATRIX.md#looked-at-and-not-added).
+
+## Controls
+
+| Control Center button | In the terminal | What happens |
+|---|---|---|
+| **Start** | `yieldflow start` | Turns YieldFlow on, with its 30-minute timer |
+| **Pause** / **Resume** | `yieldflow pause` / `resume` | Finishes the current step, then waits / carries on |
+| **Emergency stop** | `yieldflow stop` | Stops everything, for every marketplace, until you press Start |
+| **Run now** | `yieldflow run` | Does one round straight away |
+| The switch on each marketplace card | `yieldflow marketplaces off gumroad` | Leaves that marketplace alone; what's on sale stays on sale |
+
+- Buyers can always buy and download. The shops run on Amazon, Gumroad, Payhip and Cloudflare, not on your laptop.
+- Switching the laptop off is always safe. Unfinished work continues next time.
+- To watch it work, open **YieldFlow Monitor** from the app menu.
+- Prices: YieldFlow sets them. To choose one yourself, use the **Prices** tab, or `yieldflow reprice <product> 4.99`. If you happen to see 3 or more comparable prices somewhere, `yieldflow comps <product> 4.99 3.50 6.00` prices yours just below them.
+
+## Example `~/yieldflow-data/secrets.toml`
+
+You only need the lines for the parts you use. The Control Center writes the Gumroad one for you.
 
 ```toml
 # Local secrets. Never commit or share this file.
-[paypal]
+[gumroad]
+access_token = "saved by the Control Center"
+
+[paypal]                     # your own store, test mode
 sandbox_client_id = "paste here"
 sandbox_client_secret = "paste here"
-# live_client_id = ""        # only for going live (step 7)
+# live_client_id = ""        # only for real payments
 # live_client_secret = ""
 
-[cloudflare]
+[cloudflare]                 # your own store
 api_token = "paste here"
 account_id = "paste here"
 
 [payhip]
-api_key = "paste here"       # optional (step 1)
+api_key = "paste here"       # optional
 
-[bluesky]                    # optional (free promotion, see below)
+[bluesky]                    # optional
 handle = "yourshop.bsky.social"
 app_password = "paste here"  # an app password, never your main password
 
 # [store] admin_token is added automatically by `yieldflow store setup`.
 ```
-
-## The one-button way
-
-Open **YieldFlow Control Center** and press **Sell!**. YieldFlow then makes products, puts the ones you approve on sale on Gumroad, posts one a day on Bluesky and records sales, every 30 minutes while the laptop is on. The Sell window shows anything still missing, and you can paste your Gumroad access token there.
-
-- **Also approve products for me** is a separate tick box, off unless you tick it. The automatic checks can't tell whether a fact is right, so products about safety, health, children, law or money still wait for you.
-- **Today's pin** opens by itself once a day when something is on sale: click **Open in Pinterest**, choose a board, press Save, click **Done**.
-- To stop: **Turn Sell mode off** in the same window, or press **Stop** to halt everything.
-
-## Every week (a few minutes)
-
-6. YieldFlow researches demand, prefers topics that sell all year round, creates up to **3 products a week**, checks them and prices them. Each product comes as printable PDFs (US Letter and A4) plus an editable bundle: a Word document, an Excel tracker and a CSV list. **Nothing is put on sale until you approve it.**
-   - **Easiest way to run YieldFlow without the terminal:** open **YieldFlow Control Center** from the app menu (or type `yieldflow center`). Start/pause/stop, review and approve products, copy-paste help for Payhip, prices, sales and problems are all there. (After `git pull`, run `./deploy/install-laptop.sh` once to get the app-menu entry.)
-   - To watch YieldFlow work live (progress bars, products moving through their steps, demand checks, uploads, sales, problems), open **YieldFlow Monitor** from the app menu, or type `yieldflow monitor --web`. In a terminal, `yieldflow monitor` shows the same thing.
-   - `yieldflow ops --open` shows everything on one page, including a "Needs you" list.
-   - `yieldflow listings` shows each product waiting for you. Look at its folder in `~/yieldflow-data/listing-queue/` (files, cover, description, price), then type `yieldflow approve <product>`, or `yieldflow reject <product>`. To approve only one place, add `--marketplace payhip`, `store`, `gumroad` or `kofi`.
-   - After you approve, YieldFlow publishes it on the next run (or straight away with `yieldflow publish`) and then checks that the product page is really live.
-   - **Your own store:** publishing is automatic after approval. To skip approval for your own store only, set `auto_publish = true` under `[site]` in `config.toml`.
-   - **Payhip:** you add products there yourself, because Payhip blocks automated browsers. Sign in to Payhip in your normal browser, then type `yieldflow paste <product>`. A small window copies the title, price, description and files one at a time for you to paste. When it's live, paste its Payhip link into the same window.
-   - Optional, about 30 seconds: the instructions include links to similar products on Etsy and Gumroad. If you see 3 or more comparable prices, type them in (for example `yieldflow comps <product> 4.99 3.50 6.00`). YieldFlow will price yours just below them and update your store's price on the next run.
-   - `yieldflow sales --sync` shows sales, PayPal's actual fees, refunds and anything that needs your attention, such as disputes. Test purchases are shown separately with `--test` and never count as earnings.
-
-## Going live (only when you decide, after steps 4 and 5)
-
-7. **Switch to real payments.** Until you do this, no real money can be taken.
-   1. On **developer.paypal.com → Apps & Credentials**, flip the switch to **Live**, create an app called `YieldFlow`, and copy its Client ID and Secret into `secrets.toml` as `live_client_id` and `live_client_secret`.
-   2. In `config.toml` under `[payments]`, set `mode = "live"` **and** `go_live = true`. Both are needed on purpose.
-   3. Run `yieldflow store setup` again. The test banner disappears and the store takes real PayPal payments.
-   - PayPal's US fee is about **3.49% + $0.49 per sale**, with no monthly fee. If a buyer opens a dispute, PayPal charges **$15**. YieldFlow flags disputes in `yieldflow sales`, and you answer them in PayPal's Resolution Center.
-
-## Optional, whenever you like
-
-- **Free promotion on Bluesky (about 5 minutes).** Once products are on sale, YieldFlow can post one a day to a Bluesky account, marked as an automated shop account. Create a free account at **bsky.app**, then go to **Settings → Privacy and security → App passwords**, add one called `YieldFlow` and paste your handle and that app password into `secrets.toml` (see the example above). Never use your main Bluesky password here. Type `yieldflow marketing preview` to see the next post, then set `enabled = true` under `[marketing]` in `config.toml` to let it post by itself. Details: `docs/MARKETING.md`.
-
-- **Metricool (free plan, about 5 minutes a month).** Metricool's Free plan has no API, and its terms only allow connecting software through the API, so YieldFlow can't post through Metricool by itself. Instead it writes a ready-made posting plan once a month (at most 12 posts, never more than the Free plan's 20, at most one a day). To use it: connect your social accounts in Metricool, then in `config.toml` under `[metricool]` set `enabled = true` and list your networks, for example `networks = ["Facebook", "Instagram", "Threads"]`. Each month, upload the newest file from `~/yieldflow-data/metricool/` in Metricool's planner with its CSV import option. The posts arrive as drafts for you to check, unless you set `draft = false`. For a perfect match, download Metricool's CSV template once and save it as `~/yieldflow-data/metricool-template.csv`. Details: `docs/MARKETING.md`.
-
-- **Sell on Gumroad too (free account, about 5 minutes once).** Gumroad handles sales tax and VAT for you. After this, YieldFlow puts each product you approve on Gumroad by itself through Gumroad's official API: it creates it as a draft, uploads the files, adds the cover and publishes it, then checks that it's live and counts its sales.
-  1. Sign up free at **gumroad.com** (no plan to buy). In **Settings → Payments**, add where Gumroad should pay you. Gumroad won't publish anything until this is done, and YieldFlow never touches payout settings.
-  2. Go to **Settings → Advanced → Applications**. Create an application named `YieldFlow`, with redirect URI `http://127.0.0.1`. Click **Generate access token** and paste the token into `secrets.toml`:
-     ```toml
-     [gumroad]
-     access_token = "paste here"
-     ```
-  3. Type `yieldflow gumroad` to check the connection. From now on each product waits for your approval for Gumroad too (`yieldflow approve <product>` covers every place, or add `--marketplace gumroad`). Nothing goes on Gumroad before you approve it.
-  - Gumroad only takes cover pictures from a web address. Until a product is also on your own store, it goes on Gumroad without one and YieldFlow adds it later; or add `images/cover-1600x1200.png` from its folder in Gumroad yourself.
-  - If the automatic upload ever stops, `yieldflow listings` says why, and `PUBLISH-ON-GUMROAD.md` in the product's folder has the by-hand steps.
-  - Stopping it: delete the `[gumroad]` lines, or revoke the token in Gumroad under **Settings → Advanced → Applications**.
-
-- **Ko-fi (only after asking your accountant).** Ko-fi pays straight into PayPal and takes 5%, but unlike Payhip and Gumroad it doesn't collect sales tax or VAT for you, so an EU or UK buyer would leave you with a VAT bill to sort out. If your accountant is fine with that: create a free account at **ko-fi.com**, connect PayPal there, and add `"kofi"` to `marketplaces` under `[publishing]` in `config.toml`. Each approved product then gets a `PUBLISH-ON-KOFI.md` sheet. Ko-fi forbids robots, so you upload it yourself and then type the `yieldflow listed <product> kofi <link>` line the sheet gives you.
-
-- **Not possible:** Facebook Marketplace doesn't allow downloadable products at all, and Etsy charges $0.20 per listing up front. Details and the other places checked are in `docs/MARKETPLACES.md`.
-
-- **See what YieldFlow found.** Run `yieldflow dashboard --open`. It lists every opportunity, why it was chosen or rejected, and links to the evidence.
-- **Google Trends access.** Google's official Trends API is invitation-only. If you'd like YieldFlow to use it, apply at developers.google.com/search/apis/trends with your Google account. It's free, but approval isn't guaranteed. Tell me if you're accepted.
-
-## Controls
-
-- `yieldflow start` turns YieldFlow on (and its 30-minute timer).
-- `yieldflow pause` stops new work after the current step. `yieldflow resume` carries on.
-- `yieldflow stop` stops everything safely until you type `yieldflow start`.
-- Customers can always buy and download, because the shops run on Cloudflare and Payhip, not your laptop.
-- Switching the laptop off is always safe. Unfinished work continues next time.

@@ -32,8 +32,10 @@ CONFIRMABLE = {
     ("gumroad", "risk_review"): (True, "Gumroad's risk review is finished"),
     ("gumroad", "ratings_on"): (False, "Ratings are switched on for this product"),
     ("kdp", "account_ready"): (True, "My KDP account has my tax and bank details"),
+    ("kdp", "inside_shown"): (False, "I added the pictures of the inside on Amazon"),
     ("google_books", "account_approved"): (True, "Google has approved my partner account"),
 }
+OPTIONAL = {("kdp", "inside_shown")}        # worth doing, but he may skip it, and then he isn't asked again
 
 
 @dataclass
@@ -47,24 +49,29 @@ class Rule:
     confirm: str = ""          # the question the owner can answer, if any
 
 
-def confirm(conn: sqlite3.Connection, mp: str, key: str, yes: bool, pid: str = "") -> str:
-    """Record what the owner says about a rule no API reports."""
-    if (mp, key) not in CONFIRMABLE:
+def confirm(conn: sqlite3.Connection, mp: str, key: str, yes: bool, pid: str = "", skip: bool = False) -> str:
+    """Record what the owner says about a rule no API reports: done, not done
+    after all, or (``skip``, for an optional step) not wanted."""
+    if (mp, key) not in CONFIRMABLE or (skip and (mp, key) not in OPTIONAL):
         raise ValueError("That isn't something to confirm.")
     account, question = CONFIRMABLE[(mp, key)]
     if account:
         pid = ""
     elif not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
         raise KeyError(f"no product {pid!r}")
+    value = "skipped" if skip else "yes" if yes else None
     with conn:
-        if yes:
-            conn.execute("INSERT INTO eligibility_facts (marketplace, product_id, key, value, source, at) VALUES (?, ?, ?, 'yes', 'owner', ?)"
-                         " ON CONFLICT (marketplace, product_id, key) DO UPDATE SET value = 'yes', source = 'owner', at = excluded.at",
-                         (mp, pid, key, now()))
+        if value:
+            conn.execute("INSERT INTO eligibility_facts (marketplace, product_id, key, value, source, at) VALUES (?, ?, ?, ?, 'owner', ?)"
+                         " ON CONFLICT (marketplace, product_id, key) DO UPDATE SET value = excluded.value, source = 'owner', at = excluded.at",
+                         (mp, pid, key, value, now()))
         else:
             conn.execute("DELETE FROM eligibility_facts WHERE marketplace = ? AND product_id = ? AND key = ?", (mp, pid, key))
-        log_event(conn, pid or None, "eligibility", f"{mp} {key}: {'confirmed by the owner' if yes else 'taken back by the owner'}")
-    return f"Noted: {question[0].lower() + question[1:]}." if yes else "Taken back."
+        said = {"yes": "confirmed", "skipped": "skipped", None: "taken back"}[value]
+        log_event(conn, pid or None, "eligibility", f"{mp} {key}: {said} by the owner")
+    if skip:
+        return "Skipped. You won't be asked about this one again."
+    return f"Noted: {question if question.startswith('I ') else question[0].lower() + question[1:]}." if yes else "Taken back."
 
 
 def _usd(cents: int) -> str:
@@ -78,7 +85,9 @@ class Discovery:
         from .. import finance
 
         self.conn, self.cfg = conn, cfg
-        self.facts = {(r["marketplace"], r["product_id"], r["key"]): r["at"] for r in conn.execute("SELECT * FROM eligibility_facts WHERE value = 'yes'")}
+        self.facts, self.skipped = {}, {}
+        for r in conn.execute("SELECT * FROM eligibility_facts"):
+            (self.facts if r["value"] == "yes" else self.skipped)[(r["marketplace"], r["product_id"], r["key"])] = r["at"]
         self.sold: dict[tuple[str, str], int] = {}
         self.payhip_sales = self.gumroad_balance = 0
         for r in finance.ledger(conn, "live"):
@@ -98,8 +107,12 @@ class Discovery:
     # -- one rule each
     def _said(self, mp: str, key: str, text: str, pid: str = "") -> Rule:
         account, question = CONFIRMABLE[(mp, key)]
-        at = self.facts.get((mp, "" if account else pid, key))
-        return Rule(key, text, DONE if at else UNKNOWN, source=f"you confirmed it on {at[:10]}" if at else "only you can see this", confirm=question)
+        about = (mp, "" if account else pid, key)
+        if at := self.facts.get(about):
+            return Rule(key, text, DONE, source=f"you confirmed it on {at[:10]}", confirm=question)
+        if at := self.skipped.get(about):
+            return Rule(key, text, OPEN, source=f"you skipped it on {at[:10]}", confirm=question)
+        return Rule(key, text, UNKNOWN, source="only you can see this", confirm=question)
 
     def _money(self, key: str, text: str, have: int, need: int) -> Rule:
         have = max(0, have)
@@ -134,7 +147,15 @@ class Discovery:
             return [Rule("sale", "One sale of this product that wasn't refunded", DONE if n else OPEN, f"{n} sold", source="YieldFlow's sales records"),
                     Rule("category", "A category", DONE if row and row["c"] else OPEN, source="YieldFlow sets it"),
                     self._said("gumroad", "ratings_on", "Ratings switched on (Gumroad: the product's Share tab)", pid)]
+        if mp == "kdp":
+            return [self._said("kdp", "inside_shown", "Pictures of the inside on the book's page. It's in search without them, but shoppers see "
+                               "only the cover", pid)]
         return []
+
+    def inside_missing(self, pid: str) -> bool:
+        """A paperback on sale whose shoppers can't look inside, as far as the owner has said."""
+        about = ("kdp", pid, "inside_shown")
+        return ("kdp", pid) in self.live and about not in self.facts and about not in self.skipped
 
     def open_for(self, mp: str, pid: str) -> bool | None:
         """True: its shoppers can find it. False: not yet. None: this place has no shoppers of its own."""
@@ -157,12 +178,17 @@ class Discovery:
 
 
 def next_steps(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
-    """What the owner can do now to be found by more shoppers, once the sales
-    are there. Empty until a marketplace's own threshold is really reached."""
+    """What the owner can do now to be found, and picked, by more shoppers.
+    Nothing about Payhip or Gumroad until their own threshold is really reached."""
     from . import distribution
 
     d, out = Discovery(conn, cfg), []
-    live = {mp: [pid for m, pid in sorted(d.live) if m == mp] for mp in ("payhip", "gumroad")}
+    live = {mp: [pid for m, pid in sorted(d.live) if m == mp] for mp in ("payhip", "gumroad", "kdp")}
+    todo = [pid for pid in live["kdp"] if d.inside_missing(pid)]
+    if todo and distribution.is_enabled(conn, cfg, "kdp"):
+        out.append({"what": f"Show Amazon's shoppers the inside of {len(todo)} book(s) (about 5 minutes each, free)",
+                    "detail": "Amazon shows no sample pages for planners without an ISBN, so people see only the cover. The pictures are ready: "
+                              "see Your turn in the Marketplaces tab."})
     if live["payhip"] and d.payhip_sales >= PAYHIP_SALES and distribution.is_enabled(conn, cfg, "payhip"):
         todo = [pid for pid in live["payhip"] if ("payhip", pid, "listed") not in d.facts]
         if todo:

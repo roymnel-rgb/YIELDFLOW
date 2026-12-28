@@ -261,6 +261,12 @@ def test_switched_off_means_left_alone_and_sales_still_count(shop):
         distribution.set_enabled(conn, cfg, "etsy", True)
 
 
+def test_switching_on_a_place_where_tax_may_be_his_own_job_says_so(conn, cfg):
+    for mp, tax in (("google_books", True), ("kofi", True), ("kdp", False), ("payhip", False)):
+        assert ("accountant" in distribution.set_enabled(conn, cfg, mp, True)) is tax, mp
+        assert "accountant" not in distribution.set_enabled(conn, cfg, mp, False)
+
+
 def test_daily_limit_spreads_new_listings_and_cannot_pass_gumroads_own(shop):
     cfg, conn, pid = shop
     cfg.limits["new_listings_per_day"] = 1

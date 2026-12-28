@@ -34,7 +34,8 @@ CLASS_TEXT = {
     NO: "Unsupported",
 }
 
-# The questions the owner asked for every platform, in his order.
+# The questions the owner asked for every platform, in his order. The last one
+# was added because the answer decides where he is the seller for tax purposes.
 FIELDS = [
     ("registration", "Registration costs"),
     ("listing", "Listing costs"),
@@ -47,6 +48,7 @@ FIELDS = [
     ("ai", "AI-generated content rules"),
     ("auth", "Authentication"),
     ("automation", "Automation restrictions"),
+    ("tax", "Who collects sales tax and VAT"),
 ]
 
 OPERATIONS = [
@@ -87,11 +89,12 @@ PLATFORMS: list[Platform] = [
             "api": "None for publishing or for reports.",
             "publishing": "By hand on KDP's website. [At most 2 new titles per format per week](https://kdp.amazon.com/en_US/help/topic/G202172740), counted from Sunday 00:00 UTC. [Title, subtitle and author are locked 72 hours after a book goes on sale](https://kdp.amazon.com/en_US/help/topic/G200736410); a [pen name is allowed, the same one on all your books](https://kdp.amazon.com/en_US/help/topic/G2BWJN2BY98T5PV2).",
             "sales": "By hand: download the [Prior Months' Royalties report](https://kdp.amazon.com/en_US/help/topic/G200641190) and import it.",
-            "discovery": "Amazon search and browse categories. Placement depends on [sales history, availability, how long a book has been listed and its popularity](https://kdp.amazon.com/en_US/help/topic/GATLM5TG2NFRXQ89), plus the title, [7 keywords](https://kdp.amazon.com/en_US/help/topic/G201298500) and [3 categories](https://kdp.amazon.com/en_US/help/topic/G200652170).",
+            "discovery": "Amazon search and browse categories. Placement depends on [sales history, availability, how long a book has been listed and its popularity](https://kdp.amazon.com/en_US/help/topic/GATLM5TG2NFRXQ89), plus the title, [7 keywords](https://kdp.amazon.com/en_US/help/topic/G201298500) and [3 categories](https://kdp.amazon.com/en_US/help/topic/G200652170). Books without an ISBN get [no sample pages](https://kdp.amazon.com/en_US/help/topic/GGE5T76TWKA85DJM), so you add pictures of the inside with Amazon's free [A+ Content](https://kdp.amazon.com/en_US/help/topic/G8EP5W6H9CY7T8GS); YieldFlow draws them.",
             "eligibility": "None to be searchable. Review takes [up to 72 hours, longer for a first book, and possibly 3 to 4 weeks for low-content books](https://kdp.amazon.com/en_US/help/topic/G202173620).",
             "ai": "Allowed, but you [must tell KDP about AI-generated text, images or translations](https://kdp.amazon.com/en_US/help/topic/G200672390) for every title, even if edited heavily. YieldFlow's sheet says exactly what to answer.",
             "auth": "Your own Amazon sign-in. One account per person.",
             "automation": "The [terms](https://kdp.amazon.com/terms-and-conditions) allow one account and nobody else using it, so YieldFlow never signs in or uploads. Planners and log books must be ticked as [low-content](https://kdp.amazon.com/en_US/help/topic/GGE5T76TWKA85DJM), and [very short or repetitive books are refused](https://kdp.amazon.com/en_US/help/topic/G200952510).",
+            "tax": "Amazon. Its [terms](https://kdp.amazon.com/terms-and-conditions) (5.4.9) make it responsible for collecting and paying the tax on its sales of your books. Income tax on your royalties is yours.",
         },
         ops={
             "create": (PARTIAL, "YieldFlow prepares every field; you paste them into KDP"),
@@ -100,7 +103,7 @@ PLATFORMS: list[Platform] = [
             "publish": (OWNER, "you press Publish on KDP"),
             "sales": (PARTIAL, "you download KDP's report; YieldFlow reads it"),
             "refunds": (PARTIAL, "in the same report"),
-            "discovery": (FULL, "nothing to join: every live paperback is in Amazon search"),
+            "discovery": (FULL, "nothing to join: every live paperback is in Amazon search. The pictures of the inside are yours to upload"),
         },
         tested="The package is built and checked against KDP's published measurements in automated tests. No book has been uploaded to KDP yet.",
     ),
@@ -120,6 +123,7 @@ PLATFORMS: list[Platform] = [
             "ai": "No rule against AI-made products. The [terms](https://gumroad.com/terms) forbid false claims about format, length, licensing or authorship.",
             "auth": "An access token you create once in your Gumroad settings.",
             "automation": "The [terms](https://gumroad.com/terms) forbid automated use of its web pages, fake reviews and fake urgency. YieldFlow uses only the API. Your account can create 10 products a day (read from the account on 2026-12-28).",
+            "tax": "Gumroad, [worldwide, as the merchant of record](https://gumroad.com/help/article/121-sales-tax-on-gumroad). Income tax is yours.",
         },
         ops={
             "create": (FULL, "official API"),
@@ -148,6 +152,7 @@ PLATFORMS: list[Platform] = [
             "ai": "No rule found in Payhip's [terms](https://payhip.com/terms) or help pages.",
             "auth": "Your own sign-in. The API key only covers coupons, licence keys and webhook signatures.",
             "automation": "The terms don't mention robots, but Payhip's security check blocked YieldFlow's browser in December 2026. YieldFlow doesn't disguise itself, so browser uploads stay off.",
+            "tax": "Payhip, for the [EU, UK and Canada](https://payhip.com/features/vat-taxes) and since July 2026 for [US states except Colorado, Missouri, Mississippi and Wyoming](https://help.payhip.com/article/392-us-sales-tax). Income tax is yours.",
         },
         ops={
             "create": (OWNER, "no API; copy-paste helper"),
@@ -176,6 +181,7 @@ PLATFORMS: list[Platform] = [
             "ai": "No AI rule found. The [content policy](https://support.google.com/books/partner/answer/1067634?hl=en) refuses repetitive or low-value text and misleading titles, and wants real depth.",
             "auth": "Your own Google sign-in.",
             "automation": "No upload API, so YieldFlow never signs in. Write-in books must be sold [without copy protection](https://support.google.com/books/partner/answer/166501?hl=en).",
+            "tax": "Not clear. Google says that for books it [may not be the seller, and that the seller then works out the sales tax](https://support.google.com/googleplay/answer/2850368). Ask your accountant before you switch this on.",
         },
         ops={
             "create": (PARTIAL, "YieldFlow prepares every field; you paste them"),
@@ -203,7 +209,8 @@ PLATFORMS: list[Platform] = [
             "eligibility": "Both owner switches, `mode = \"live\"` and `go_live = true`. YieldFlow never sets them.",
             "ai": "Not applicable.",
             "auth": "A token YieldFlow generated for this laptop.",
-            "automation": "None. You are the seller here, so sales tax and VAT are yours to handle ([docs/TAX_AND_LEGAL_GEORGIA.md](TAX_AND_LEGAL_GEORGIA.md)).",
+            "automation": "None.",
+            "tax": "You: you are the seller here ([docs/TAX_AND_LEGAL_GEORGIA.md](TAX_AND_LEGAL_GEORGIA.md)). Buyers in the EU and UK are sent to your Payhip page.",
         },
         ops={
             "create": (FULL, "own admin API"),
@@ -231,7 +238,8 @@ PLATFORMS: list[Platform] = [
             "eligibility": "None known.",
             "ai": "Not assessed this time.",
             "auth": "Your own sign-in.",
-            "automation": "Its terms forbid robots. It doesn't collect sales tax or VAT for you ([docs/MARKETPLACES.md](MARKETPLACES.md)).",
+            "automation": "Its terms forbid robots.",
+            "tax": "You: Ko-fi doesn't collect it ([docs/MARKETPLACES.md](MARKETPLACES.md)).",
         },
         ops={
             "create": (OWNER, "no API; upload sheet"),

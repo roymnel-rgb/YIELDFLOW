@@ -20,6 +20,7 @@ def load_fields(folder: Path) -> list[tuple[str, str]]:
     for name in data["files"]:
         out.append((f"File to upload: {name}", str(folder / "upload-these-files" / name)))
     out.append(("Cover image", str(folder / data["cover_image"])))
+    out += [(f"Picture of the inside {i}", str(folder / name)) for i, name in enumerate(data.get("more_images", []), 1)]
     out.append(("Tags", ", ".join(data["tags"])))
     return out
 

@@ -29,6 +29,7 @@ def test_nothing_is_open_before_the_first_sale_except_the_bookshops(conn, cfg):
     assert d.waiting(pid, "kdp") is None and d.waiting(pid, "store") is None
     assert "Gumroad's Discover doesn't show it" in d.waiting(pid, "gumroad") and "$0.00 of $100.00" in d.waiting(pid, "gumroad")
     assert "Payhip's marketplace doesn't show it" in d.waiting(pid, "payhip") and "$0.00 of $50.00" in d.waiting(pid, "payhip")
+    eligibility.confirm(conn, "kdp", "inside_shown", True, pid)
     assert eligibility.next_steps(conn, cfg) == [], "nothing for him to do yet"
 
 
@@ -85,6 +86,26 @@ def test_only_the_owner_can_vouch_for_what_no_api_reports_and_he_can_take_it_bac
     assert eligibility.confirm(conn, "gumroad", "ratings_on", True, pid)
 
 
+def test_a_book_on_sale_asks_once_for_pictures_of_its_inside(conn, cfg):
+    a, b = finished(conn, "a", title="A"), finished(conn, "b", title="B")
+    on_sale(conn, a, "kdp")
+    on_sale(conn, b, "google_books")                         # Google shows sample pages by itself
+    (step,) = eligibility.next_steps(conn, cfg)
+    assert "the inside of 1 book(s)" in step["what"] and "no sample pages" in step["detail"]
+    said = lambda: eligibility.report(conn, cfg)["kdp"]["products"][0]  # noqa: E731
+    assert said()["open"] and said()["rules"][0]["state"] == "unknown", "it is in Amazon's search either way"
+    assert "won't be asked" in eligibility.confirm(conn, "kdp", "inside_shown", False, a, skip=True)
+    assert eligibility.next_steps(conn, cfg) == [] and said()["rules"][0]["source"].startswith("you skipped it on 20")
+    assert "I added the pictures" in eligibility.confirm(conn, "kdp", "inside_shown", True, a)
+    assert eligibility.next_steps(conn, cfg) == [] and said()["rules"][0]["state"] == "done"
+    eligibility.confirm(conn, "kdp", "inside_shown", False, a)
+    assert len(eligibility.next_steps(conn, cfg)) == 1
+    distribution.set_enabled(conn, cfg, "kdp", False)
+    assert eligibility.next_steps(conn, cfg) == [], "switched off means left alone"
+    with pytest.raises(ValueError):
+        eligibility.confirm(conn, "gumroad", "ratings_on", False, a, skip=True)       # not one he can skip
+
+
 # ------------------------------------------------------------- the matrix
 
 def test_every_platform_answers_every_question_the_owner_asked():
@@ -109,7 +130,7 @@ def test_the_matrix_document_is_up_to_date():
 
 @pytest.mark.parametrize("mp,official", [
     ("kdp", r"https://kdp\.amazon\.com/"), ("gumroad", r"https://(gumroad\.com|github\.com/antiwork/gumroad)/"),
-    ("payhip", r"https://(help\.)?payhip\.com/"), ("google_books", r"https://support\.google\.com/books/")])
+    ("payhip", r"https://(help\.)?payhip\.com/"), ("google_books", r"https://support\.google\.com/(books|googleplay)/")])
 def test_every_rule_we_build_on_links_to_the_marketplaces_own_page(mp, official):
     links = re.findall(r"\]\((https?://[^)\s]+)\)", " ".join(cap.BY_KEY[mp].facts.values()))
     assert len(links) >= 4 and [u for u in links if not re.match(official, u)] == []

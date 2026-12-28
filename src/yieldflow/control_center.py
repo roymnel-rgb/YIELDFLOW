@@ -385,7 +385,8 @@ def open_folder(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str = "") -
     folder = cfg.queue_dir / pid
     if not folder.is_dir():
         raise ActionError("That product's listing folder doesn't exist yet (it appears after the quality check).")
-    if mp in books.FOLDERS and not books.package_current(conn, cfg, pid, mp):
+    waiting = conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state NOT IN ('published', 'verified')", (pid, mp))
+    if mp in books.FOLDERS and waiting.fetchone() and not books.package_current(conn, cfg, pid, mp):
         _ready_uploads(conn, cfg)               # the title, wording or author changed: never let him upload the old files
         if not books.package_current(conn, cfg, pid, mp):
             raise ActionError("YieldFlow is making these files again, because something about the book changed. Try again in a few minutes.")
@@ -453,12 +454,14 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         return record_link(conn, cfg, _need_id(body), _market(body), str(body.get("url", "")))
     if a == "submitted":
         return mk.mark_submitted(conn, cfg, _need_id(body), _market(body))
+    if a == "refused":
+        return mk.mark_refused(conn, _need_id(body), _market(body))
     if a == "changed":
         pid, mp = _need_id(body), _market(body)
         return f"Noted: {NAMES[mp]} is up to date." if mk.confirm_change(conn, cfg, pid, mp) else "It was already up to date."
     if a == "confirm_rule":
         pid = _need_id(body) if body.get("id") else ""
-        return eligibility.confirm(conn, _market(body), str(body.get("key", "")), body.get("yes") is True, pid)
+        return eligibility.confirm(conn, _market(body), str(body.get("key", "")), body.get("yes") is True, pid, body.get("skip") is True)
     if a == "suggestion":
         return suggestion(conn, cfg, body)
     if a == "add_cost":
@@ -484,6 +487,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         if url and not url.startswith("https://"):
             raise ActionError("The page link must start with https://")
         d = pipeline.add_competitor_prices(conn, cfg, pid, prices, "owner-observed", url)
+        pipeline.refresh_listing(conn, cfg, pid)
         msg = f"Saved {len(prices)} competitor price(s). New price: {d.price:.2f} {cfg.currency} ({d.source})."
         if len(prices) < 3:
             msg += " Tip: 3 or more prices give a fairer price."
@@ -492,6 +496,7 @@ def act(conn: sqlite3.Connection, cfg: Config, body: dict, adapters: dict | None
         pid = _need_id(body)
         price = _prices([body.get("price", "")])[0]
         d = pipeline.reprice(conn, cfg, pid, price, "owner override")
+        pipeline.refresh_listing(conn, cfg, pid)
         return f"Price set to {d.price:.2f} {cfg.currency} ({d.source})."
     if a == "retry_job":
         try:

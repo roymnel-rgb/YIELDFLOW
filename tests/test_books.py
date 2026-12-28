@@ -106,6 +106,8 @@ def test_a_damaged_or_missing_file_is_caught(book):
     f = books.files(cfg, "x")
     f["cover"].write_bytes(f["interior"].read_bytes())
     assert "cover fits the page count" in failing(cfg, p, d)
+    Image.new("RGB", (970, 300)).save(f["inside2"])
+    assert "pictures of the inside fit Amazon's rules" in failing(cfg, p, d)
     f["cover"].unlink()
     assert failing(cfg, p, d) == {"files made"}
 
@@ -124,7 +126,7 @@ def test_the_kdp_package_has_everything_and_answers_the_ai_question(ready):
     cfg, conn, pid = ready
     sheet = books.prepare_package(conn, cfg, pid, "kdp")
     out = cfg.queue_dir / pid / "amazon-kdp"
-    assert {x.name for x in out.iterdir()} == {f"{pid}-interior.pdf", f"{pid}-cover.pdf", "listing.json"}
+    assert {x.name for x in out.iterdir()} == {f"{pid}-interior.pdf", f"{pid}-cover.pdf", "listing.json", "inside-1.jpg", "inside-2.jpg", "inside-3.jpg"}
     text, d = sheet.read_text(), json.loads((out / "listing.json").read_text())
     assert "AI-generated content: Yes" in text and "drafted by AI" in text, "Amazon requires this answer"
     assert "Low-content book" in text and "without an ISBN" in text and "Rights and Pricing" in text
@@ -132,6 +134,8 @@ def test_the_kdp_package_has_everything_and_answers_the_ai_question(ready):
         assert value in text
     assert "PayPal" in text, "he is told that Amazon doesn't pay to PayPal"
     assert set(re.findall(r"</?([a-z0-9]+)", d["description_html"])) <= books.KDP_HTML_TAGS
+    after = text.partition(f"## {books.INSIDE_HEADING}")[2].partition("\n---\n")[0]
+    assert "Standard Image & Text Overlay" in after and all(f"`amazon-kdp/{x['file']}`: {x['alt']}" in after for x in d["pictures"])
 
 
 def test_the_google_package_uses_the_colour_planner(ready):
@@ -164,8 +168,9 @@ def test_a_book_that_waits_for_its_upload_is_made_again_when_something_changes(r
     assert conn.execute("SELECT COUNT(*) FROM listing_log").fetchone()[0] == log, "still waiting for the same upload: no news"
 
 
-def test_the_title_of_a_paperback_on_sale_never_changes(ready):
+def test_the_title_and_author_of_a_paperback_on_sale_never_change(ready):
     cfg, conn, pid = ready
+    cfg.kdp_author = "First Name"
     first = catalogue.details(conn, cfg, pid, "kdp")
     mk.mark_submitted(conn, cfg, pid, "kdp")
 
@@ -175,11 +180,13 @@ def test_the_title_of_a_paperback_on_sale_never_changes(ready):
         with conn:
             conn.execute("UPDATE products SET content_json = ?", (json.dumps(content),))
 
+    cfg.kdp_author = "Second Name"
     rename("Relocation Day Checklist")                                # while Amazon is still checking the book
     mk.record_manual(conn, cfg, pid, "kdp", "https://www.amazon.com/dp/B0ABCDEFGH")
     rename("Third Title Checklist")
     now_ = catalogue.details(conn, cfg, pid, "kdp")
-    assert (now_["title"], now_["subtitle"]) == (first["title"], first["subtitle"]), "what he sent in is what Amazon shows for good"
+    assert [now_[k] for k in ("title", "subtitle", "author")] == [first[k] for k in ("title", "subtitle", "author")], (
+        "what he sent in is what Amazon shows for good")
     assert not {"title", "subtitle"} & {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "kdp")}
     assert "Third Title" in catalogue.details(conn, cfg, pid, "gumroad")["title"], "elsewhere it can change"
 

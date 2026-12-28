@@ -27,7 +27,7 @@ from .db import log_event, now
 from .llm import LLM, LLMUnavailable
 from .publishing import books, catalogue, discovery
 from .publishing.payhip import PayhipManualPublisher
-from .render import images, office, pdf, planner
+from .render import images, office, pdf, planner, previews
 
 MAX_ATTEMPTS = 3
 ACTIVE_STAGES = ("new", "generated", "rendered", "qa_passed")
@@ -149,6 +149,21 @@ def reprice(conn, cfg: Config, pid: str, override: float | None = None, override
     return decision
 
 
+def refresh_listing(conn, cfg: Config, pid: str) -> bool:
+    """After a price change, write the listing folder again at once instead of
+    on the next run. False if that has to wait for the run after all."""
+    try:
+        with single_instance(cfg.lock_path):
+            row = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+            if row["stage"] == "qa_passed":
+                step(conn, cfg, None, row)
+    except AlreadyRunning:
+        return False
+    except Exception:                       # the price is saved; the run tries again and records what is wrong
+        return False
+    return True
+
+
 def add_competitor_prices(conn, cfg: Config, pid: str, prices: list[float], source: str, url: str = "") -> pricing.PriceDecision:
     if not conn.execute("SELECT 1 FROM products WHERE id = ?", (pid,)).fetchone():
         raise KeyError(f"no product {pid!r}")
@@ -161,6 +176,10 @@ def add_competitor_prices(conn, cfg: Config, pid: str, prices: list[float], sour
                 (pid, p, cfg.currency, source, url, now()),
             )
     return reprice(conn, cfg, pid)
+
+
+# What the website keeps of a product for Gumroad, as /img/<product id><this>, in the order shoppers see them.
+PUBLIC_PICTURES = {"cover": ".png", "inside_1": "-inside-1.png", "inside_2": "-inside-2.png"}
 
 
 def product_files(cfg: Config, pid: str) -> dict:
@@ -180,6 +199,9 @@ def product_files(cfg: Config, pid: str) -> dict:
         # The full write-in planner (render/planner.py), in both paper sizes.
         "planner_letter": d / f"{pid}-planner-us-letter.pdf",
         "planner_a4": d / f"{pid}-planner-a4.pdf",
+        # Real pages of the planner, for the listing's picture gallery (render/previews.py).
+        "inside_1": d / "inside-1.png",
+        "inside_2": d / "inside-2.png",
     }
 
 
@@ -202,8 +224,11 @@ def render_planner(conn, cfg: Config, pid: str, content: dict, brief: dict, pric
     """The planner edition (download) and the paperback made from it."""
     files, record = product_files(cfg, pid), _record(cfg, pid, content, brief, price)
     title, subtitle = discovery.book_title(record)
-    planner.render_editions(record, discovery.family_for(record).key, files["planner_letter"], files["planner_a4"], title=title,
-                            subtitle=subtitle, author=cfg.store_name, accent=images.palette_for(pid)[0])
+    family = discovery.family_for(record).key
+    previews.render_inside(record, family, [files["inside_1"], files["inside_2"]], slug=pid, title=title, subtitle=subtitle,
+                           author=cfg.store_name)
+    planner.render_editions(record, family, files["planner_letter"], files["planner_a4"], title=title, subtitle=subtitle,
+                            author=cfg.store_name, accent=images.palette_for(pid)[0])
     books.ensure_files(cfg, record, _book_details(conn, cfg, record))
 
 
@@ -308,7 +333,7 @@ def add_planner(conn: sqlite3.Connection, cfg: Config, pid: str) -> bool:
     record = _record(cfg, pid, content, brief, row["price"])
     checks = books.check(cfg, record, _book_details(conn, cfg, record))
     if not all(c["ok"] for c in checks):
-        for key in ("planner_letter", "planner_a4"):
+        for key in ("planner_letter", "planner_a4", "inside_1", "inside_2"):
             product_files(cfg, pid)[key].unlink(missing_ok=True)
         with conn:
             log_event(conn, pid, "planner_failed", "; ".join(f"{c['name']}: {c['detail']}" for c in checks if not c["ok"])[:500])
@@ -466,9 +491,9 @@ def rebuild_site(conn: sqlite3.Connection, cfg: Config) -> Path:
         payments = {"client_id": pp[f"{cfg.paypal_env}_client_id"], "env": cfg.paypal_env}
     from .marketing import pins
 
-    # Approved for Gumroad: its cover has to be on the web, because Gumroad only takes covers from an address.
-    covers = [(f"{r['product_id']}.png", product_files(cfg, r["product_id"])["cover"]) for r in conn.execute(
+    # Approved for Gumroad: its pictures have to be on the web, because Gumroad only takes them from an address.
+    pictures = [(f"{r['product_id']}{end}", product_files(cfg, r["product_id"])[key]) for r in conn.execute(
         "SELECT product_id FROM listings WHERE marketplace = 'gumroad' AND approved_at IS NOT NULL AND state NOT IN ('rejected', 'pending_approval')"
-        " ORDER BY product_id")]
+        " ORDER BY product_id") for key, end in PUBLIC_PICTURES.items()]
     return storefront.build(products, cfg.site_dir, cfg.store_name, cfg.currency, payments, cfg.store_url,
-                            pins=pins.site_images(conn, cfg), covers=[c for c in covers if c[1].is_file()])
+                            pins=pins.site_images(conn, cfg), pictures=[x for x in pictures if x[1].is_file()])

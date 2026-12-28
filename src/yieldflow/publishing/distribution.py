@@ -94,6 +94,11 @@ CONNECT = {
     "gumroad": "YieldFlow needs your Gumroad access token once. Paste it in the Marketplaces tab.",
     "store": "Your own store isn't set up yet (SETUP_CHECKLIST.md).",
 }
+# Said once, when he switches one on: places where sales tax may be his own job.
+TAX_FIRST = {
+    "google_books": "Before you sell there, ask your accountant about sales tax: Google says it may not be the seller of books.",
+    "kofi": "You are the seller there, so sales tax and VAT are yours to handle. Ask your accountant first.",
+}
 
 
 # ------------------------------------------------------------------ switches
@@ -148,7 +153,12 @@ def set_enabled(conn: sqlite3.Connection, cfg: Config, mp: str, on: bool) -> str
         log_event(conn, None, "marketplace_on" if on else "marketplace_off", NAMES[mp])
     if not on:
         return f"{NAMES[mp]} is off. YieldFlow leaves it alone; anything already on sale there stays on sale."
-    return f"{NAMES[mp]} is on." + ("" if connected(cfg, mp) else " " + CONNECT[mp])
+    said = [f"{NAMES[mp]} is on."]
+    if not connected(cfg, mp):
+        said.append(CONNECT[mp])
+    if mp in TAX_FIRST:
+        said.append(TAX_FIRST[mp])
+    return " ".join(said)
 
 
 def undecided(conn: sqlite3.Connection, cfg: Config) -> list[str]:
@@ -235,8 +245,8 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
 
     ``key``/``label``: one of ``LABELS``. ``text``: what is going on. ``do``:
     what the owner can press (approve | upload | link | connect | retry |
-    changed), or None. ``also``: a second label, when two things are true at
-    once (on sale, but not in the marketplace's own search yet)."""
+    changed | inside), or None. ``also``: a second label, when two things are
+    true at once (on sale, but not in the marketplace's own search yet)."""
     from . import catalogue
 
     pid, mp, st = row["product_id"], row["marketplace"], row["state"]
@@ -264,6 +274,9 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
                                      "\"I've changed it\".", "changed")
             if mine := [d[0] for d in diff if d[0] in catalogue.chosen(conn, pid, mp)]:
                 return say("action", f"You chose a new {_and(mine)}. Copy it to {name}, then press \"I've changed it\".", "changed")
+        if mp == "kdp" and now_["on"].get(mp) and now_["discovery"].inside_missing(pid):
+            return say("sold" if sold else "published", text + " Shoppers see only its cover so far. Add the pictures of the inside once: "
+                       "about 5 minutes, and free.", "inside")
         hold = now_["discovery"].waiting(pid, mp)
         also = {"key": "eligibility", "label": LABELS["eligibility"], "text": hold} if hold else None
         return say("sold" if sold else "published", text, None, also)
@@ -280,6 +293,9 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
     if st == "submitted":
         return say("publishing", f"You sent it to {name} on {_day(row['updated_at'])}. Amazon checks new books, usually within 72 hours and "
                                  "sometimes for weeks. When Amazon emails you that it's live, paste the link here.", "link")
+    if st == "failed" and row["needs"] == "refused":
+        return say("failed", f"{name} said no on {_day(row['updated_at'])}. Its email gives the reason. If you can put it right, press Try again "
+                             "to get the files once more. If not, leave it: your other marketplaces aren't affected.", "retry")
     if st == "failed":
         return say("failed", _said(problem or "It didn't work and no reason was given", gave_up=True), "retry")
     if st == "waiting_owner" and row["needs"] == "sign_in":

@@ -12,6 +12,8 @@ Files, in ``work/<product>/book/`` and copied to the listing queue:
     interior.pdf   8.5 x 11 in, black ink, fonts embedded
     cover.pdf      back + spine + front, sized for the page count
     front.jpg      front cover picture (Google Play Books)
+    inside-1..3    pictures of the inside for Amazon's free A+ Content, because
+                   Amazon shows no sample pages for planners without an ISBN
     meta.json      what the files were made from, so a new title remakes them
 
 The rules checked in ``check()`` are KDP's own, with sources in
@@ -27,10 +29,11 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from PIL import Image
 from reportlab.lib.pagesizes import LETTER
 
 from ..config import Config
-from ..render import bookcover, images, planner
+from ..render import bookcover, images, planner, previews
 from . import discovery, fees
 
 TRIM = LETTER                                   # 8.5 x 11 in
@@ -38,6 +41,8 @@ KDP_TITLES_PER_WEEK = 2                         # per format, from 2026-09-21 (K
 KDP_HTML_TAGS = {"br", "p", "b", "em", "i", "u", "h4", "h5", "h6", "ol", "ul", "li"}
 FOLDERS = {"kdp": "amazon-kdp", "google_books": "google-play-books"}
 SHEETS = {"kdp": "PUBLISH-ON-AMAZON-KDP.md", "google_books": "PUBLISH-ON-GOOGLE-PLAY-BOOKS.md"}
+STRIPS = ("inside1", "inside2", "inside3")
+INSIDE_HEADING = "After it's on sale: show shoppers the inside"      # a part of the KDP sheet, shown by itself in the Control Center
 
 
 def author(cfg: Config) -> str:
@@ -46,7 +51,8 @@ def author(cfg: Config) -> str:
 
 def files(cfg: Config, pid: str) -> dict[str, Path]:
     d = cfg.work_dir / pid / "book"
-    return {"interior": d / "interior.pdf", "cover": d / "cover.pdf", "front": d / "front.jpg", "meta": d / "meta.json"}
+    return {"interior": d / "interior.pdf", "cover": d / "cover.pdf", "front": d / "front.jpg", "meta": d / "meta.json",
+            **{k: d / f"inside-{i}.jpg" for i, k in enumerate(STRIPS, 1)}}
 
 
 def page_count(product: dict) -> int:
@@ -72,6 +78,7 @@ def build_details(cfg: Config, product: dict, mp: str) -> dict:
         d["low_content"] = True
         d["royalty"] = fees.kdp_royalty(d["price"], pages)
         d["lowest_price"] = fees.kdp_lowest_price(pages)
+        d["pictures"] = [{"file": s["file"], "alt": s["alt"]} for s in previews.strips(product, fam.key)]
     else:
         d["price"] = round(float(product["price"] or 0), 2)
         d["royalty"] = fees.net_per_sale(cfg, mp, d["price"])
@@ -79,7 +86,7 @@ def build_details(cfg: Config, product: dict, mp: str) -> dict:
 
 
 def _fingerprint(product: dict, d: dict) -> str:
-    made_from = {"v": 1, "title": d["title"], "subtitle": d["subtitle"], "author": d["author"], "intro": product["intro"],
+    made_from = {"v": 2, "title": d["title"], "subtitle": d["subtitle"], "author": d["author"], "intro": product["intro"],
                  "sections": product["sections"], "topic": product["topic"]}
     return hashlib.sha256(json.dumps(made_from, sort_keys=True).encode()).hexdigest()
 
@@ -91,11 +98,11 @@ def current(cfg: Config, product: dict, d: dict) -> bool:
         meta = json.loads(f["meta"].read_text())
     except (OSError, ValueError):
         return False
-    return meta.get("fingerprint") == _fingerprint(product, d) and all(f[k].is_file() for k in ("interior", "cover", "front"))
+    return meta.get("fingerprint") == _fingerprint(product, d) and all(f[k].is_file() for k in ("interior", "cover", "front", *STRIPS))
 
 
 def render(cfg: Config, product: dict, d: dict) -> dict:
-    """Make the interior, cover and front picture (about a second)."""
+    """Make the interior, the cover and the pictures (about a second)."""
     pid, f, fam = product["id"], files(cfg, product["id"]), discovery.family_for(product)
     f["meta"].unlink(missing_ok=True)       # an interrupted run must not look finished
     out = planner.render(product, fam.key, f["interior"], title=d["title"], subtitle=d["subtitle"], author=d["author"], size=TRIM)
@@ -103,6 +110,7 @@ def render(cfg: Config, product: dict, d: dict) -> dict:
     kw = {"trim": TRIM, "slug": pid, "title": d["title"], "subtitle": d["subtitle"], "author": d["author"], "tasks": tasks}
     bookcover.render_print_cover(f["cover"], pages=out["pages"], inside=planner.contents_list(product, fam.key), **kw)
     bookcover.render_front_picture(f["front"], **kw)
+    previews.render_strips(product, fam.key, f["meta"].parent, slug=pid, title=d["title"], subtitle=d["subtitle"], author=d["author"])
     meta = {"fingerprint": _fingerprint(product, d), "pages": out["pages"], "overflow": out["overflow"], "title": d["title"]}
     tmp = f["meta"].with_suffix(".tmp")
     tmp.write_text(json.dumps(meta))
@@ -128,6 +136,11 @@ def _pdf_facts(path: Path) -> dict:
             "encrypted": b"/Encrypt" in data}
 
 
+def _strip_ok(path: Path) -> bool:
+    with Image.open(path) as img:
+        return img.size == previews.STRIP and img.mode == "RGB" and img.format == "JPEG" and path.stat().st_size < previews.STRIP_MAX_BYTES
+
+
 def check(cfg: Config, product: dict, d: dict) -> list[dict]:
     """The book against KDP's published rules. Each: name, ok, detail."""
     f = files(cfg, product["id"])
@@ -136,8 +149,8 @@ def check(cfg: Config, product: dict, d: dict) -> list[dict]:
     def add(name, ok, detail=""):
         out.append({"name": f"book: {name}", "ok": bool(ok), "detail": str(detail)})
 
-    if not all(f[k].is_file() for k in ("interior", "cover", "front", "meta")):
-        add("files made", False, "interior, cover or front picture is missing")
+    if not all(f[k].is_file() for k in ("interior", "cover", "front", "meta", *STRIPS)):
+        add("files made", False, "interior, cover or a picture is missing")
         return out
     meta = json.loads(f["meta"].read_text())
     inside, cover = _pdf_facts(f["interior"]), _pdf_facts(f["cover"])
@@ -162,6 +175,7 @@ def check(cfg: Config, product: dict, d: dict) -> list[dict]:
         add("description uses only allowed formatting", tags <= KDP_HTML_TAGS and len(d["description_html"]) <= 4000,
             f"{len(d['description_html'])} characters")
         add("price leaves you a royalty", d["price"] >= d["lowest_price"], f"{d['price']:.2f}, lowest possible {d['lowest_price']:.2f}")
+        add("pictures of the inside fit Amazon's rules", all(_strip_ok(f[k]) for k in STRIPS), "3 JPEG pictures, 1940 x 600, under 2 MB")
     bad = discovery.problems(d, "kdp" if "description_html" in d else "google_books")
     add("listing text follows the rules", not bad, "; ".join(bad))
     return out
@@ -198,6 +212,7 @@ def copy_fields(d: dict, mp: str) -> list[dict]:
 
 def _kdp_sheet(pid: str, d: dict) -> str:
     keywords = "\n".join(f"{i}. {k}" for i, k in enumerate(d["tags"], 1))
+    pictures = "\n".join(f"   - `amazon-kdp/{x['file']}`: {x['alt']}" for x in d["pictures"])
     return f"""# Put "{d['title']}" on Amazon as a paperback
 
 About 10 minutes, and free. Amazon has no way for software to upload books and allows only you to use your account, so this
@@ -243,6 +258,20 @@ Start: https://kdp.amazon.com/en_US/bookshelf, then **Create** and **Paperback**
 - Amazon checks the book: usually up to 72 hours, longer for your first one, and sometimes 3 to 4 weeks for planners.
 - When it is on sale, paste its Amazon address, or run `yieldflow listed {pid} kdp https://www.amazon.com/dp/...`.
 
+## {INSIDE_HEADING}
+
+About 5 minutes, free, and worth doing. Amazon shows no sample pages for planners without an ISBN, so people see only the cover
+until you add pictures of the inside. Amazon calls this A+ Content. The three pictures are ready in this folder. They show real pages.
+
+1. On KDP open **Marketing**, go to **A+ Content**, choose Amazon.com and press **Manage A+ Content**, then **Start creating A+ content**.
+2. Content name: anything, for example the book's title. Language: English.
+3. Press **Add module** and choose **Standard Image & Text Overlay** (light or dark, it doesn't matter). Do this three times, with one
+   picture in each. Leave the text boxes empty. If it asks you to describe a picture, use these words:
+{pictures}
+4. **Next: Apply ASINs**, search for this book, **Apply ASINs**, **Next: Review and Submit**, then **Submit for approval**.
+5. Amazon checks it, usually within 8 business days. Press **Done** in the Control Center, or run
+   `yieldflow eligibility --confirm kdp inside_shown --product {pid}`.
+
 ---
 
 ## Title
@@ -273,7 +302,7 @@ def _google_sheet(pid: str, d: dict) -> str:
 About 5 minutes, and free. Google has no upload route for software without ISBNs, so this part is yours. Everything is ready in this folder.
 
 You need a free partner account at https://play.google.com/books/publish first (bank account and US tax details). Google
-reviews new accounts, which can take weeks.
+reviews new accounts, which can take weeks. Ask your accountant who has to collect US sales tax there: Google doesn't say clearly.
 
 1. **Book Catalog**, then **Add book**. Say you don't have an ISBN: Google gives the book its own number.
 2. Title, subtitle, description: copy from below. Contributor: {d['author']} (author). Language: English. Genre: the closest you
@@ -350,6 +379,8 @@ def write_package(cfg: Config, product: dict, d: dict, mp: str, folder: Path) ->
     if mp == "kdp":
         shutil.copy2(f["interior"], out / f"{pid}-interior.pdf")
         shutil.copy2(f["cover"], out / f"{pid}-cover.pdf")
+        for k, x in zip(STRIPS, d["pictures"]):
+            shutil.copy2(f[k], out / x["file"])
         text = _kdp_sheet(pid, d)
     else:
         # The colour planner buyers download, with the author's name instead of the shop's.

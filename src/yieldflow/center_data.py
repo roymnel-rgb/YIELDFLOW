@@ -69,6 +69,10 @@ def _https(url: str | None) -> str | None:
 
 # ------------------------------------------------------------ review & approve
 
+# Finished products, also in the moments after a price change, while the listing folder is written again.
+FINISHED = "(stage IN ('awaiting_publish', 'published') OR (stage = 'qa_passed' AND id IN (SELECT product_id FROM listings)))"
+
+
 def _content(row: sqlite3.Row) -> dict:
     try:
         return json.loads(row["content_json"] or "{}")
@@ -137,14 +141,12 @@ def review(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
         rows.setdefault(r["product_id"], []).append(r)
     order = list(distribution.NAMES)
     out = []
-    for r in conn.execute("SELECT * FROM products WHERE stage IN ('awaiting_publish', 'published', 'qa_failed', 'failed')"
-                          " ORDER BY updated_at DESC, id"):
+    for r in conn.execute(f"SELECT *, {FINISHED} AS finished FROM products WHERE finished OR stage IN ('qa_failed', 'failed') ORDER BY updated_at DESC, id"):
         pid, content, lj = r["id"], _content(r), _listing_json(cfg, r["id"])
         listing = content.get("listing") or {}
-        finished = r["stage"] in ("awaiting_publish", "published")
         places = []
         for row in sorted(rows.get(pid, []), key=lambda x: order.index(x["marketplace"]) if x["marketplace"] in order else 99):
-            if not finished or not now_["on"].get(row["marketplace"]):
+            if not r["finished"] or not now_["on"].get(row["marketplace"]):
                 continue
             place = _place(conn, cfg, row, now_)
             place["offer"] = _offer(conn, cfg, pid, row["marketplace"], now_)
@@ -173,8 +175,8 @@ def review(conn: sqlite3.Connection, cfg: Config) -> list[dict]:
 
 # -------------------------------------------------------------- marketplaces
 
-def _steps(cfg: Config, pid: str, mp: str) -> str:
-    """The upload instructions, without the copy-paste part at the end (the page has a button for each field)."""
+def _steps(cfg: Config, pid: str, mp: str, do: str = "upload") -> str:
+    """The instructions for one job, without the copy-paste part at the end (the page has a button for each field)."""
     if mp in books.SHEETS:
         path = cfg.queue_dir / pid / books.SHEETS[mp]
     elif mp in manual_listing.VENUES:
@@ -185,6 +187,9 @@ def _steps(cfg: Config, pid: str, mp: str) -> str:
         text = path.read_text(encoding="utf-8", errors="replace").split("\n---\n")[0]
     except OSError:
         return ""
+    upload, _, inside = text.partition(f"## {books.INSIDE_HEADING}\n")
+    text = inside if do == "inside" else upload
+    text = re.sub(r"(?<=\S)\n(?!\s*(?:\d+\.|[-#`]|\n)) *", " ", text)          # the sheet's line breaks; the page makes its own
     return _plain(re.sub(r"^#+ +", "", text, flags=re.MULTILINE)).strip()[:12000]
 
 
@@ -194,7 +199,12 @@ def _turn(conn: sqlite3.Connection, cfg: Config, pid: str, title: str, mp: str, 
            "start": START_AT.get(mp), "submit": mp in catalogue.BOOKS and st["do"] == "upload", "fields": [], "steps": ""}
     if st["do"] == "link":
         return out
-    fields = catalogue.copy_fields(catalogue.details(conn, cfg, pid, mp), mp)
+    d = catalogue.details(conn, cfg, pid, mp)
+    if st["do"] == "inside":
+        out["steps"] = _steps(cfg, pid, mp, "inside")
+        out["fields"] = [{"label": f"Words for picture {i}", "value": x["alt"]} for i, x in enumerate(d["pictures"], 1)]
+        return out
+    fields = catalogue.copy_fields(d, mp)
     if st["do"] == "changed":
         names = tuple(FIELD_LABELS[c[0]] for c in catalogue.pending_changes(conn, cfg, pid, mp) if c[0] in FIELD_LABELS)
         fields = [f for f in fields if any(f["label"].startswith(n) for n in names)]
@@ -225,7 +235,7 @@ def _card(conn: sqlite3.Connection, cfg: Config, mp: str, now_: dict, found: dic
         "author": (cfg.kdp_author or cfg.store_name) if mp == "kdp" and on else "", "author_chosen": bool(cfg.kdp_author),
         "who": (f"You upload each product, {by_hand[0]}: {by_hand[1]}. YieldFlow gets everything ready." if by_hand else
                 "YieldFlow publishes and updates approved products here by itself."),
-        "first_sale": p.first_sale, "fees": _plain(p.facts["fees"]), "sales": _plain(p.facts["sales"]), "tested": p.tested,
+        "first_sale": p.first_sale, "fees": _plain(p.facts["fees"]), "sales": _plain(p.facts["sales"]), "tax": _plain(p.facts["tax"]), "tested": p.tested,
         "limits": _limits(conn, cfg, mp, now_) if on else "",
         "discovery": found[mp],
         "add": len(mk.approved_elsewhere(conn, mp)) if on else 0,
@@ -250,9 +260,9 @@ def marketplaces(conn: sqlite3.Connection, cfg: Config) -> dict:
     for r in conn.execute("SELECT * FROM listings"):
         rows.setdefault(r["product_id"], {})[r["marketplace"]] = r
     products, turns, counts, titles = [], [], Counter(), {}
-    for p in conn.execute("SELECT id, stage, json_extract(content_json, '$.title') t FROM products ORDER BY created_at DESC, id"):
+    for p in conn.execute(f"SELECT id, {FINISHED} AS finished, json_extract(content_json, '$.title') t FROM products ORDER BY created_at DESC, id"):
         titles[p["id"]] = p["t"] or p["id"]
-        if p["stage"] not in ("awaiting_publish", "published"):
+        if not p["finished"]:
             continue
         cells = {}
         for mp in distribution.NAMES:
@@ -263,7 +273,7 @@ def marketplaces(conn: sqlite3.Connection, cfg: Config) -> dict:
             st = place["status"]
             if st["key"] not in ("off", "not_selected"):
                 counts[st["key"]] += 1
-            if st["do"] in ("upload", "link", "changed"):
+            if st["do"] in ("upload", "link", "changed", "inside"):
                 turns.append((list(distribution.NAMES).index(mp), row["approved_at"] or "", _turn(conn, cfg, p["id"], titles[p["id"]], mp, st)))
         products.append({"id": p["id"], "title": titles[p["id"]], "cells": cells})
     turns.sort(key=lambda t: t[:2])

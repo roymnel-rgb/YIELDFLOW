@@ -25,11 +25,11 @@ from ..db import now
 DIGITAL = ("gumroad", "payhip", "store", "kofi")   # sold as downloads
 BOOKS = ("kdp", "google_books")                    # sold as books
 EDITABLE = ("title", "subtitle", "description", "summary", "tags", "category", "price")
-LOCKED = {"kdp": ("title", "subtitle")}            # what can't change once it is on sale there (KDP help G200736410)
+LOCKED = {"kdp": ("title", "subtitle", "author")}  # what can't change once it is on sale there (KDP help G200736410)
 # What each action in the publication log means, for the owner.
 LOG_TEXT = {
     "prepared": "listing written", "changed": "listing text changed", "edited": "wording set", "adopted": "took over a draft that was already there",
-    "approved": "approved", "rejected": "you said no", "not_selected": "you didn't pick it",
+    "approved": "approved", "rejected": "you said no", "not_selected": "you didn't pick it", "refused": "the marketplace said no",
     "published": "on sale", "submitted": "you sent it in", "waiting": "waits for you", "to_upload": "ready for you to upload", "delayed": "busy or offline, tries again later",
     "error": "didn't work, tries again", "failed": "gave up", "updated": "live listing updated",
     "update_failed": "an update didn't go through, tries again", "verified": "checked: it's live", "taken_down": "no longer found there",
@@ -97,10 +97,11 @@ def changes(old: dict, new: dict) -> list[tuple[str, object, object]]:
 
 
 def _locked(conn: sqlite3.Connection, row: sqlite3.Row | None, pid: str, mp: str) -> dict:
-    """The wording a live listing keeps for good, because the marketplace doesn't let anyone change it."""
+    """The wording a book keeps from the moment the owner sends it in, because the marketplace doesn't let anyone change it later."""
     if mp not in LOCKED or row is None or not row["pushed_json"]:
         return {}
-    if not conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state IN ('published', 'verified')", (pid, mp)).fetchone():
+    if not conn.execute("SELECT 1 FROM listings WHERE product_id = ? AND marketplace = ? AND state IN ('submitted', 'published', 'verified')",
+                        (pid, mp)).fetchone():
         return {}
     shown = json.loads(row["pushed_json"])
     return {k: shown[k] for k in LOCKED[mp] if shown.get(k)}
@@ -171,7 +172,7 @@ def mark_pushed(conn: sqlite3.Connection, pid: str, mp: str, sent: dict) -> None
     row = _row(conn, pid, mp)
     shown = json.loads(row["pushed_json"]) if row and row["pushed_json"] else {}
     conn.execute("UPDATE listing_details SET pushed_json = ?, pushed_at = ? WHERE product_id = ? AND marketplace = ?",
-                 (json.dumps({**shown, **{k: sent[k] for k in EDITABLE if k in sent}}), now(), pid, mp))
+                 (json.dumps({**shown, **{k: sent[k] for k in (*EDITABLE, "author") if k in sent}}), now(), pid, mp))
 
 
 def pending_changes(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str) -> list[tuple[str, object, object]]:

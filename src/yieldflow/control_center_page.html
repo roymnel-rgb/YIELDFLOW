@@ -367,7 +367,7 @@ function renderProducts(products){
   if(more.length){const d=el("details");d.id="more-review";d.open=!!wasOpen;d.append(el("summary",null,more.length+" product(s) you already decided on can go to more marketplaces"),...more.map(reviewCard));out.push(d);}
   put("review",out);[...fresh,...more].forEach(label);
   badge("n-review",products.filter(p=>p.new||p.problem).length);
-  const priced=products.filter(p=>p.stage==="awaiting_publish"||p.stage==="published");
+  const priced=products.filter(p=>!p.problem);
   put("prices",priced.length?priced.map(priceCard):empty("No finished products yet."));
 }
 
@@ -376,16 +376,19 @@ function turnCard(t){
   const d=el("div","item"), head=el("div","row");head.append(el("h3",null,t.name+": "+t.title));d.append(head,el("p","small",t.text));
   const r=el("div","row");
   if(t.do!=="link"&&t.start)r.append(link(t.start,"Open "+t.name));
-  if(t.do==="upload")r.append(btn("Open the files folder","",e=>act({action:"open_folder",id:t.id,marketplace:t.marketplace},e.target)));
+  if(t.do==="upload"||t.do==="inside")r.append(btn("Open the files folder","",e=>act({action:"open_folder",id:t.id,marketplace:t.marketplace},e.target)));
   if(r.childNodes.length)d.append(r);
   if(t.fields.length){const f=el("div","row");f.style.marginTop="8px";f.append(el("span","muted small","Copy:"));t.fields.forEach(x=>{const b=btn(x.label,"tiny",()=>copy(x.value,x.label));b.title=x.value.slice(0,300);f.append(b);});d.append(f);}
   if(t.steps){const s=el("details");s.style.marginTop="8px";s.append(el("summary","small","Step by step"),el("pre","sheet",t.steps));d.append(s);}
   const done=el("div","row");done.style.marginTop="8px";
   if(t.do==="changed")done.append(btn("I've changed it","primary",e=>act({action:"changed",id:t.id,marketplace:t.marketplace},e.target)));
+  else if(t.do==="inside"){const say=x=>e=>act({action:"confirm_rule",marketplace:t.marketplace,key:"inside_shown",id:t.id,...x},e.target);
+    done.append(btn("Done","primary",say({yes:true})),btn("Skip, don't ask again","",say({skip:true})));}
   else{
     if(t.submit)done.append(btn("I've submitted it","primary",e=>act({action:"submitted",id:t.id,marketplace:t.marketplace},e.target)));
     const i=input("Link of the product on "+t.name,"When it's on sale, paste its "+t.name+" link");
     done.append(i,btn("Save link",t.submit?"":"primary",e=>act({action:"record_link",id:t.id,marketplace:t.marketplace,url:i.value},e.target)));
+    if(t.do==="link")done.append(btn("It was refused","",e=>act({action:"refused",id:t.id,marketplace:t.marketplace},e.target)));
   }
   d.append(done);return d;
 }
@@ -399,7 +402,7 @@ function cell(p, mp){
   if(s.do==="approve")d.append(s.key==="waiting"?btn("Review it","tiny",()=>show("review")):ask("Add it",{action:"approve"}));
   if(s.do==="retry")d.append(ask("Try again",{action:"approve"}));
   if(s.do==="connect")d.append(btn("Connect","tiny",()=>show("markets","card-"+mp)));
-  if(s.do==="upload"||s.do==="link"||s.do==="changed")d.append(btn("Show me","tiny",()=>show("markets","turns")));
+  if(["upload","link","changed","inside"].includes(s.do))d.append(btn("Show me","tiny",()=>show("markets","turns")));
   return d;
 }
 function rule(r, mp, pid){
@@ -427,8 +430,8 @@ function marketCard(c){
   const mine=c.discovery.products.filter(p=>p.rules.length);
   if(mine.length){const d=el("details");d.append(el("summary","small",mine.filter(p=>p.open).length+" of "+mine.length+" product(s) shown to its shoppers"));
     mine.forEach(p=>{d.append(el("h4",null,p.title));p.rules.forEach(r=>d.append(rule(r,c.key,p.id)));});s.append(d);}
-  const more=el("details");more.append(el("summary","small","Fees, sales figures and what has been tested"));
-  [["Fees",c.fees],["Sales figures",c.sales],["Can strangers find a new product?",c.first_sale],["Limits",c.limits],["Tested so far",c.tested]].forEach(([k,v])=>{if(v){const p=el("p","small");p.append(el("b",null,k+": "),document.createTextNode(v));more.append(p);}});
+  const more=el("details");more.append(el("summary","small","Fees, taxes, sales figures and what has been tested"));
+  [["Fees",c.fees],["Sales tax and VAT",c.tax],["Sales figures",c.sales],["Can strangers find a new product?",c.first_sale],["Limits",c.limits],["Tested so far",c.tested]].forEach(([k,v])=>{if(v){const p=el("p","small");p.append(el("b",null,k+": "),document.createTextNode(v));more.append(p);}});
   s.append(more);return s;
 }
 function renderMarkets(m){

@@ -249,8 +249,47 @@ def test_gumroad_cover_comes_from_the_own_store_when_it_is_there(cfg, conn):
     mk.approve(conn, cfg, pid, "gumroad")
     fake = FakeGumroad()
     mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, PNG)))
-    assert ("cover", "gid1==", f"https://roy-printables.pages.dev/img/{pid}.png") in fake.log
+    at = f"https://roy-printables.pages.dev/img/{pid}"
+    assert [e[2] for e in fake.log if e[0] == "cover"] == [f"{at}.png", f"{at}-inside-1.png", f"{at}-inside-2.png"], "the cover comes first"
     assert fake.kinds().index("cover") < fake.kinds().index("enable")
+
+
+def test_gumroad_pictures_are_added_once_whatever_happens(cfg, conn):
+    """The website has the cover but not the rest yet, then the line drops, then everything is there."""
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    cfg.pages_project = "roy-printables"
+    mk.approve(conn, cfg, pid, "gumroad")
+    fake, online = FakeGumroad(), {f"/img/{pid}.png"}
+    def fetch(url): return (200, PNG if url.removeprefix("https://roy-printables.pages.dev") in online else "<!doctype html>")
+    def sent(): return [e[2].rsplit("/", 1)[1] for e in fake.log if e[0] == "cover"]
+    mk.publish_approved(conn, cfg, G(fake, fetch=fetch))
+    assert sent() == [f"{pid}.png"] and _row(conn, pid, "gumroad")["state"] == "published"
+    online.add(f"/img/{pid}-inside-1.png")
+    real, fake.add_cover = fake.add_cover, lambda *a: (_ for _ in ()).throw(urllib.error.URLError("offline"))
+    mk.verify_published(conn, cfg, G(fake, fetch=fetch), fetch=no_fetch)
+    assert _row(conn, pid, "gumroad")["state"] == "verified" and len(sent()) == 1, "a missing picture is no reason to doubt the listing"
+    fake.add_cover = real
+    online.add(f"/img/{pid}-inside-2.png")
+    for _ in range(3):
+        with conn:
+            conn.execute("UPDATE listings SET checked_at = '2000-01-01T00:00:00+00:00'")     # a day later
+        mk.verify_published(conn, cfg, G(fake, fetch=fetch), fetch=no_fetch)
+    assert sent() == [f"{pid}.png", f"{pid}-inside-1.png", f"{pid}-inside-2.png"]
+
+
+def test_a_draft_that_already_has_a_cover_keeps_it_in_front(cfg, conn):
+    """Roy's camping draft of 21 December already shows its cover."""
+    _gumroad_on(cfg)
+    pid = _ready(cfg, conn)
+    cfg.pages_project = "roy-printables"
+    mk.approve(conn, cfg, pid, "gumroad")
+    draft = {"id": "old==", "name": "Moving House Checklist", "published": False, "price": 400, "covers": [{"id": "c1"}],
+             "short_url": "https://roy.gumroad.com/l/old", "description": "A list I wrote.", "tags": ["moving"]}
+    fake = FakeGumroad(products=[draft])
+    mk.publish_approved(conn, cfg, G(fake, fetch=lambda url: (200, PNG)))
+    assert [e[2].rsplit("/", 1)[1] for e in fake.log if e[0] == "cover"] == [f"{pid}-inside-1.png", f"{pid}-inside-2.png"]
+    assert "create" not in fake.kinds() and _row(conn, pid, "gumroad")["state"] == "published"
 
 
 def test_gumroad_missing_cover_is_added_later_by_verification(cfg, conn):
@@ -264,7 +303,7 @@ def test_gumroad_missing_cover_is_added_later_by_verification(cfg, conn):
     with conn:
         conn.execute("UPDATE products SET store_published_at = '2026-12-19T00:00:00+00:00' WHERE id = ?", (pid,))
     mk.verify_published(conn, cfg, G(fake, fetch=lambda url: (200, PNG)), fetch=no_fetch)
-    assert fake.kinds().count("cover") == 1
+    assert fake.kinds().count("cover") == 3 and fake.log[-3][2].endswith(f"/{pid}.png")
 
 
 def test_gumroad_offline_costs_nothing_and_bad_token_asks_owner(cfg, conn):

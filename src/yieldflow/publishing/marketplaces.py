@@ -5,7 +5,7 @@ that is switched on (distribution.py):
 
     pending_approval --approve--> approved --> publishing --> published --> verified
             \\--reject--> rejected     |              \\--> failed (after retries)
-                                       \\--> waiting_owner --> submitted (Amazon is checking it)
+                                       \\--> waiting_owner --> submitted (Amazon is checking it) --> published, or failed if it says no
 
 - Nothing is published before the owner approves it (``[publishing]
   require_approval = true``, the default). He approves once and ticks the
@@ -239,14 +239,25 @@ class GumroadMarketplace:
 
         return self.client or gumroad.GumroadClient.from_config(cfg)
 
-    def cover_url(self, conn, cfg: Config, pid: str) -> str | None:
-        """Gumroad fetches covers from a public address, so the picture comes
-        from the owner's own website, which carries the cover of every product
-        approved for Gumroad (pipeline.rebuild_site)."""
-        if not cfg.store_url:
-            return None
-        url = f"{cfg.store_url}/img/{pid}.png"
-        return url if picture_online(url, self.fetch) else None
+    def _add_pictures(self, conn, cfg: Config, client, pid: str, gid: str, steps: dict, save) -> None:
+        """The cover, then the pictures of the inside; each once, in this order,
+        because the first one is the picture shoppers see in lists.
+
+        Gumroad fetches pictures from a public address, so they come from the
+        owner's own website, which carries those of every product approved for
+        Gumroad (pipeline.rebuild_site). What isn't there yet is added later."""
+        from ..pipeline import PUBLIC_PICTURES, product_files
+
+        made = product_files(cfg, pid)
+        for key, end in PUBLIC_PICTURES.items():
+            url = f"{cfg.store_url}/img/{pid}{end}"
+            if steps.get(key) or not made[key].is_file():
+                continue
+            if not cfg.store_url or not picture_online(url, self.fetch):
+                return
+            go(conn)
+            client.add_cover(gid, url)
+            save(**{key: url})
 
     # -- pieces shared by publishing and updating
     def _category(self, client, path: str | None) -> str | None:
@@ -401,7 +412,7 @@ class GumroadMarketplace:
                     "change this one's title, or reject it for Gumroad."))
             if steps.get("id") != gid:
                 d = catalogue.adopt(conn, cfg, pid, "gumroad", gumroad.listing_fields(found[0]))
-                save(id=gid, adopted=True)
+                save(id=gid, adopted=True, **({"cover": "already there"} if gumroad.has_cover(found[0]) else {}))
             if gumroad.is_live(found[0]):
                 return Outcome(pid, "published", found[0].get("short_url"), external_key=gid)
         if bad := discovery.problems(d, "gumroad"):
@@ -424,13 +435,8 @@ class GumroadMarketplace:
         # 2. files, then any wording or price that changed since the draft was made
         self._send_files(conn, client, gid, folder, files, steps, save)
         self._send(conn, client, pid, gid, d, {c[0] for c in catalogue.pending_changes(conn, cfg, pid, "gumroad")})
-        # 3. cover, when there is a public copy of it
-        if not steps.get("cover"):
-            url = self.cover_url(conn, cfg, pid)
-            if url:
-                go(conn)
-                client.add_cover(gid, url)
-                save(cover=url)
+        # 3. pictures, when there is a public copy of them
+        self._add_pictures(conn, cfg, client, pid, gid, steps, save)
         # 4. never at a price the owner didn't approve
         if self._differs(shown := client.product(gid), d, ("price",)):
             return Outcome(pid, "waiting_owner", needs="decision", detail=(
@@ -470,7 +476,7 @@ class GumroadMarketplace:
 
     def verify_listings(self, conn, cfg: Config, rows) -> dict:
         """Verified = Gumroad's API says the product exists and is published.
-        Also adds a missing cover once a public copy exists."""
+        Also adds missing pictures once a public copy exists."""
         from . import gumroad
 
         try:
@@ -491,14 +497,11 @@ class GumroadMarketplace:
                 with conn:
                     conn.execute("UPDATE listings SET external_key = ? WHERE product_id = ? AND marketplace = 'gumroad'", (str(p["id"]), pid))
             steps, save = self._steps(conn, pid)
-            if steps.get("published") and not steps.get("cover") and not control.is_paused(conn):
-                url = self.cover_url(conn, cfg, pid)
-                if url:
-                    try:
-                        client.add_cover(steps["id"], url)
-                        save(cover=url)
-                    except (gumroad.GumroadError, urllib.error.URLError, OSError):
-                        pass
+            if steps.get("published"):
+                try:
+                    self._add_pictures(conn, cfg, client, pid, steps["id"], steps, save)
+                except (Halted, gumroad.GumroadError, urllib.error.URLError, OSError):
+                    pass
         return out
 
     @staticmethod
@@ -1009,6 +1012,18 @@ def mark_submitted(conn, cfg: Config, pid: str, mp: str) -> str:
         slots = books.kdp_slots(conn)
         text += f" Amazon takes {slots['left']} more new paperback(s) from you this week." if slots["left"] else " That's Amazon's weekly limit used up."
     return text
+
+
+def mark_refused(conn, pid: str, mp: str) -> str:
+    """The bookshop said no to a book the owner sent in. The other marketplaces aren't affected."""
+    with conn:
+        row = conn.execute("SELECT state FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()
+        if row is None or row["state"] != "submitted":
+            raise ValueError(f"{NAMES.get(mp, mp)} isn't checking that one, so there is nothing to refuse.")
+        _upsert(conn, pid, mp, "failed", needs="refused", last_error=f"{NAMES[mp]} refused it")
+        log_event(conn, pid, f"listing:{mp}:refused", "said by the owner")
+        catalogue.record(conn, pid, mp, "refused", "", "owner")
+    return f"Noted. {NAMES[mp]}'s email says why. If it asks for a small change, make it there, or press Try again to get the files once more."
 
 
 def confirm_shown(conn, cfg: Config, pid: str, mp: str) -> None:
