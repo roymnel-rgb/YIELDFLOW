@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs YieldFlow for the current user on Zorin OS / Ubuntu.
+# Installs YieldFlow for the current user on Zorin OS / Ubuntu or Fedora.
 # Free software only. Does not install or enable any paid service.
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -7,7 +7,11 @@ VENV="$HOME/.local/share/yieldflow-venv"
 
 if ! python3 -c "import venv, ensurepip" >/dev/null 2>&1; then
   echo "Python's venv module is missing. Install it with:"
-  echo "  sudo apt install python3-venv python3-pip"
+  if command -v dnf >/dev/null 2>&1; then
+    echo "  sudo dnf install python3 python3-pip"
+  else
+    echo "  sudo apt install python3-venv python3-pip"
+  fi
   echo "then run this script again."
   exit 1
 fi

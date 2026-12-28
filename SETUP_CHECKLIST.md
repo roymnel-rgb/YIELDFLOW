@@ -21,7 +21,7 @@ This is everything that needs you. YieldFlow handles the rest. It's all free: no
    2. Go to **My Profile → API Tokens → Create Token → Create Custom Token**. Give it these permissions, all set to **Account** and **Edit**: **Cloudflare Pages**, **D1** and **Workers KV Storage**. Create it and copy the token.
    3. Copy your **Account ID**. It's on the right-hand side of your Cloudflare home page.
    4. Put both in `secrets.toml`. Then choose your store's address: in `~/yieldflow-data/config.toml`, under `[site]`, set `pages_project = "yourname-printables"`. Your store will be `https://yourname-printables.pages.dev`.
-   5. Install Node.js once, so Cloudflare's official tool can run: `sudo apt install nodejs npm`
+   5. Install Node.js once, so Cloudflare's official tool can run: `sudo apt install nodejs npm` (on Fedora: `sudo dnf install nodejs npm`)
 
 4. **Check taxes once with an accountant, before real sales.** Read **[docs/TAX_AND_LEGAL_GEORGIA.md](docs/TAX_AND_LEGAL_GEORGIA.md)** first: it explains Georgia sales tax on digital products, other states, income and self-employment tax, quarterly payments, 1099-K forms and local business licences, with a link to the official page for each point and a list of questions to take to the accountant. It is research, not tax advice. In short: PayPal doesn't collect tax, so on your own store you are the seller. Payhip collects and pays **EU and UK VAT**, Canadian tax and, since 1 July 2026, **US state sales tax** (except Colorado, Missouri, Mississippi and Wyoming). YieldFlow sends EU and UK buyers to Payhip automatically. Income tax on your profits is always yours. If your accountant says to route other countries to Payhip too (for example `"US"` and `"CA"`), add them to `route_to_payhip_countries` in `config.toml`.
 
@@ -117,3 +117,19 @@ app_password = "paste here"  # an app password, never your main password
 - `yieldflow stop` stops everything safely until you type `yieldflow start`.
 - Customers can always buy and download, because the shops run on Cloudflare and Payhip, not your laptop.
 - Switching the laptop off is always safe. Unfinished work continues next time.
+
+## Moving to Fedora (or reinstalling the laptop)
+
+Your shops keep selling while you do this: Gumroad, Payhip and your Cloudflare store don't run on the laptop.
+
+1. Stop YieldFlow: `yieldflow stop`.
+2. Copy the folder `~/yieldflow-data` to a USB stick. It holds your products, sales records and `secrets.toml` (your keys), so don't put it in cloud storage.
+3. Install Fedora. Then copy `yieldflow-data` back into your home folder.
+4. Open a terminal and paste:
+   ```bash
+   git clone https://github.com/roymnel-rgb/yieldflow.git ~/Documents/YIELDFLOW
+   cd ~/Documents/YIELDFLOW && sudo ./deploy/setup-local-ai.sh
+   ```
+   On Fedora this turns on the free RPM Fusion repositories and installs the NVIDIA driver before Ollama. If Secure Boot is on, it stops and shows three short steps to let the driver load, then you run it again (or add `--skip-nvidia`; YieldFlow works without the graphics card). Restart when it says so.
+5. Then: `./deploy/install-laptop.sh`, then `yieldflow start`. The AI model downloads again by itself (a few GB).
+6. Node.js for the store tools: `sudo dnf install nodejs npm`.
