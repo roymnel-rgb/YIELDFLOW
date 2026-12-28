@@ -114,6 +114,18 @@ def core_topic(topic: str) -> str:
     return " ".join(words[:6]).lower().strip()
 
 
+def _topic_name(product: dict) -> str:
+    """The topic as it reads in a title: "Home Maintenance"."""
+    return " ".join(w if w in SMALL else w[0].upper() + w[1:] for w in core_topic(product.get("topic") or product["title"]).split())
+
+
+def names_topic(product: dict, title: str) -> bool:
+    """Are most of the words people would search for in this title? The local
+    AI sometimes picks a catchy name that says nothing about the subject."""
+    words = [w for w in core_topic(product.get("topic") or product["title"]).split() if w not in SMALL]
+    return not words or sum(w in title.lower() for w in words) >= max(1, round(len(words) * 0.6))
+
+
 def family_for(product: dict) -> Family:
     for text in (product.get("topic", ""), product.get("title", "")):   # the topic is the better clue
         for f in FAMILIES:
@@ -194,8 +206,12 @@ def formats(product: dict) -> str:
 
 
 def digital_title(product: dict, mp: str) -> str:
-    """The product's own title, with the format added when a shopper couldn't tell."""
+    """The product's own title, with the search words in front if it doesn't
+    name its subject, and the format added when a shopper couldn't tell."""
     title = product["title"]
+    if not names_topic(product, title):
+        named = f"{_topic_name(product)} Checklist"
+        title = f"{named}: {title}" if len(named) + len(title) + 2 <= LIMITS[mp]["title"] else named
     if not re.search(r"printable|pdf|template", title, re.IGNORECASE):
         longer = f"{title} (Printable PDF" + (" + Excel" if product.get("has_bundle") else "") + ")"
         if len(longer) <= min(90, LIMITS[mp]["title"]):
@@ -225,6 +241,8 @@ def summary(product: dict, limit: int = 200) -> str:
 def book_title(product: dict) -> tuple[str, str]:
     """(title, subtitle) for the paperback / PDF planner edition."""
     base = re.sub(r"\s*\((?:printable|pdf)[^)]*\)\s*$", "", product["title"], flags=re.IGNORECASE)
+    if not names_topic(product, base):      # the cover carries this title too, so book and listing always match
+        base = f"{_topic_name(product)}: {base}"
     head, _, tail = base.partition(":")
     head = head.strip()
     if not re.search(r"\b(planner|journal|log ?book|workbook|organi[sz]er)\b", head, re.IGNORECASE):
@@ -287,7 +305,7 @@ def alternative(product: dict, mp: str, current: dict) -> dict:
     tags_ = (keep + fresh + [p for p in pool if p in used and p not in keep])[: lim["tags"]]
     out = {"tags": tags_} if fresh and set(tags_) != used else {}
     if mp not in ("kdp", "google_books"):
-        core = " ".join(w if w in SMALL else w[0].upper() + w[1:] for w in core_topic(product.get("topic") or product["title"]).split())
+        core = _topic_name(product)
         form = "Printable PDF" + (" + Excel" if product.get("has_bundle") else "")
         what = "Checklist and Planner" if product.get("has_planner") else "Checklist"
         for title in (f"{core} {what}: {product['items']} Tasks in {len(product['sections'])} Lists ({form})", f"Printable {core} {what} ({form})"):
@@ -317,27 +335,3 @@ def problems(details: dict, mp: str) -> list[str]:
     if not details.get("price") or details["price"] <= 0:
         out.append("it has no price")
     return out
-
-
-def score(details: dict, mp: str, product: dict, has_cover: bool = True) -> dict:
-    """How well the listing is set up to be found, 0-100, with the reasons.
-
-    It measures the listing against each marketplace's own advice. It is not a
-    prediction of sales."""
-    core = core_topic(product.get("topic") or product["title"])
-    key_words = [w for w in core.split() if w not in SMALL]
-    title, desc = details["title"].lower(), re.sub(r"<[^>]+>", " ", details["description"]).lower()
-    hits = sum(w in title for w in key_words)
-    lim = LIMITS[mp]
-    checks = [
-        ("The main search words are in the title", 25, bool(key_words) and hits >= max(1, round(len(key_words) * 0.6)), "add: " + core),
-        ("The title is easy to read (20 to 90 characters)", 10, 20 <= len(details["title"]) <= 90, f"{len(details['title'])} characters"),
-        ("The first lines say what it is", 15, any(w in desc[:200] for w in key_words), "name the topic in the first sentence"),
-        ("It says exactly what's inside", 10, "inside" in desc and bool(re.search(r"\d+ (?:tasks|pages|steps|checklists)", desc)), "list the contents"),
-        ("The description is long enough to answer questions", 10, len(desc) >= 400, f"{len(desc)} characters"),
-        (f"It uses the keywords allowed ({lim['tags']})", 15, len(details["tags"]) >= min(5, lim["tags"]), f"{len(details['tags'])} used"),
-        ("It has a category", 10, bool(details.get("category") or details.get("categories")), "choose a category"),
-        ("It has a cover picture", 5, has_cover, "add the cover"),
-    ]
-    return {"score": sum(w for _, w, ok, _ in checks if ok),
-            "checks": [{"name": n, "ok": bool(ok), "points": w, "fix": "" if ok else fix} for n, w, ok, fix in checks]}

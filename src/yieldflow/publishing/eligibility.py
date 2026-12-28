@@ -2,7 +2,7 @@
 
 Being on sale isn't the same as being found. Payhip and Gumroad show a
 product to their own shoppers only after rules about earlier sales and a
-review; Amazon and Google list a book in their search as soon as it is live.
+review; Amazon and Google put a book in their search without a first sale.
 This module keeps score, so the owner sees how far each one is and never has
 to guess. Rules and sources: publishing/capabilities.py.
 

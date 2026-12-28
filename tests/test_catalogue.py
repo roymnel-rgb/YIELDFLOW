@@ -42,10 +42,27 @@ def test_every_shelf_gives_a_valid_honest_listing_everywhere(cfg, shelf, topic):
         if mp != "store":                       # the store shows the product's own words
             assert all(lim["tag_min"] <= len(t) <= lim["tag_max"] for t in d["tags"]) and len(d["tags"]) >= 5
             assert discovery.AI_NOTE in d["description"], "buyers are told about the AI"
+            assert re.search(r"\d+ (tasks|pages|steps|checklists)", d["description"]) and "nside" in d["description"], "it says exactly what's inside"
+            assert d.get("category") or d.get("categories")
         words = [w for w in discovery.core_topic(topic).split() if w not in discovery.SMALL]
-        assert any(w in d["title"].lower() for w in words), "the words people search for are in the title"
-        if mp in ("gumroad", "payhip", "kdp"):
-            assert discovery.score(d, mp, p)["score"] >= 75, discovery.score(d, mp, p)
+        assert discovery.names_topic(p, d["title"]), "the words people search for are in the title"
+        assert any(w in re.sub("<[^>]+>", " ", d["description"])[:200].lower() for w in words), "and in the first lines"
+
+
+def test_a_catchy_name_still_gets_the_words_people_search_for(cfg):
+    """The local AI picks the product's name. A name that doesn't say what it is about would never be found."""
+    p = made("Home maintenance checklist: monthly, seasonal and yearly tasks", title="Your House, Sorted")
+    assert not discovery.names_topic(p, p["title"])
+    assert discovery.digital_title(p, "gumroad") == "Home Maintenance Checklist: Your House, Sorted (Printable PDF + Excel)"
+    title, subtitle = discovery.book_title(p)
+    assert title == "Home Maintenance Planner" and subtitle.startswith("Your House, Sorted. 4 Checklists")
+    d = books.build_details(cfg, p, "kdp")
+    assert d["title"] == title and discovery.problems(d, "kdp") == []
+    assert discovery.build(p, "store")["title"] == "Your House, Sorted", "your own store keeps the product's own name"
+    plain = made("Home maintenance checklist", title="Home Maintenance Made Simple")
+    assert discovery.digital_title(plain, "gumroad").startswith("Home Maintenance Made Simple"), "a name that says it already stays"
+    long = made("Home maintenance checklist", title="Everything " * 14 + "Sorted")
+    assert discovery.digital_title(long, "payhip") == "Home Maintenance Checklist (Printable PDF + Excel)"
 
 
 def test_every_number_in_a_listing_is_counted_not_invented():
