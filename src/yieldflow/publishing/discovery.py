@@ -160,10 +160,10 @@ def tags(product: dict, mp: str) -> list[str]:
     return fits[: lim["tags"]]
 
 
-def book_keywords(product: dict, title: str, subtitle: str) -> list[str]:
-    """Up to 7 KDP keyword phrases. KDP advises against words that are already
-    in the title, so phrases without any come first; phrases that repeat one
-    only fill the boxes that are left."""
+def _book_phrases(product: dict, title: str, subtitle: str) -> list[str]:
+    """Every honest keyword phrase for the book, best first. KDP advises
+    against words that are already in the title, so phrases without any come
+    first; phrases that repeat one only fill the boxes that are left."""
     used = {w.rstrip("s") for w in re.findall(r"[a-z]+", f"{title} {subtitle}".lower()) if w not in SMALL}
     fam = family_for(product)
     pool = [fam.gift, *(w for w in fam.words if " " in w), "undated organizer notebook", *product.get("tags", []), "to do list notebook",
@@ -178,7 +178,12 @@ def book_keywords(product: dict, title: str, subtitle: str) -> list[str]:
             continue
         seen.append(content)
         (fresh if not content & used else repeats).append(text)
-    return (fresh + repeats)[: LIMITS["kdp"]["tags"]]
+    return fresh + repeats
+
+
+def book_keywords(product: dict, title: str, subtitle: str) -> list[str]:
+    """Up to 7 KDP keyword phrases."""
+    return _book_phrases(product, title, subtitle)[: LIMITS["kdp"]["tags"]]
 
 
 def _formats(product: dict) -> str:
@@ -265,6 +270,32 @@ def build(product: dict, mp: str) -> dict:
     if "summary" in LIMITS[mp]:
         d["summary"] = summary(product, LIMITS[mp]["summary"])
     return d
+
+
+def alternative(product: dict, mp: str, current: dict) -> dict:
+    """Different wording for a listing nobody has bought from, just as true as
+    the first: the search words lead the title, and keywords that weren't used
+    yet come first. Returns only the fields that change. A paperback's title
+    can't be changed once Amazon has published it, so books get new keywords."""
+    used, lim = set(current.get("tags", [])), LIMITS[mp]
+    if mp in ("kdp", "google_books"):
+        pool, keep = _book_phrases(product, current["title"], current.get("subtitle", "")), []
+    else:
+        pool = [p for p in phrases(product) if lim["tag_min"] <= len(p) <= lim["tag_max"]]
+        keep = pool[:2]
+    fresh = [p for p in pool if p not in used and p not in keep]
+    tags_ = (keep + fresh + [p for p in pool if p in used and p not in keep])[: lim["tags"]]
+    out = {"tags": tags_} if fresh and set(tags_) != used else {}
+    if mp not in ("kdp", "google_books"):
+        core = " ".join(w if w in SMALL else w[0].upper() + w[1:] for w in core_topic(product.get("topic") or product["title"]).split())
+        form = "Printable PDF" + (" + Excel" if product.get("has_bundle") else "")
+        what = "Checklist and Planner" if product.get("has_planner") else "Checklist"
+        for title in (f"{core} {what}: {product['items']} Tasks in {len(product['sections'])} Lists ({form})", f"Printable {core} {what} ({form})"):
+            title = title[0].upper() + title[1:]
+            if title != current["title"] and len(title) <= lim["title"] and not BANNED_RE.search(title):
+                out["title"] = title
+                break
+    return out
 
 
 # ---------------------------------------------------------- quality of a listing

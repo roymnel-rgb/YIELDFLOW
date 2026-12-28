@@ -323,7 +323,8 @@ CREATE TABLE IF NOT EXISTS market_observations (
     currency TEXT NOT NULL,
     ratings INTEGER,                   -- number of buyer ratings, when shown
     url TEXT,
-    source TEXT NOT NULL,              -- how it was seen: owner | gumroad connector | google books api
+    source TEXT NOT NULL,              -- how it was seen, in words
+    shown INTEGER,                     -- results the search returned in all; NULL = seen by the owner
     observed_at TEXT NOT NULL,
     UNIQUE (topic, marketplace, title, observed_at)
 );
@@ -334,7 +335,7 @@ CREATE TABLE IF NOT EXISTS suggestions (
     id INTEGER PRIMARY KEY,
     product_id TEXT NOT NULL,
     marketplace TEXT NOT NULL DEFAULT '',
-    kind TEXT NOT NULL,                -- refresh_listing | try_price | retire | make_more
+    kind TEXT NOT NULL,                -- see improve.KINDS
     text TEXT NOT NULL,
     reason TEXT NOT NULL,
     payload_json TEXT NOT NULL DEFAULT '{}',

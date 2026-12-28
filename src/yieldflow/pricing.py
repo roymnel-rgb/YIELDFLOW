@@ -5,20 +5,21 @@ Order of precedence (the case that applied is always recorded):
 1. ``override``      - a price the owner fixed for this product (brief ``price``
                        or ``yieldflow reprice``).
 2. ``competitors``   - at least ``MIN_COMPS`` real competitor prices exist for the
-                       product: price just below the cheaper end of the market
+                       product or its topic: price just below the cheaper end of the market
                        (min of 25th percentile and 85% of the median), rounded
                        down to a .49/.99 price point and kept within bounds.
 3. ``owner-default`` - ``default_price`` from config.toml.
 4. ``fallback``      - ``fallback_price`` from config.toml (documented default,
                        labelled as "no competitor data").
 
-Where competitor prices come from: no marketplace offers a free API whose terms
-allow collecting other sellers' prices for use elsewhere (Etsy's API terms bar
-automated extraction/analysis of listing data without written permission;
-Payhip and Gumroad have no search API). So competitor prices are only ever
-real prices the owner observed (``yieldflow comps``), stored with source and
-timestamp. YieldFlow never invents comparison prices. Once sales data exists,
-prices are tuned from real conversions (roadmap Phase 6).
+Where competitor prices come from: real, dated asking prices only. Either the
+owner typed them in (``yieldflow comps`` for one product, ``yieldflow observe``
+for a topic), or they were read from Gumroad's own search during development
+(research/observations.toml). The app can't collect them itself: no marketplace
+has a free API that allows it (Etsy's terms bar automated extraction, and
+Payhip's and Gumroad's APIs have no search). YieldFlow never invents
+comparison prices. Once a product has been on sale for a while, improve.py
+suggests a different price from its real sales.
 
 Lower prices tend to convert better, but no price can guarantee a bestseller.
 """

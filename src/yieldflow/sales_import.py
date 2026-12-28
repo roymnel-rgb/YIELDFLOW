@@ -335,7 +335,7 @@ def _kdp(recs, match, ctx) -> tuple[list[dict], Counter]:
                     "units": max(0, g["sold"] - g["back"]), "gross": gross, "currency": cur, "fee": None, "refunded": g["refunded"],
                     "status": "partially_refunded" if g["back"] and g["sold"] > g["back"] else "refunded" if g["back"] and g["back"] >= g["sold"] else "completed",
                     "at": datetime(y, m, monthrange(y, m)[1], tzinfo=timezone.utc), "from": datetime(y, m, 1, tzinfo=timezone.utc),
-                    "royalty": g["earned"], "note": note})
+                    "royalty": g["earned"], "note": note, "key": asin})
     return out, other
 
 
@@ -377,8 +377,10 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
     ctx = {"month": month or report_month(preamble) or report_month(name)}
     rows, other = READERS[report](recs, _Matcher(conn, mp), ctx)
 
+    from .publishing import marketplaces
+
     t = now()
-    added = updated = 0
+    added, updated, found = 0, 0, []           # found: products this report shows are on sale there
     used = {r["replaces"] for r in conn.execute("SELECT replaces FROM marketplace_sales WHERE replaces IS NOT NULL")}
     starts = [r.get("from", r["at"]) for r in rows]
     with conn:
@@ -410,6 +412,8 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
                 updated += 1
             else:
                 added += 1
+            if r.get("key") and marketplaces.sold_there(conn, mp, r["product_id"], r["key"]):
+                found.append(r["product_id"])
         conn.execute("UPDATE sales_imports SET added = ?, updated = ? WHERE id = ?", (added, updated, import_id))
         log_event(conn, None, "sales_imported", f"{label}: {added} new, {updated} updated")
     parts = [f"{label}: {added} new row(s)" + (f", {updated} updated" if updated else "")]
@@ -418,5 +422,7 @@ def import_report(conn: sqlite3.Connection, cfg: Config, name: str, data: bytes,
         parts.append(f"{sum(other.values())} row(s) skipped because they aren't YieldFlow products ({names}{', ...' if len(other) > 3 else ''})")
     if not rows and not other:
         parts.append("the report has no sales in it")
+    if found:
+        parts.append(f"{len(found)} product(s) are now marked as on sale there, because this report shows them selling")
     return {"already": False, "marketplace": mp, "report": report, "added": added, "updated": updated, "skipped": sum(other.values()),
             "other": list(other), "message": ". ".join(parts) + "."}

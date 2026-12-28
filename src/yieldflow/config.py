@@ -49,7 +49,9 @@ paypal_fee_percent = 3.49
 paypal_fixed_fee = 0.49
 
 [research]
-# Automatic demand research from free official data (Wikipedia page views).
+# Automatic research from free official data. It measures interest (Wikipedia
+# readers) and, separately, whether people pay (similar products on sale and
+# your own sales). See docs/RESEARCH.md for the scoring.
 enabled = true
 # A topic is rejected unless its Wikipedia article averages at least this many
 # human page views per day over the last 60 days. Calibrated on the first live
@@ -74,8 +76,9 @@ trends_geo = "US"
 max_trend_candidates = 3
 # Politeness: at most this many new topics are investigated per run.
 max_new_candidates_per_run = 15
-# Keeps the manual Payhip publishing step manageable.
 max_new_products_per_week = 3
+# No new products are started while this many finished ones wait for your yes.
+max_waiting_approval = 10
 interval_days = 7
 # Optional contact (website or email) sent in the User-Agent, as Wikimedia's
 # API access policy asks. Leave blank to send none.
@@ -215,6 +218,7 @@ class Config:
     research_enabled: bool = True
     research_min_daily_views: float = 50
     max_new_products_per_week: int = 3
+    max_waiting_approval: int = 10
     research_interval_days: int = 7
     research_contact: str = ""
     research_google_trends: bool = True
@@ -334,6 +338,7 @@ def load(home: Path | None = None) -> Config:
         research_enabled=bool(research.get("enabled", True)),
         research_min_daily_views=float(research.get("min_daily_views", 50)),
         max_new_products_per_week=int(research.get("max_new_products_per_week", 3)),
+        max_waiting_approval=max(1, int(research.get("max_waiting_approval", 10))),
         research_interval_days=int(research.get("interval_days", 7)),
         research_contact=str(research.get("contact", "")),
         research_google_trends=bool(research.get("google_trends", True)),

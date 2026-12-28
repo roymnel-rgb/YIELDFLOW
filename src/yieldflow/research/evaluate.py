@@ -1,13 +1,22 @@
-"""Opportunity evaluation: transparent 0-100 score, rejection rules, confidence.
+"""Opportunity evaluation: transparent 0-100 score, rejection rules, evidence level.
 
 Every factor reports its points, the value it was based on, and whether that
 value was *observed* (read from a source) or an *estimate* (YieldFlow's own
 inference). Factors with no permitted data source say "no data" and score 0;
 nothing is guessed to fill the gap.
 
-Score breakdown (max points):
-  demand 30 · momentum 10 · evergreen 15 · market validation 15 ·
-  competition room 10 · forum discussion 5 · feasibility 10 · low support 5
+The score, 100 points at most:
+
+    40  Is there interest?   public interest 20, momentum 5, evergreen 15
+    30  Do people pay?       similar paid products 20, your own sales 10
+    30  Is it worth making?  room to compete 10, marketplace search 10,
+                             effort 5, money left per sale 5
+
+Reading about a topic, borrowing a book on it or searching for it is
+interest. It never earns points for "people pay". Only two things do: buyers
+(or at least sellers) seen on marketplaces, and the owner's own sales, which
+can also take points away when a shelf doesn't sell. ``LEVELS`` says in words
+how good that proof is, and engine.advance() makes the best-proven ideas first.
 """
 from __future__ import annotations
 
@@ -17,6 +26,8 @@ from dataclasses import asdict, dataclass, field
 
 from .. import pricing
 from ..config import Config
+from ..publishing import discovery, fees
+from . import market as market_mod
 from .sources import TRENDS_SOURCE, Evidence
 
 # Topics needing professional advice or carrying legal/safety risk.
@@ -43,6 +54,17 @@ PRODUCT_PROFILES = {
     "printable_checklist": {"complexity": "low", "support": "low"},
 }
 
+# How good the proof is that people pay, best first.
+LEVELS = {
+    "own_sales": "Your own products like this have sold",
+    "buyers": "Similar paid products have buyer ratings",
+    "asking": "Others charge for it, but nothing shows how many people buy",
+    "interest": "Interest only: nothing shows that people pay",
+}
+RANK = {"own_sales": 3, "buyers": 2, "asking": 1, "interest": 0}
+QUIET_DAYS = 90            # this many days on sale, all products on the shelf together, without a sale count against it
+BOOK_PAGES = 40            # length of a typical planner, for the paperback estimate
+
 
 @dataclass
 class Factor:
@@ -58,6 +80,7 @@ class Evaluation:
     score: float = 0.0
     confidence: str = "low"
     status: str = "evaluated"      # evaluated | rejected | qualified
+    level: str = "interest"        # see LEVELS
     rejection_reasons: list[str] = field(default_factory=list)
     factors: list[Factor] = field(default_factory=list)
     assessments: dict = field(default_factory=dict)  # plain-English fields per requirement
@@ -78,9 +101,76 @@ def _clamp(x, lo, hi):
     return max(lo, min(hi, x))
 
 
-def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Config) -> Evaluation:
+def _pay_factor(m: market_mod.Market) -> tuple[Factor, str]:
+    """Points for buyers (or at least sellers) seen on marketplaces, and the evidence level."""
+    name, half = "People pay for similar products", 0.5 if m.scope == "shelf" else 1
+    if m.paid and m.ratings:
+        pts = _clamp(20 * math.log10(m.ratings + 1) / math.log10(501), 0, 20) * half
+        return Factor(name, round(pts, 1), 20, "observed", f"{m.ratings:,} buyer rating(s) on {m.paid} paid product(s). "
+                      "Most buyers leave none, so real sales are higher."), "buyers"
+    if m.paid:
+        pts = min(8, 2 * m.paid) * half
+        return Factor(name, round(pts, 1), 20, "observed", f"{m.paid} seller(s) charge for something similar, but nothing shows how many "
+                      "people buy, so this earns 8 points at most."), "asking"
+    return Factor(name, 0, 20, "no data", "No paid product like this has been seen. Interest in the topic doesn't count here."), "interest"
+
+
+def _own_factor(own: dict | None, shelf: str) -> Factor:
+    """Points from the owner's own results on this shelf: -10 to +10."""
+    name = "Your own sales on this shelf"
+    if not own or not own["products"]:
+        return Factor(name, 0, 10, "no data", f"You have nothing on sale on this shelf ({shelf}) yet.")
+    n, days, units = own["products"], own["days"], own["units"]
+    if units > 0:
+        pts = _clamp(4 + 6 * math.log10(units) / math.log10(20), 4, 10)
+        return Factor(name, round(pts, 1), 10, "observed", f"{units} sold from {n} product(s) on this shelf ({shelf}).")
+    if days >= QUIET_DAYS:
+        return Factor(name, round(-_clamp(3 * days / QUIET_DAYS, 3, 10), 1), 10, "observed",
+                      f"{n} product(s) on this shelf ({shelf}) have been on sale for {days} days in all without a sale.")
+    return Factor(name, 0, 10, "no data", f"{n} product(s) on this shelf ({shelf}), on sale for {days} days in all. Too early to tell.")
+
+
+def _room_factor(m: market_mod.Market, books: Evidence | None) -> Factor:
+    name = "Room to compete"
+    if m.scope == "topic":
+        pts = _clamp(10 - min(4, max(0, m.similar - 3) * 0.5) - 6 * m.free / m.similar, 0, 10)
+        return Factor(name, round(pts, 1), 10, "observed", f"{m.similar} similar product(s) seen, {m.free} of them free. "
+                      "Every extra rival costs points, and free ones cost most.")
+    if books is not None and books.value is not None:
+        pts = 5 if books.value <= 2000 else _clamp(5 - 3 * math.log10(books.value / 2000), 0, 5)
+        return Factor(name, round(pts, 1), 10, "estimate", f"No similar products have been looked up, so this goes by the {books.value:,.0f} "
+                      "books on the topic (over 2,000 counts as crowded) and earns 5 points at most.")
+    return Factor(name, 0, 10, "no data", "No competition data.")
+
+
+def _search_factor(opp: dict, shelf: discovery.Family) -> Factor:
+    """Whether a marketplace's own search could lead shoppers to it."""
+    phrase, pts, why = discovery.core_topic(opp["title"]), 3.0, []
+    if shelf is not discovery.DEFAULT_FAMILY:
+        pts += 4
+        why.append(f"it belongs on a real shelf ({shelf.shelves[0]})")
+    if len(phrase.split()) <= 4:
+        pts += 3
+        why.append(f"shoppers can type it in a few words (\"{phrase}\")")
+    why.append("it can be sold as a download and as a paperback")
+    return Factor("Marketplace search", pts, 10, "estimate", "YieldFlow's judgement: " + ", ".join(why)
+                  + ". No marketplace tells sellers how often a phrase is searched.")
+
+
+def money_per_sale(cfg: Config, m: market_mod.Market) -> tuple[float, dict[str, float]]:
+    """(download price, what one sale leaves on each route), at published fees."""
+    price = pricing.decide(None, "", m.prices if m.scope == "topic" else [], cfg.default_price, cfg.fallback_price, cfg.min_price, cfg.max_price).price
+    return price, {"gumroad": fees.net_per_sale(cfg, "gumroad", price) or 0, "kdp": fees.net_per_sale(cfg, "kdp", cfg.kdp_price, BOOK_PAGES) or 0}
+
+
+def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Config, market: market_mod.Market | None = None,
+             own: dict | None = None) -> Evaluation:
+    """Score one idea. ``market``: similar products seen (market.look). ``own``:
+    the owner's results on the same shelf (improve.family_results)."""
     ev = Evaluation()
     f = ev.factors
+    shelf = market_mod.shelf_of(opp)
+    m = market or market_mod.Market(shelf=shelf.key)
     text = " ".join([opp["title"], opp.get("problem", ""), opp.get("query", "")])
 
     # ---------------- hard rejections
@@ -102,28 +192,28 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
         ev.rejection_reasons.append("Insufficient evidence: no page-view data")
     elif views.value < cfg.research_min_daily_views:
         ev.rejection_reasons.append(
-            f"Insufficient evidence of demand: {views.value:,.0f} views/day is below the {cfg.research_min_daily_views:,.0f} minimum")
-    # The trending-now signal is a snapshot of news-driven spikes: it is shown, but it
-    # never counts towards confidence or the score.
+            f"Insufficient evidence of interest: {views.value:,.0f} views/day is below the {cfg.research_min_daily_views:,.0f} minimum")
+    # Confidence counts the sources measured in this run. Two are left out: trending
+    # searches (a snapshot of news spikes) and marketplace searches (made earlier).
     observed_sources = {e.source for e in evidence
-                        if e.kind == "observed" and e.value is not None and e.source != TRENDS_SOURCE}
+                        if e.kind == "observed" and e.value is not None and e.source not in (TRENDS_SOURCE, market_mod.SOURCE)}
     trend = _metric(evidence, "trending_now")
     if len(observed_sources) < 2:
         ev.rejection_reasons.append("Insufficient evidence: fewer than 2 independent sources returned data")
 
-    # ---------------- factors
+    # ---------------- is there interest?
     if views and views.value:
-        # log scale: 10/day -> 0, 50/day -> ~8, 200/day -> ~14, 1,000/day -> ~22, 5,000+/day -> 30
-        pts = _clamp(30 * math.log10(max(views.value, 1) / 10) / math.log10(500), 0, 30)
-        f.append(Factor("Demand (public interest)", round(pts, 1), 30, "observed", views.detail))
+        # log scale: 10/day -> 0, 50 -> 6, 150 -> 10, 900 -> 16, 3,000+/day -> 20
+        pts = _clamp(20 * math.log10(max(views.value, 1) / 10) / math.log10(300), 0, 20)
+        f.append(Factor("Demand (public interest)", round(pts, 1), 20, "observed", f"{views.detail} That is interest, not proof that anyone buys."))
     else:
-        f.append(Factor("Demand (public interest)", 0, 30, "no data", "No page-view data."))
+        f.append(Factor("Demand (public interest)", 0, 20, "no data", "No page-view data."))
 
     if momentum and momentum.value:
-        pts = _clamp(5 + (momentum.value - 1) * 20, 0, 10)
-        f.append(Factor("Momentum", round(pts, 1), 10, "observed", momentum.detail))
+        pts = _clamp(3 + (momentum.value - 1) * 10, 0, 5)
+        f.append(Factor("Momentum", round(pts, 1), 5, "observed", momentum.detail))
     else:
-        f.append(Factor("Momentum", 0, 10, "no data", "No momentum data."))
+        f.append(Factor("Momentum", 0, 5, "no data", "No momentum data."))
 
     evergreen = None
     if season and season.value:
@@ -134,32 +224,23 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
     else:
         f.append(Factor("Evergreen (sells all year)", 0, 15, "no data", "Seasonality unknown."))
 
-    if books is not None and books.value is not None:
-        n = books.value
-        # Books exist on the topic = people already pay for information about it.
-        validation = _clamp(15 * math.log10(n + 1) / math.log10(201), 0, 15)
-        f.append(Factor("Market validation (people pay for this information)", round(validation, 1), 15, "estimate",
-                        f"Based on observed count: {books.detail} Existing paid books suggest buyers exist; this is an inference, not sales data."))
-        # Very crowded topics get fewer points for room to compete.
-        room = 10 if n <= 2000 else _clamp(10 - 3 * math.log10(n / 2000) * 2, 0, 10)
-        f.append(Factor("Room to compete", round(room, 1), 10, "estimate",
-                        f"{n:,} existing books. Under 2,000 counts as room to compete; more is treated as crowded. "
-                        "Printable checklists compete with other printables, for which no permitted data source exists."))
-    else:
-        f.append(Factor("Market validation (people pay for this information)", 0, 15, "no data", "No book data."))
-        f.append(Factor("Room to compete", 0, 10, "no data", "No competition data."))
+    # ---------------- do people pay?
+    pay, ev.level = _pay_factor(m)
+    f.append(pay)
+    f.append(_own_factor(own, shelf.key))
+    if own and own["units"] > 0:
+        ev.level = "own_sales"
 
-    if forum is not None and forum.value is not None:
-        pts = _clamp(5 * math.log10(forum.value + 1) / math.log10(51), 0, 5)
-        f.append(Factor("Forum discussion", round(pts, 1), 5, "observed", forum.detail))
-    else:
-        f.append(Factor("Forum discussion", 0, 5, "no data", "No forum data."))
-
+    # ---------------- is it worth making?
+    f.append(_room_factor(m, books))
+    f.append(_search_factor(opp, shelf))
     profile = PRODUCT_PROFILES.get(opp.get("product_type"), {"complexity": "high", "support": "high"})
-    f.append(Factor("Feasibility (creation complexity)", 10 if profile["complexity"] == "low" else 3, 10, "estimate",
-                    f"{opp.get('product_type')}: {profile['complexity']} complexity. A local AI drafts the text and the layout is automatic."))
-    f.append(Factor("Low support burden", 5 if profile["support"] == "low" else 1, 5, "estimate",
-                    f"{profile['support']} expected support: an instant PDF download with nothing to install or configure."))
+    f.append(Factor("Feasibility (creation complexity)", 5 if profile["complexity"] == "low" else 1, 5, "estimate",
+                    f"{opp.get('product_type')}: {profile['complexity']} effort. A local AI drafts the text; layout, planner and book are automatic."))
+    price, nets = money_per_sale(cfg, m)
+    f.append(Factor("Money left per sale", round(_clamp(max(nets.values()), 0, 5), 1), 5, "estimate",
+                    f"About {nets['gumroad']:.2f} from a {price:.2f} download on Gumroad or {nets['kdp']:.2f} from a {cfg.kdp_price:.2f} "
+                    "Amazon paperback, after fees and printing."))
 
     ev.score = round(sum(x.points for x in f), 1)
 
@@ -175,22 +256,31 @@ def evaluate(opp: dict, evidence: list[Evidence], categories: list[str], cfg: Co
     ev.confidence = "high" if n_obs >= 3 else "medium" if n_obs == 2 else "low"
 
     # ---------------- plain-English assessments for every requested dimension
-    price = pricing.decide(None, "", [], cfg.default_price, cfg.fallback_price, cfg.min_price, cfg.max_price)
-    net = pricing.net_after_fees(price.price, cfg.payhip_fee_percent, cfg.paypal_fee_percent, cfg.paypal_fixed_fee)
+    few = m.scope == "topic" and (m.shown or 0) >= 20 and m.similar <= 5
+    seen = market_mod.describe(m, cfg.currency)
     ev.assessments = {
+        "Does anyone pay for this?": {"value": LEVELS[ev.level] + ".", "basis": "no data" if ev.level == "interest" else "observed"},
         "Customer problem": {"value": opp.get("problem", ""), "basis": opp.get("problem_basis", "estimate")},
         "Target audience": {"value": opp.get("audience", ""), "basis": opp.get("problem_basis", "estimate")},
-        "Evidence of demand": {"value": views.detail if views else "no data", "basis": "observed" if views else "no data"},
+        "Public interest": {"value": views.detail if views else "no data", "basis": "observed" if views else "no data"},
         "Search trends": {"value": (momentum.detail if momentum else "no data")
                           + " (Wikipedia readership: Google's search-interest history is not openly available)"
                           + (f" Google Trends now: {trend.detail}" if trend else ""),
                           "basis": "observed" if momentum or trend else "no data"},
-        "Competition": {"value": books.detail if books else "no data", "basis": "observed" if books else "no data"},
-        "Existing product pricing": {"value": "No permitted automatic source. Owner can add real prices with 'yieldflow comps'.", "basis": "no data"},
+        "Competition": {"value": seen + (f" {books.detail}" if books else ""), "basis": "observed" if books or m.similar else "no data"},
+        "Underserved?": ({"value": f"Possibly: only {m.similar} of {m.shown} search results were about this.", "basis": "observed"} if few else
+                         {"value": "Not by what was seen: enough similar products are on sale.", "basis": "observed"} if m.scope == "topic" and m.similar > 5 else
+                         {"value": "Not known: too few search results were looked at.", "basis": "no data"}),
+        "Existing product pricing": ({"value": f"Asking {min(m.prices):.2f} to {max(m.prices):.2f} {cfg.currency}, middle {m.median:.2f} ({m.seen}).",
+                                      "basis": "observed"} if m.prices else
+                                     {"value": "Nothing seen yet. You can add real prices with 'yieldflow observe'.", "basis": "no data"}),
+        "Forum discussion": {"value": forum.detail + " Shown for interest; it earns no points." if forum else "no data",
+                             "basis": "observed" if forum else "no data"},
         "Customer dissatisfaction": {"value": "No permitted source for public reviews (Amazon and Etsy forbid collection).", "basis": "no data"},
-        "Commercial purchasing intent": {"value": (f"Indirect: {books.value:,.0f} books on the topic suggest people pay for this kind of help." if books else "no data"), "basis": "estimate" if books else "no data"},
         "Product creation complexity": {"value": profile["complexity"], "basis": "estimate"},
-        "Estimated profitability": {"value": f"About {net:.2f} {cfg.currency} payout per sale at {price.price:.2f} ({price.case} price). Sales volume is unknown until real sales exist. Running costs are zero.", "basis": "estimate"},
+        "Estimated profitability": {"value": f"After fees, about {nets['gumroad']:.2f} {cfg.currency} per download at {price:.2f}, or {nets['kdp']:.2f} "
+                                             f"per Amazon paperback at {cfg.kdp_price:.2f}. How many will sell is unknown until real sales exist.",
+                                    "basis": "estimate"},
         "Seasonal relevance": {"value": ("Evergreen" if evergreen else "Seasonal" if evergreen is False else "Unknown") + (f" ({season.detail})" if season else ""), "basis": "observed" if season and season.value else "no data"},
         "Customer support requirements": {"value": profile["support"], "basis": "estimate"},
         "Copyright and licensing risk": {"value": "Rejected: " + "; ".join(r for r in ev.rejection_reasons if "copyright" in r.lower()) if risky else "Low: generic how-to topic, original text, no third-party images or brand names (QA blocks brand claims).", "basis": "estimate"},

@@ -41,6 +41,7 @@ PERIODIC = [
     ops.Periodic("deploy_site", every_s=60, priority=60, max_attempts=5),
     # After deploy_site: a new product's page only exists once the store is deployed.
     ops.Periodic("verify_listings", every_s=3600, priority=70),
+    ops.Periodic("improve", every_s=24 * 3600, priority=80),        # after the day's sales are in
     ops.Periodic("dashboards", every_s=60, priority=90),
 ]
 
@@ -150,6 +151,13 @@ def h_deploy(conn, ctx: Ctx, payload):
     return deploy.deploy(ctx.cfg)
 
 
+def h_improve(conn, ctx: Ctx, payload):
+    """Work out suggestions from real sales. Changes nothing by itself."""
+    from . import improve
+
+    return improve.run(conn, ctx.cfg)
+
+
 def h_dashboards(conn, ctx: Ctx, payload):
     from . import ops_dashboard
     from .research import dashboard as research_dashboard
@@ -169,6 +177,7 @@ HANDLERS = {
     "metricool_export": h_metricool,
     "promotions": h_promotions,
     "deploy_site": h_deploy,
+    "improve": h_improve,
     "dashboards": h_dashboards,
 }
 
@@ -185,6 +194,9 @@ def run(conn: sqlite3.Connection, ctx: Ctx, max_jobs: int = 100) -> dict:
         except Exception:
             pass
         return {"state": st, "recovered": recovered, "ran": []}
+    from .research import market
+
+    market.sync(conn)             # what similar products cost, for prices and research
     if not ctx.cfg.research_enabled:
         periodic = [p for p in PERIODIC if p.kind != "research"]
     else:

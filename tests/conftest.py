@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 
 import pytest
 
@@ -93,3 +94,42 @@ def conn(cfg):
 
 def write_brief(cfg, bid="moving-house"):
     (cfg.briefs_dir / f"{bid}.toml").write_text(BRIEF.format(id=bid))
+
+
+# ---- finished products, listings and sales written straight into the database: TEST DATA, quick to make
+
+def _ago(days: float) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def finished(conn, pid="moving-house", topic="Moving house checklist", title=None, price=3.99, source="fallback: test fixture",
+             stage="awaiting_publish"):
+    """A finished product without any files."""
+    content = copy.deepcopy(GOOD_CONTENT)
+    content["title"] = title or topic
+    brief = {"id": pid, "product_type": "printable_checklist", "topic": topic, "audience": "First-time movers", "evidence": []}
+    with conn:
+        conn.execute("INSERT INTO products (id, brief_json, product_type, stage, content_json, price, price_source, created_at, updated_at)"
+                     " VALUES (?, ?, 'printable_checklist', ?, ?, ?, ?, ?, ?)",
+                     (pid, json.dumps(brief), stage, json.dumps(content), price, source, _ago(0), _ago(0)))
+    return pid
+
+
+def on_sale(conn, pid, mp="gumroad", days=0, state="published", url=None, key=None):
+    """A listing that went live this many days ago."""
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO listings (product_id, marketplace, state, url, external_key, approved_at, approved_by, published_at, updated_at)"
+                     " VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, ?)",
+                     (pid, mp, state, url or f"https://example.test/{mp}/{pid}", key, _ago(days), _ago(days), _ago(days)))
+
+
+def sold(conn, pid, mp="gumroad", cents=399, fee=132, units=1, days=0, status="completed", refunded=0, env="live", currency="USD", ext=None,
+         source="api", royalty=None, title=None):
+    """One recorded sale."""
+    n = conn.execute("SELECT COUNT(*) FROM marketplace_sales").fetchone()[0]
+    with conn:
+        conn.execute("INSERT INTO marketplace_sales (channel, external_id, product_id, gross_cents, currency, fee_cents, refunded_cents, status, env,"
+                     " created_at, synced_at, units, source, royalty_cents, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (mp, ext or f"sale{n}", pid, cents, currency, fee, refunded, status, env, _ago(days), _ago(0), units, source, royalty, title))

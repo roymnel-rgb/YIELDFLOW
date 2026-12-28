@@ -1012,7 +1012,7 @@ def confirm_change(conn, cfg: Config, pid: str, mp: str) -> list[str]:
     return [c[0] for c in diff]
 
 
-def sold_there(conn, mp: str, pid: str, key: str, title: str = "") -> bool:
+def sold_there(conn, mp: str, pid: str, key: str) -> bool:
     """A marketplace's own report shows this product selling, so it is live
     even if the owner never pasted its link. Returns True if that was news."""
     row = conn.execute("SELECT state, external_key FROM listings WHERE product_id = ? AND marketplace = ?", (pid, mp)).fetchone()

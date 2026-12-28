@@ -88,7 +88,7 @@ def ingest_briefs(conn: sqlite3.Connection, cfg: Config) -> list[str]:
             exists = conn.execute("SELECT 1 FROM products WHERE id = ?", (b.id,)).fetchone()
             if exists:
                 continue
-            decision = decide_price(conn, cfg, b.id, b.price, b.price_source)
+            decision = decide_price(conn, cfg, b.id, b.price, b.price_source, b.topic)
             price, price_source = decision.price, decision.source
             conn.execute(
                 "INSERT INTO products (id, brief_json, product_type, stage, price, price_source, created_at, updated_at)"
@@ -106,13 +106,19 @@ def ingest_briefs(conn: sqlite3.Connection, cfg: Config) -> list[str]:
     return errors
 
 
-def decide_price(conn, cfg: Config, pid: str, override: float | None, override_source: str) -> pricing.PriceDecision:
+def decide_price(conn, cfg: Config, pid: str, override: float | None, override_source: str, topic: str = "") -> pricing.PriceDecision:
+    """Prices the owner typed in for this product come first; real asking
+    prices seen for the same topic (research/market.py) fill in."""
+    from .research import market
+
     comps = [
         r["price"]
         for r in conn.execute(
             "SELECT price FROM competitor_prices WHERE product_id = ? AND currency = ?", (pid, cfg.currency)
         )
     ]
+    if len(comps) < pricing.MIN_COMPS:
+        comps += market.rival_prices(conn, cfg, topic)
     return pricing.decide(
         override, override_source, comps, cfg.default_price, cfg.fallback_price, cfg.min_price, cfg.max_price
     )
@@ -128,7 +134,7 @@ def reprice(conn, cfg: Config, pid: str, override: float | None = None, override
     if explicit:  # owner override sticks for future repricing too
         brief["price"], brief["price_source"] = override, override_source or "owner override"
     override, override_source = brief.get("price"), brief.get("price_source", "")
-    decision = decide_price(conn, cfg, pid, override, override_source)
+    decision = decide_price(conn, cfg, pid, override, override_source, brief.get("topic", ""))
     if row["stage"] == "published" and not explicit:
         # The live Payhip price only changes when the owner changes it there.
         return decision

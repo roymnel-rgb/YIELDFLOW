@@ -203,11 +203,17 @@ def situation(conn: sqlite3.Connection, cfg: Config) -> dict:
         "state": control.state(conn),
         "on": {mp: is_enabled(conn, cfg, mp) for mp in NAMES},
         "connected": {mp: connected(cfg, mp) for mp in NAMES},
+        "test_store": cfg.paypal_env != "live",
         "left": {mp: left_today(conn, cfg, mp, "new_listings_per_day") for mp in AUTOMATIC},
         "slots": books.kdp_slots(conn),
         "units": finance.units_by_listing(conn),
         "discovery": eligibility.Discovery(conn, cfg),
     }
+
+
+def _and(words: list[str]) -> str:
+    words = ["keyword list" if w == "tags" else w for w in words]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
 def _said(problem: str) -> str:
@@ -238,13 +244,19 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
         text = (f"{sold} sold on {name}. " if sold else "") + since
         if st == "verified":
             text += " Checked: it's live."
+        if mp == "store" and now_["test_store"]:
+            return say("published", "In your test store. Nobody can really buy it there: it takes only PayPal test money until you switch on "
+                                    "live payments.")
         diff = catalogue.pending_changes(conn, cfg, pid, mp) if now_["on"].get(mp) else []
-        price = next((d for d in diff if d[0] == "price"), None)
-        if price and mp not in AUTOMATIC:
-            return say("action", f"The price here is {price[2]:.2f} but {name} still has {price[1]:.2f}. Change it on {name}, then press "
-                                 "\"I've changed it\".", "changed")
         if diff and mp in AUTOMATIC:
             text += " An update goes out on the next run."
+        elif diff:
+            price = next((d for d in diff if d[0] == "price"), None)
+            if price:
+                return say("action", f"The price here is {price[2]:.2f} but {name} still has {price[1]:.2f}. Change it on {name}, then press "
+                                     "\"I've changed it\".", "changed")
+            if mine := [d[0] for d in diff if d[0] in catalogue.chosen(conn, pid, mp)]:
+                return say("action", f"You chose a new {_and(mine)}. Copy it to {name}, then press \"I've changed it\".", "changed")
         hold = now_["discovery"].waiting(pid, mp)
         also = {"key": "eligibility", "label": LABELS["eligibility"], "text": hold} if hold else None
         return say("sold" if sold else "published", text, None, also)

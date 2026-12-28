@@ -165,6 +165,12 @@ def pending_changes(conn: sqlite3.Connection, cfg: Config, pid: str, mp: str) ->
     return changes(json.loads(row["pushed_json"]), new)
 
 
+def chosen(conn: sqlite3.Connection, pid: str, mp: str) -> set[str]:
+    """Fields whose wording the owner fixed himself, or accepted from a suggestion."""
+    row = _row(conn, pid, mp)
+    return set(json.loads(row["overrides_json"])) if row else set()
+
+
 def copy_fields(d: dict, mp: str) -> list[dict]:
     """The fields the owner pastes by hand, in the order the marketplace asks for them."""
     if mp in BOOKS:
