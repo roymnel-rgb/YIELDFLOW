@@ -263,7 +263,7 @@ def test_nothing_changes_until_accepted_and_then_it_does(cfg, conn, quiet):
     assert {c[0] for c in catalogue.pending_changes(conn, cfg, quiet, "gumroad")} == {"title", "tags"}
     assert "2.99" in improve.accept(conn, cfg, price["id"])
     assert conn.execute("SELECT price FROM products").fetchone()[0] == 2.99
-    with pytest.raises(KeyError):
+    with pytest.raises(ValueError, match="no longer open"):
         improve.accept(conn, cfg, wording["id"])                    # not twice
 
 

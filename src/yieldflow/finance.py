@@ -30,6 +30,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+from . import sell
 from .config import Config
 from .publishing import fees
 
@@ -145,6 +146,33 @@ def _months(rows: list[dict], n: int = 12, today: datetime | None = None) -> lis
     return [{**v, "net": dict(v["net"])} for v in out.values()]
 
 
+def fetch(conn: sqlite3.Connection, cfg: Config, gumroad_client=None) -> tuple[list[str], list[str]]:
+    """Ask every marketplace that lets software read sales, now. Returns what
+    came in and what went wrong, one line for each marketplace."""
+    from . import store
+    from .db import now
+    from .publishing import gumroad
+
+    came, wrong = [], []
+
+    def ask(mp: str, name: str, call) -> None:
+        try:
+            n = call()
+        except (store.StoreError, gumroad.GumroadError, OSError) as exc:
+            wrong.append(f"{name}: {exc}")
+            return
+        with conn:
+            sell.put(conn, f"fetched:{mp}", now())
+        came.append(f"{name}: {n} transaction(s) read")
+
+    if store.ready(cfg):
+        ask("store", "Your own store", lambda: store.sync_sales(conn, store.StoreClient.from_config(cfg)))
+    if gumroad.token(cfg):
+        client = gumroad_client(gumroad.token(cfg)) if gumroad_client else gumroad.GumroadClient.from_config(cfg)
+        ask("gumroad", "Gumroad", lambda: gumroad.sync_sales(conn, client))
+    return came, wrong
+
+
 def freshness(conn: sqlite3.Connection, cfg: Config) -> dict[str, dict]:
     """For each marketplace: where its figures come from and how old they are."""
     from . import store
@@ -155,15 +183,17 @@ def freshness(conn: sqlite3.Connection, cfg: Config) -> dict[str, dict]:
         "SELECT * FROM sales_imports WHERE id IN (SELECT MAX(id) FROM sales_imports GROUP BY marketplace)")}
     done = {r["kind"]: r["t"] for r in conn.execute(
         "SELECT kind, MAX(finished_at) t FROM jobs WHERE state = 'done' AND kind IN ('store_sync', 'gumroad_sales') GROUP BY kind")}
+    last = {"store": max(done.get("store_sync") or "", sell.get(conn, "fetched:store") or "") or None,
+            "gumroad": max(done.get("gumroad_sales") or "", sell.get(conn, "fetched:gumroad") or "") or None}
     store_ready = store.ready(cfg)
     for mp in distribution.NAMES:
         how, at = None, None
         if mp == "gumroad" and gumroad.token(cfg):
-            how, at = "automatic", done.get("gumroad_sales")
+            how, at = "automatic", last["gumroad"]
         elif mp == "store" and store_ready:
-            how, at = "automatic", done.get("store_sync")
+            how, at = "automatic", last["store"]
         elif mp == "payhip" and store_ready and cfg.secrets.get("payhip", {}).get("api_key"):
-            how, at = "automatic", done.get("store_sync")
+            how, at = "automatic", last["store"]     # its webhooks arrive at the own store
         imp = imports.get(mp)
         out[mp] = {"how": how, "at": at, "import": dict(imp) if imp else None}
     return out

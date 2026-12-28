@@ -11,7 +11,7 @@ import re
 HINTS = [
     (r"cloudflare|ray id|blocked|security check|captcha",
      "The website's security check stopped the automated browser. Upload this one by hand with the copy-paste helper "
-     "(Publish tab), then paste the product link back here."),
+     "(Marketplaces tab, Your turn), then paste the product link there."),
     (r"ollama|local ai|llm_unavailable|connection refused.*11434",
      "The local AI (Ollama) isn't answering. Restarting the laptop usually fixes it; YieldFlow retries by itself."),
     (r"database is locked",

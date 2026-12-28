@@ -19,6 +19,7 @@ sentence saying what is going on and what, if anything, is his to do.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -220,9 +221,11 @@ def _and(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
-def _said(problem: str) -> str:
-    """A recorded problem as one plain sentence."""
+def _said(problem: str, gave_up: bool = False) -> str:
+    """A recorded problem in plain words."""
     text = hint(problem) or problem.strip()
+    if gave_up:                              # the advice for passing problems promises another try
+        text = re.sub(r"[;.]? *YieldFlow (?:waits|retries)[^.]*by itself", "", text).rstrip(".") + ". YieldFlow has stopped trying"
     text = text[:300]
     return text if text.endswith((".", "!", "?")) else text + "."
 
@@ -278,17 +281,16 @@ def status(conn: sqlite3.Connection, cfg: Config, row: sqlite3.Row, now_: dict) 
         return say("publishing", f"You sent it to {name} on {_day(row['updated_at'])}. Amazon checks new books, usually within 72 hours and "
                                  "sometimes for weeks. When Amazon emails you that it's live, paste the link here.", "link")
     if st == "failed":
-        return say("failed", _said(problem) if problem else "It didn't work and no reason was given.", "retry")
+        return say("failed", _said(problem or "It didn't work and no reason was given", gave_up=True), "retry")
     if st == "waiting_owner" and row["needs"] == "sign_in":
         return say("sign_in", _said(problem or CONNECT.get(mp, f"Sign in to {name}.")), "connect")
     if st == "waiting_owner" and row["needs"] != "upload":
         return say("action", _said(problem) if problem else f"{name} needs you.", "retry")
 
     # Approved, or waiting for an upload that only the owner can do.
-    if now_["state"] != "running":
+    if now_["state"] != "running" and (mp in AUTOMATIC or st == "approved"):
         press = "Start" if now_["state"] == "stopped" else "Resume"
-        if mp in AUTOMATIC:
-            return say("approved", f"YieldFlow is {now_['state']}, so nothing goes out. Press {press} to carry on.")
+        return say("approved", f"YieldFlow is {now_['state']}, so nothing goes out. Press {press} to carry on.")
     if not now_["connected"].get(mp):
         return say("sign_in", CONNECT.get(mp, f"Connect {name} first."), "connect")
     if mp in BY_HAND:

@@ -25,6 +25,14 @@ from ..db import now
 DIGITAL = ("gumroad", "payhip", "store", "kofi")   # sold as downloads
 BOOKS = ("kdp", "google_books")                    # sold as books
 EDITABLE = ("title", "subtitle", "description", "summary", "tags", "category", "price")
+# What each action in the publication log means, for the owner.
+LOG_TEXT = {
+    "prepared": "listing written", "changed": "listing text changed", "edited": "wording set", "adopted": "took over a draft that was already there",
+    "approved": "approved", "rejected": "you said no", "not_selected": "you didn't pick it",
+    "published": "on sale", "submitted": "you sent it in", "waiting": "waits for you", "to_upload": "ready for you to upload", "delayed": "busy or offline, tries again later",
+    "error": "didn't work, tries again", "failed": "gave up", "updated": "live listing updated",
+    "update_failed": "an update didn't go through, tries again", "verified": "checked: it's live", "taken_down": "no longer found there",
+}
 
 
 def record(conn: sqlite3.Connection, pid: str, mp: str, action: str, detail: str = "", actor: str = "yieldflow") -> None:

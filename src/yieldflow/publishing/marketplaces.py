@@ -650,15 +650,19 @@ def decide(conn, cfg: Config, pid: str, chosen: list[str], by: str = "owner") ->
     return done
 
 
+def approved_elsewhere(conn, mp: str) -> list[str]:
+    """Products the owner has approved for another marketplace but not decided on for this one."""
+    return [r["product_id"] for r in conn.execute(
+        "SELECT product_id FROM listings l WHERE marketplace = ? AND state = 'pending_approval' AND EXISTS"
+        " (SELECT 1 FROM listings o WHERE o.product_id = l.product_id AND o.marketplace != l.marketplace AND o.approved_at IS NOT NULL"
+        " AND o.state NOT IN ('rejected', 'pending_approval')) ORDER BY product_id", (mp,))]
+
+
 def approve_everywhere_approved(conn, cfg: Config, mp: str, by: str = "owner") -> list[str]:
     """After switching a marketplace on: also list there every product the
     owner has already approved for another marketplace."""
     ensure_listings(conn, cfg)
-    ids = [r["product_id"] for r in conn.execute(
-        "SELECT product_id FROM listings l WHERE marketplace = ? AND state = 'pending_approval' AND EXISTS"
-        " (SELECT 1 FROM listings o WHERE o.product_id = l.product_id AND o.marketplace != l.marketplace AND o.approved_at IS NOT NULL"
-        " AND o.state NOT IN ('rejected', 'pending_approval')) ORDER BY product_id", (mp,))]
-    return [pid for pid in ids if approve(conn, cfg, pid, mp, by)]
+    return [pid for pid in approved_elsewhere(conn, mp) if approve(conn, cfg, pid, mp, by)]
 
 
 # -------------------------------------------------------------------- publishing
@@ -699,7 +703,7 @@ def publish_approved(conn, cfg: Config, adapters: dict | None = None, log=print,
     if not work:
         return summary
     total = sum(len(v) for v in work.values())
-    progress.begin(conn, "publish", "Uploading approved products", total)
+    progress.begin(conn, "publish", "Uploading approved products" if any(mp in distribution.AUTOMATIC for mp in work) else "Getting your uploads ready", total)
     done = 0
     try:
         for mp, ids in work.items():
@@ -739,7 +743,8 @@ def _settle(conn, mp: str, o: Outcome, before: sqlite3.Row) -> None:
         catalogue.record(conn, pid, mp, "published", o.url or "")
     elif o.state == "waiting_owner":
         _upsert(conn, pid, mp, "waiting_owner", last_error=detail, needs=o.needs or "decision")
-        catalogue.record(conn, pid, mp, "waiting", detail)
+        event = "to_upload" if o.needs == "upload" else event
+        catalogue.record(conn, pid, mp, *((event, "") if o.needs == "upload" else ("waiting", detail)))
     elif o.temporary and before["waits"] + 1 < MAX_TEMPORARY:
         waits = before["waits"] + 1
         _upsert(conn, pid, mp, "approved", waits=waits, last_error=detail, next_attempt_at=_later(_wait_s(waits)))

@@ -217,7 +217,7 @@ def open_suggestions(conn: sqlite3.Connection) -> list[dict]:
 def _open(conn: sqlite3.Connection, sid: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM suggestions WHERE id = ? AND state = 'open'", (sid,)).fetchone()
     if row is None:
-        raise KeyError("That suggestion is no longer open.")
+        raise ValueError("That suggestion is no longer open.")
     return row
 
 
