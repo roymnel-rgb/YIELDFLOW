@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time local AI setup for YieldFlow on Zorin OS / Ubuntu. Run it with:
+# One-time local AI setup for YieldFlow on Zorin OS / Ubuntu or Fedora. Run it with:
 #
 #   sudo ./deploy/setup-local-ai.sh            # recommended
 #   sudo ./deploy/setup-local-ai.sh --skip-nvidia   # leave graphics drivers alone
@@ -15,9 +15,15 @@
 #   5. Sets Ollama to: listen on this laptop only (127.0.0.1), refuse Ollama's
 #      cloud models, keep one model in memory, and use memory-saving settings.
 #   6. Starts Ollama at every boot (systemd) and checks that it answers.
-#   7. Unless --skip-nvidia: installs the NVIDIA driver that Ubuntu recommends
-#      for this GPU (the same one Zorin's "Additional Drivers" app offers), so
-#      Ollama can use the GeForce card. Needs one restart afterwards.
+#   7. Unless --skip-nvidia: installs the NVIDIA driver so Ollama can use the
+#      GeForce card. Needs one restart afterwards.
+#      - Zorin/Ubuntu: the driver Ubuntu recommends (as Zorin's "Additional
+#        Drivers" app offers).
+#      - Fedora: RPM Fusion's akmod-nvidia + CUDA support (free repositories
+#        from rpmfusion.org), installed BEFORE Ollama so Ollama's own installer
+#        finds a working driver and adds nothing of its own. With Secure Boot
+#        on, the driver is only installed once its signing key is enrolled
+#        (the script prints the steps).
 #
 # Safe to run more than once.
 set -euo pipefail
@@ -37,6 +43,68 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 say() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+
+# Which family of Linux this is: "debian" (Zorin, Ubuntu) or "fedora".
+. /etc/os-release
+case " ${ID:-} ${ID_LIKE:-} " in
+  *" fedora "*|*" rhel "*) FAMILY=fedora ;;
+  *" debian "*|*" ubuntu "*) FAMILY=debian ;;
+  *) echo "This script supports Zorin OS / Ubuntu and Fedora (found: ${PRETTY_NAME:-unknown})."; exit 1 ;;
+esac
+say "Detected ${PRETTY_NAME:-$ID} (${FAMILY} family)"
+if [ "$FAMILY" = fedora ]; then
+  # Tools this script and Ollama's installer use (usually already present).
+  dnf install -y curl zstd pciutils iproute >/dev/null
+fi
+
+NEED_REBOOT=0
+HAS_NVIDIA=0
+if command -v lspci >/dev/null && lspci | grep -qi 'nvidia'; then HAS_NVIDIA=1; fi
+
+fedora_nvidia() {
+  if command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; then
+    say "NVIDIA driver already working:"
+    nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
+    return
+  fi
+  local ver; ver="$(rpm -E %fedora)"
+  if ! rpm -q rpmfusion-free-release rpmfusion-nonfree-release >/dev/null 2>&1; then
+    say "Enabling the RPM Fusion repositories (free software repositories, no account or payment)"
+    dnf install -y \
+      "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${ver}.noarch.rpm" \
+      "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${ver}.noarch.rpm"
+  fi
+  if command -v mokutil >/dev/null && mokutil --sb-state 2>/dev/null | grep -qi 'enabled'; then
+    dnf install -y kmodtool akmods mokutil openssl >/dev/null
+    [ -f /etc/pki/akmods/certs/public_key.der ] || kmodgenca -a
+    if ! mokutil --test-key /etc/pki/akmods/certs/public_key.der 2>&1 | grep -qi 'already enrolled'; then
+      echo
+      echo "Secure Boot is on, so the NVIDIA driver must be signed with a key your laptop trusts."
+      echo "Not installing the driver yet. To finish, run:"
+      echo "  sudo mokutil --import /etc/pki/akmods/certs/public_key.der"
+      echo "choose a one-time password, restart, pick 'Enroll MOK' on the blue screen, type that"
+      echo "password, then run this script again. (Or use --skip-nvidia: YieldFlow works without the GPU.)"
+      return
+    fi
+  fi
+  say "Installing the NVIDIA driver from RPM Fusion (akmod-nvidia + CUDA support)"
+  dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda
+  say "Building the driver for this kernel (can take several minutes; please wait)"
+  akmods --force --kernels "$(uname -r)" || true
+  if modinfo -k "$(uname -r)" -F version nvidia >/dev/null 2>&1; then
+    echo "Driver built: $(modinfo -k "$(uname -r)" -F version nvidia)"
+    NEED_REBOOT=1
+  else
+    echo "WARNING: the NVIDIA driver didn't finish building. Wait 5 minutes, then run this script again."
+  fi
+}
+
+if [ "$FAMILY" = fedora ] && [ "$SKIP_NVIDIA" -eq 0 ] && [ "$HAS_NVIDIA" -eq 1 ]; then
+  fedora_nvidia
+elif [ "$FAMILY" = fedora ] && [ "$HAS_NVIDIA" -eq 1 ] && ! command -v nvidia-smi >/dev/null; then
+  echo "Note: with no NVIDIA driver installed, Ollama's own installer may add NVIDIA's CUDA driver"
+  echo "repository. To avoid that, run this script without --skip-nvidia."
+fi
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/var/backups/yieldflow-ollama-$STAMP"
 SNAP_MODELS="/var/snap/ollama/common/models"
@@ -109,8 +177,7 @@ fi
 ollama list || true
 echo "Boot start: $(systemctl is-enabled ollama)"
 
-NEED_REBOOT=0
-if [ "$SKIP_NVIDIA" -eq 0 ] && lspci | grep -qi 'nvidia'; then
+if [ "$FAMILY" = debian ] && [ "$SKIP_NVIDIA" -eq 0 ] && [ "$HAS_NVIDIA" -eq 1 ]; then
   if command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; then
     say "NVIDIA driver already working:"
     nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
@@ -126,8 +193,10 @@ fi
 
 say "Done"
 echo "Backup of the old settings: $BACKUP"
-echo "The snap copy of Ollama is stopped but still installed. When you're happy, you can remove it with:"
-echo "  sudo snap remove ollama"
+if command -v snap >/dev/null && snap list ollama >/dev/null 2>&1; then
+  echo "The snap copy of Ollama is stopped but still installed. When you're happy, you can remove it with:"
+  echo "  sudo snap remove ollama"
+fi
 if [ "$NEED_REBOOT" -eq 1 ]; then
   echo
   echo "Please RESTART the laptop to switch on the NVIDIA driver. After the restart, run:"
